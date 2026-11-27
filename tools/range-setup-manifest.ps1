@@ -18,9 +18,12 @@ function Get-RangeSetupSteps {
         @('S','0','mod/restore-local-input-preferences.js',$installed,(T 'matchesSaved')),
         @('S','0','mod/configure-local-boundaries.js',(T 'configured'),(T 'doorClosed')),
         @('S','0','mod/prepare-local-identity-cache.js',(T 'prepared'),(T 'standalone')),
-        @('C','0','overlapidentity'),
-        @('C','0','localpresentation'),
-        @('C','0','restoreweapons'),
+        # Live v51 run: localpresentation was rejected in the same pass as
+        # recoverylocal and accepted about 200 ms later, so these native steps may
+        # wait for the game's own simulation to catch up.
+        @('C','1','overlapidentity'),
+        @('C','1','localpresentation'),
+        @('C','1','restoreweapons'),
         @('S','0','mod/restore-local-buying.js',$installed),
         @('S','0','mod/restore-local-sponsors.js',$installed,(T 'errors' '[]')),
         @('S','0','mod/restore-local-puck.js',$installed),

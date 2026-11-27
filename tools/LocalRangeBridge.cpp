@@ -180,19 +180,30 @@ static void refreshNativeLocal(){
  refreshNativeLocalRange(0,objectCount());
 }
 // Routine discovery of new weapons/state machines during play. One full pass
-// over the object array still completes every RefreshSlices timer ticks (the
-// previous 750 ms cadence), but no single tick walks the whole array.
-static const unsigned RefreshSlices=15;
+// over the object array still completes every RefreshPeriodMs (the previous
+// cadence), but a tick only walks the share of the array that the time since
+// the last tick calls for. The window timer is not delivered at a steady rate
+// (the first v51 run saw seconds between ticks at the welcome screen), so the
+// share is measured in elapsed time, never in tick counts.
+static const ULONGLONG RefreshPeriodMs=750;
 static unsigned refreshCursor=0;
+static ULONGLONG refreshLast=0;
 static void refreshNativeLocalSlice(){
+ const ULONGLONG now=GetTickCount64();
+ ULONGLONG elapsed=refreshLast?now-refreshLast:RefreshPeriodMs;
+ refreshLast=now;
  if(!refreshNativeLocalGuard())return;
  const unsigned count=objectCount();
- if(count>2000000)return;
- if(refreshCursor>=count)refreshCursor=0;
- unsigned end=refreshCursor+count/RefreshSlices+1;
- if(end>count)end=count;
- refreshNativeLocalRange(refreshCursor,end);
- refreshCursor=end;
+ if(count>2000000||!count)return;
+ if(elapsed>=RefreshPeriodMs){refreshNativeLocalRange(0,count);refreshCursor=0;return;}
+ unsigned remaining=static_cast<unsigned>(static_cast<ULONGLONG>(count)*elapsed/RefreshPeriodMs)+1;
+ while(remaining){
+  if(refreshCursor>=count)refreshCursor=0;
+  unsigned end=refreshCursor+remaining;
+  if(end>count)end=count;
+  refreshNativeLocalRange(refreshCursor,end);
+  remaining-=end-refreshCursor;refreshCursor=end;
+ }
 }
 static bool installNativeLocal(uintptr_t manager){
  if(nativeLocalManager)return nativeLocalManager==manager;
@@ -691,7 +702,8 @@ static void command(const char* text){
 struct LifeStep{char kind;bool wait;char target[160];char check[2][96];};
 enum LifeState{LifeIdle,LifeAwaitRange,LifeSetup,LifeRange,LifeLeaving,LifeFailed};
 static LifeStep lifeSteps[48];
-static unsigned lifeStepCount=0,lifeStepIndex=0,lifeTicks=0;
+static unsigned lifeStepCount=0,lifeStepIndex=0;
+static ULONGLONG lifeChecked=0;
 static LifeState lifeState=LifeIdle;
 static char lifeSession[40]={};
 static ULONGLONG lifeStarted=0,lifeSetupStarted=0,lifeStepStarted=0;
@@ -834,11 +846,14 @@ static bool lifeBegin(const char* text){
     return true;
 }
 static void lifeTick(){
-    lifeTicks++;
+    // Elapsed time, not tick counts: timer delivery is irregular.
+    const ULONGLONG now=GetTickCount64();
+    if(lifeState==LifeIdle||lifeState==LifeLeaving||lifeState==LifeFailed)return;
+    if(now-lifeChecked<(lifeState==LifeRange?RefreshPeriodMs:250))return;
+    lifeChecked=now;
     if(lifeState==LifeAwaitRange){
         // Every 250 ms while the map loads. The moment the range pawn exists the
         // whole setup runs in this same pass, before another frame is simulated.
-        if(lifeTicks%5)return;
         if(GetTickCount64()-lifeStarted>90000){lifeState=LifeFailed;lifeWriteState("failed","the range did not become ready");return;}
         Found f=scan(false);
         if(!f.world||!f.contextCount)return;
@@ -847,10 +862,8 @@ static void lifeTick(){
         lifeState=LifeSetup;lifeSetupStarted=GetTickCount64();
         lifeRunSetup();
     }else if(lifeState==LifeSetup){
-        if(lifeTicks%5)return;
         lifeRunSetup();
     }else if(lifeState==LifeRange){
-        if(lifeTicks%RefreshSlices)return;
         if(!liveObject(lifeController.object,lifeController.index)){lifeState=LifeIdle;lifeWriteState("left","range controller ended");return;}
         if(!cachedRangeLookupValid()||!liveObject(lifeContext.object,lifeContext.index))return;
         char status[64];
@@ -880,9 +893,11 @@ static void timerLifecycle(){
 }
 static VOID CALLBACK Timer(HWND,UINT,UINT_PTR,DWORD){
     if(busy)return;busy=true;
-    static unsigned ticks=0;
-    // 50 ms ticks. The mailbox and history housekeeping keep their 750 ms cadence.
-    if(ticks++%RefreshSlices==0){timerMailbox();timerHistory();}
+    // Ticks are requested every 50 ms but arrive irregularly. The mailbox and
+    // history housekeeping keep their 750 ms cadence by elapsed time.
+    static ULONGLONG housekeeping=0;
+    const ULONGLONG now=GetTickCount64();
+    if(!housekeeping||now-housekeeping>=RefreshPeriodMs){housekeeping=now;timerMailbox();timerHistory();}
     timerRefresh();
     timerLifecycle();
     busy=false;
