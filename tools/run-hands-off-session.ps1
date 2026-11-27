@@ -6,10 +6,11 @@
 # recordings under logs/feel-<Tag>-*.json, then reports how the process ended
 # and decodes the bridge's flight recorder.
 #
-# Stages: idle, symbols, census, aim, recoil, move, dummy, leave. The player's saved display settings are
+# Stages: idle, symbols, census, aim, recoil, move, dummy, leave, reenter. Practice is started through
+# the lobby, as the menu's own START does, unless -DirectRange is given. The player's saved display settings are
 # checked before and after and restored if this run changed them.
-param([string]$Tag = 'auto', [string[]]$Stages = @('idle','symbols','census','aim','recoil','move','dummy','leave'), [int]$IdleSeconds = 20,
-      [int]$BuildVersion = 0, [switch]$KeepOpen, [switch]$Visible)
+param([string]$Tag = 'auto', [string[]]$Stages = @('idle','symbols','census','aim','recoil','move','dummy','leave','reenter'), [int]$IdleSeconds = 20,
+      [int]$BuildVersion = 0, [switch]$KeepOpen, [switch]$Visible, [switch]$DirectRange)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $runtime = Join-Path $root 'runtime'
@@ -26,7 +27,8 @@ Add-Type -Namespace SpectreMerged -Name Window -MemberDefinition @'
 $settingsFile = Join-Path $env:LOCALAPPDATA 'Spectre/Saved/Config/WindowsClient/GameUserSettings.ini'
 $settingsBefore = if (Test-Path -LiteralPath $settingsFile) { [IO.File]::ReadAllBytes($settingsFile) } else { $null }
 Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
-$arguments = @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'start-merged.ps1'),'-OpenRange')
+$arguments = @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'start-merged.ps1'))
+if ($DirectRange) { $arguments += '-OpenRange' }
 if (!$Visible) { $arguments += '-WindowedTest' }
 if ($BuildVersion) { $arguments += @('-BuildVersion',"$BuildVersion") }
 $launcher = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -RedirectStandardOutput $log -RedirectStandardError "$log.err" -WindowStyle Hidden -PassThru
@@ -106,6 +108,32 @@ function Send-BridgeCommand([string]$Command) {
         Start-Sleep -Milliseconds 1800
     } finally { $lock.Dispose() }
 }
+function Get-LogCount([string]$Pattern) { return ([regex]::Matches((Read-Log), $Pattern)).Count }
+function Wait-LogCount([string]$Pattern, [int]$Count, [int]$Seconds, [string]$FailPattern = 'start-merged\.ps1 :') {
+    $deadline = [datetime]::UtcNow.AddSeconds($Seconds)
+    do {
+        Hide-GameWindow
+        if ((Get-LogCount $Pattern) -ge $Count) { return $true }
+        if ((Read-Log) -match $FailPattern) { return $false }
+        if (!(Test-GameAlive)) { return $false }
+        Start-Sleep -Milliseconds 1500
+    } while ([datetime]::UtcNow -lt $deadline)
+    return $false
+}
+function Start-PracticeThroughLobby {
+    # Same lobby calls as the menu's Practice selection and START button.
+    $begin = Invoke-GameFile 'mod/probe/start-practice.js'
+    Write-Output "practice start: $begin"
+    $deadline = [datetime]::UtcNow.AddSeconds(40)
+    do {
+        Start-Sleep -Seconds 2
+        $state = Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';return JSON.stringify(global.autoPractice||{step:'none'});})();"
+        if ($state -match '"step":"started"') { return $true }
+        if ($state -match '"error"') { Write-Output "practice start failed: $state"; return $false }
+    } while ([datetime]::UtcNow -lt $deadline)
+    Write-Output "practice start did not finish: $state"
+    return $false
+}
 function Test-GameAlive { $process = Get-Game; if (!$process) { return $false }; $process.Refresh(); return !$process.HasExited }
 $outcome = 'incomplete'
 try {
@@ -115,6 +143,10 @@ try {
     # Pressed once, and only when the button is actually showing.
     $press = "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const pc=LibGameplay.GetPlayerController(GWorld,0),c=pc.GetHUD().GetMenuContainer();if(!String(c).includes('PressToPlay'))return JSON.stringify({pressed:false,container:String(c)});if(global.autoPressAt&&Date.now()-global.autoPressAt<45000)return JSON.stringify({pressed:false,waiting:true});const v=c.PlayButton.GetVisibility();if(v!==0&&v!==4)return JSON.stringify({pressed:false,buttonVisibility:v});global.autoPressAt=Date.now();c.handlePlayButtonClicked();return JSON.stringify({pressed:true});}catch(e){return JSON.stringify({pressed:false,error:String(e)});}})();"
     Wait-Log 'Main menu ready' 180 { try { $null = Invoke-GameScript $press 10 } catch { } }
+    if (!$DirectRange) {
+        Start-Sleep -Seconds 3
+        if (!(Start-PracticeThroughLobby)) { throw 'Practice could not be started through the lobby. Rerun with -DirectRange to travel directly.' }
+    }
     Wait-Log 'practice range loaded|Range setup stopped' 240
     if ((Read-Log) -notmatch 'practice range loaded') { throw 'Range setup failed. See the launcher log.' }
     Write-Output (((Read-Log) -split "`r?`n" | Where-Object { $_ -match 'practice range loaded' } | Select-Object -Last 1))
@@ -168,12 +200,19 @@ try {
                 # The same hook the original Leave Match confirmation reaches.
                 $leave = Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';try{LocalRangeController.LeaveMatch();return JSON.stringify({left:true});}catch(e){return JSON.stringify({left:false,error:String(e)});}})();"
                 Write-Output "leave: $leave"
-                $deadline = [datetime]::UtcNow.AddSeconds(45)
-                do { Start-Sleep -Seconds 1 } while ((Test-GameAlive) -and [datetime]::UtcNow -lt $deadline -and (Read-Log) -notmatch '(?s)practice range loaded.*(Main menu ready|start-merged\.ps1 :)')
-                # Watch the menu for half a minute: the third session tonight ended about four seconds after this point.
+                $returned = Wait-LogCount 'Main menu ready' 2 60
+                Write-Output ("menu return: " + $(if ($returned) { 'launcher reports the main menu ready again' } elseif (Test-GameAlive) { 'launcher did not report the menu ready (see its log)' } else { 'THE GAME ENDED while returning to the menu' }))
+                # Watch the menu for half a minute: the third session on November 26 ended about four seconds after this point.
                 $watchUntil = [datetime]::UtcNow.AddSeconds(30)
                 while ((Test-GameAlive) -and [datetime]::UtcNow -lt $watchUntil) { Start-Sleep -Seconds 1 }
-                Write-Output ("after leaving: game " + $(if (Test-GameAlive) { 'still running 30 s after the menu returned' } else { 'ENDED after leaving the range' }))
+                Write-Output ("after leaving: game " + $(if (Test-GameAlive) { 'still running 30 s after leaving the range' } else { 'ENDED after leaving the range' }))
+            }
+            'reenter' {
+                if ((Get-LogCount 'Main menu ready') -lt 2) { Write-Output 'reenter skipped: the menu did not come back'; break }
+                if (!(Start-PracticeThroughLobby)) { Write-Output 'reenter: Practice could not be started again'; break }
+                $again = Wait-LogCount 'practice range loaded' 2 120
+                Write-Output ("reenter: " + $(if ($again) { 'second range entry completed its in-game setup' } else { 'second range entry did NOT complete' }))
+                if ($again) { Start-Sleep -Seconds 10; Save 'info-reentry' (Invoke-GameFile 'mod/probe/shot-pipeline-info.js') }
             }
         }
     }
