@@ -96,7 +96,7 @@ static void installTargetHitAbility(uintptr_t ability,uintptr_t weapon){
   if(!localFireActivateCopy.create(base,LocalFireActivateSpec,&trace,1)){localFireTraceCopy.release();localHitCopyFailed=true;log("Original fire copy validation failed");return;}
  }
  unsigned slot=localFireCount;
- for(unsigned i=0;i<localFireCount;i++)if(!liveObject(localFireBindings[i].object,localFireBindings[i].index)){HeapFree(GetProcessHeap(),0,localFireBindings[i].table);slot=i;break;}
+ for(unsigned i=0;i<localFireCount;i++)if(!liveObject(localFireBindings[i].object,localFireBindings[i].index)){slot=i;break;}
  if(slot>=256)return;
  auto table=static_cast<uintptr_t*>(HeapAlloc(GetProcessHeap(),0,257*sizeof(uintptr_t)));
  if(!table)return;
@@ -110,7 +110,7 @@ static void removeTargetHitAbilities(){
  for(unsigned i=0;i<localFireCount;i++){
   auto& b=localFireBindings[i];
   if(liveObject(b.object,b.index)&&*reinterpret_cast<uintptr_t**>(b.object)==b.table+1)*reinterpret_cast<uintptr_t**>(b.object)=b.original;
-  HeapFree(GetProcessHeap(),0,b.table);
+  // Left allocated: an object not restored above may still use its table.
  }
  localFireCount=0;localTargetFunctionCount=0;localHitCopyFailed=false;localHitDiagnostics=0;localDirectDamageClass={};
  localFireActivateCopy.release();localFireTraceCopy.release();

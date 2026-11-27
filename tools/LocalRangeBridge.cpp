@@ -143,7 +143,8 @@ static void removeNativeLocal(){
  if(liveObject(nativeLocalManager,nativeLocalManagerIndex)&&*reinterpret_cast<uintptr_t**>(nativeLocalManager)==nativeLocalTable+1)
   *reinterpret_cast<uintptr_t**>(nativeLocalManager)=nativeLocalOriginalTable;
  nativeLocalManager=0;localStateCount=0;
- HeapFree(GetProcessHeap(),0,nativeLocalTable);nativeLocalTable=nullptr;
+ // The table stays allocated and is reused: an object that was not restored
+ // above must still find valid entries behind its table pointer.
  localTickCopy.release();localInterpolateCopy.release();
  log("Removed local instance presentation; original executable unchanged");
 }
@@ -212,7 +213,7 @@ static void refreshNativeLocalSlice(){
 // Every simulation frame passes through here on its way to the verified copy of
 // the original tick; the only addition is the frame-pacing record.
 static void __fastcall localManagerTickRecorded(uintptr_t manager,float delta,int tickType,uintptr_t tickFunction){
- blackBoxFrame(delta);
+ blackBoxFrame(delta,tickType);
  reinterpret_cast<TickComponentFn>(localTickCopy.address())(manager,delta,tickType,tickFunction);
 }
 static bool installNativeLocal(uintptr_t manager){
@@ -222,7 +223,7 @@ static bool installNativeLocal(uintptr_t manager){
  if(vt[109]!=base+LocalTickSpec.rva||stateVT[8]!=base+LocalInterpolateSpec.rva)return false;
  if(!localTickCopy.create(base,LocalTickSpec)){log("Local tick copy verification failed");return false;}
  if(!localInterpolateCopy.create(base,LocalInterpolateSpec)){localTickCopy.release();log("Local state copy verification failed");return false;}
- nativeLocalTable=static_cast<uintptr_t*>(HeapAlloc(GetProcessHeap(),0,257*sizeof(uintptr_t)));
+ if(!nativeLocalTable)nativeLocalTable=static_cast<uintptr_t*>(HeapAlloc(GetProcessHeap(),0,257*sizeof(uintptr_t)));
  if(!nativeLocalTable){localTickCopy.release();localInterpolateCopy.release();return false;}
  memcpy(nativeLocalTable,vt-1,257*sizeof(uintptr_t));nativeLocalTable[110]=reinterpret_cast<uintptr_t>(localManagerTickRecorded);blackBoxResetFramePacing();
  memcpy(localStateTable,stateVT-1,sizeof(localStateTable));localStateTable[9]=localInterpolateCopy.address();
@@ -352,6 +353,7 @@ static void notifyLocalProjectile(uintptr_t actor){
 #include "LocalTargetHits.h"
 #include "LocalServerCalls.h"
 #include "LocalDiagnostics.h"
+#include "LocalStackSampler.h"
 static void recycleLocalHistory(){
     if(!localPresentationManager)return;
     uintptr_t m=localPresentationManager;
@@ -433,8 +435,17 @@ static void installLocalInput(uintptr_t manager){
     log("Installed local input phase on manager=%llx",(unsigned long long)manager);
 }
 static bool lifeBegin(const char* text);
+static VOID CALLBACK Timer(HWND,UINT,UINT_PTR,DWORD);
 static void command(const char* text){
     log("Command=%s",text);
+    // Unattended diagnostics that need no object scan.
+    if(strstr(text,":frametrace")){blackBoxDumpFrames(root);log("Frame trace written");return;}
+    if(strstr(text,":stacksample")){startStackSampler();log("Stack sampler started");return;}
+    if(const char* period=strstr(text,":timerperiod ")){
+        const int ms=atoi(period+13);
+        if(ms>=10&&ms<=5000&&gameWindow){SetTimer(gameWindow,0x53504543,static_cast<UINT>(ms),Timer);log("Window timer period=%d ms",ms);}
+        return;
+    }
     if(blackBox){
         const char* name=strchr(text,':');name=name?name+1:text;
         if(strcmp(name,"script")){blackBoxMark("command %s",name);}

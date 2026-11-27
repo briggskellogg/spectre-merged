@@ -94,7 +94,7 @@ static void removeOriginalShotPresentation(){
  for(unsigned i=0;i<localCueCount;i++){
   const auto& b=localCueBindings[i];
   if(liveObject(b.object,b.index)&&*reinterpret_cast<uintptr_t**>(b.object)==b.table+1)*reinterpret_cast<uintptr_t**>(b.object)=b.original;
-  HeapFree(GetProcessHeap(),0,b.table);
+  // Left allocated: an object not restored above may still use its table.
  }
  localCueCount=0;localCueDiagnostics=0;localCueFailed=false;localHitCueCopy.release();localTrailCueCopy.release();
 }

@@ -15,6 +15,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 d = json.loads((ROOT / f'logs/feel-{sys.argv[1]}.json').read_text(encoding='utf-8-sig'))
+# Long recordings are collected in pages: feel-<name>.p1.json, .p2.json, ...
+page = 1
+while 'rows' in d and (ROOT / f'logs/feel-{sys.argv[1]}.p{page}.json').exists():
+    more = json.loads((ROOT / f'logs/feel-{sys.argv[1]}.p{page}.json').read_text(encoding='utf-8-sig'))
+    d['rows'].extend(more.get('rows', []))
+    page += 1
+if 'rows' in d and d.get('total') is not None and d['total'] != len(d['rows']):
+    print(f"NOTE: {len(d['rows'])} of {d['total']} recorded rows were collected.")
+if d.get('dropped'):
+    print(f"NOTE: {d['dropped']} rows were dropped in the game (row limit reached).")
 if 'rows' not in d:
     print(json.dumps(d, indent=1)[:4000])
     sys.exit(0)

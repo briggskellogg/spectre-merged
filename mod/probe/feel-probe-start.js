@@ -13,7 +13,8 @@
 // global.feelProbeConfig:
 //   record   'aim' (default) or 'move': which columns are recorded
 //   fire     'tap' | 'hold' | 'none'; shots, gapMs, holdMs
-//   ads      hold aim for the firing window; adsToggles: N aim in/out cycles
+//   ads      hold aim for the firing window (or for adsHoldMs); adsToggles: N aim in/out cycles
+//   sampleMs sampling interval (default 16; 1 records every rendered frame)
 //   aimDummy point at the range dummy once the stillness check has passed
 //   face     {pitch, yaw} to look along before a movement script
 //   script   extra timed inputs: [{at, action, event}] or [{at, axis, value}]
@@ -25,8 +26,9 @@
   if(LibJavascript.GetNetMode(GWorld)!==0||LibGameplay.GetCurrentLevelName(GWorld,true)!=='ShootingRange_P'||global.Merged)
    throw Error('Original standalone Practice required');
   if(global.feelProbe&&global.feelProbe.running)throw Error('A feel probe is already running');
-  const cfg=Object.assign({record:'aim',fire:'none',shots:3,gapMs:1500,holdMs:1500,ads:false,adsToggles:0,aimDummy:false,face:null,script:[],durationMs:8000},global.feelProbeConfig||{});
+  const cfg=Object.assign({record:'aim',fire:'none',shots:3,gapMs:1500,holdMs:1500,ads:false,adsHoldMs:0,adsToggles:0,aimDummy:false,face:null,script:[],durationMs:8000,sampleMs:16},global.feelProbeConfig||{});
   if(cfg.durationMs>20000)throw Error('Probe duration is limited to 20 seconds');
+  if(!(cfg.sampleMs>=1&&cfg.sampleMs<=100))throw Error('sampleMs must be between 1 and 100');
   for(const step of cfg.script)if(!(step.at>=600))throw Error('Scripted inputs must start at 600 ms or later');
   const input=UMTInputBlueprintFunctionLibrary['^AAgNh6FqdtXuHkP3IqNE87lBE'],axis=UMTInputBlueprintFunctionLibrary['^AAcN8ZpFIEUU5jP4ytMSocxbD'];
   if(typeof input!=='function'||typeof axis!=='function')throw Error('Original engine input test methods unavailable');
@@ -35,14 +37,20 @@
   let dummy=Array.from(LibGameplay.GetAllActorsOfClass(GWorld,pawnClass).OutActors).find(a=>/BP_Spectre_Bot_ShootingRange_Dummy_C_/.test(String(a)));
   const norm=a=>a>180?a-360:a,r3=v=>Math.round(v*1000)/1000,r1=v=>Math.round(v*10)/10;
   const columns=cfg.record==='move'
-   ?['at','frame','ctrlY','posX','posY','posZ','simX','simY','simZ','camX','camY','camZ','speed','velZ','fov']
-   :['at','frame','ctrlP','ctrlY','view0P','view0Y','aim1P','aim1Y','aim2P','aim2Y','camP','camY','fov','clip','state','hp','armor','opticX','opticY','adsFrac','viewAdsFrac','weaponAdsProgress'];
-  const t={running:true,started:Date.now(),cfg,rows:[],events:[],inputs:[],errors:[],dummy:String(dummy),weapon:String(pawn.GetPrimaryEquippedItem()),columns};
+   ?['at','frame','ctrlY','posX','posY','posZ','simX','simY','simZ','camX','camY','camZ','speed','velZ','fov','eframe']
+   :['at','frame','ctrlP','ctrlY','view0P','view0Y','aim1P','aim1Y','aim2P','aim2Y','camP','camY','fov','clip','state','hp','armor','opticX','opticY','adsFrac','viewAdsFrac','weaponAdsProgress','eframe'];
+  const t={running:true,started:Date.now(),cfg,rows:[],dropped:0,events:[],inputs:[],errors:[],dummy:String(dummy),weapon:String(pawn.GetPrimaryEquippedItem()),columns};
   global.feelProbe=t;
   const at=()=>Date.now()-t.started;
   const note=(list,value)=>{if(list.length<200)list.push(value);};
   const moveKeys=['W','A','S','D','SpaceBar','LeftControl','LeftShift'].map(n=>{const k=new FKey();k.KeyName=n;return k;});
   const keyHeld=()=>moveKeys.some(k=>{try{return pc.IsInputKeyDown(k);}catch(e){return false;}});
+  // The engine's test input presses the bound keys, so once the probe itself has
+  // sent a movement or key input the keyboard can no longer tell a player apart
+  // (measured: every movement probe stopped itself 17 ms after its first input).
+  // From then on only a view moved by hand counts as a player taking over.
+  let ownKeys=false;
+  const engineFrame=()=>{try{return Number(LibSystem.GetFrameCount());}catch(e){return null;}};
   // Delivery of the original damage and gameplay-event delegates, read-only.
   const handles=[];
   const listen=(name,owner,make)=>{try{const d=owner[name];const h=d.Add(make);handles.push(()=>d.Remove(h));}catch(e){note(t.errors,name+': '+e);}};
@@ -53,9 +61,9 @@
   if(dummy){
    const seen=name=>()=>note(t.events,{at:at(),type:name});
    try{
+    // Player pawns keep health on their avatar state; only other actors have this component.
     const health=dummy.HealthComponent;
-    listen('OnHandlePointDamage',health,seen('Target.OnHandlePointDamage'));
-    listen('OnHandleOutOfHealth',health,seen('Target.OnHandleOutOfHealth'));
+    if(health){listen('OnHandlePointDamage',health,seen('Target.OnHandlePointDamage'));listen('OnHandleOutOfHealth',health,seen('Target.OnHandleOutOfHealth'));}
    }catch(e){note(t.errors,'HealthComponent: '+e);}
    listen('OnTakeAnyDamage',dummy,seen('Target.OnTakeAnyDamage'));
    listen('OnPawnDeath',dummy,seen('Target.OnPawnDeath'));
@@ -70,7 +78,7 @@
    try{
     const p=pc.K2_GetPawn(),c=ctrl();
     // Hands on the controls: stop at once, releasing every test input.
-    if(base&&(moved(c,base,0.08)||keyHeld())){t.stop('player-input-detected');return;}
+    if(base&&(moved(c,base,0.08)||(!ownKeys&&keyHeld()))){t.stop('player-input-detected');return;}
     let row;
     if(cfg.record==='move'){
      const velocity=(()=>{try{const v=p.GetVelocity();return [r1(Math.hypot(v.X,v.Y)),r1(v.Z)];}catch(e){return [null,null];}})();
@@ -85,13 +93,14 @@
       [get(()=>p.GetADSFrac()),get(()=>p.GetViewStateADSFrac()),w?get(()=>w.GetOwnerViewStateADSProgress()):null]);
     }
     const key=row.join(',');
-    if(key!==last){last=key;if(t.rows.length<330)t.rows.push([at(),LibFixedTick.GetCurrentFrame(GWorld)].concat(row));}
+    // Collected in pages (feel-probe-collect.js), so the limit is memory, not one reply.
+    if(key!==last){last=key;if(t.rows.length<2400)t.rows.push([at(),LibFixedTick.GetCurrentFrame(GWorld)].concat(row,[engineFrame()]));else t.dropped++;}
    }catch(e){note(t.errors,'sample: '+e);}
   };
   const timers=[],axes=new Set();
   const schedule=(when,fn)=>timers.push(setTimeout(()=>{if(!t.running)return;try{fn();}catch(e){note(t.errors,String(e));}},when));
-  const press=(action,event,when)=>schedule(when,()=>{input(pc,action,event);note(t.inputs,{at:at(),action,event});});
-  const push=(name,value,when)=>schedule(when,()=>{axis(pc,name,value);axes.add(name);note(t.inputs,{at:at(),axis:name,value});});
+  const press=(action,event,when)=>schedule(when,()=>{if(action!=='Fire'&&action!=='AltFire')ownKeys=true;input(pc,action,event);note(t.inputs,{at:at(),action,event});});
+  const push=(name,value,when)=>schedule(when,()=>{ownKeys=true;axis(pc,name,value);axes.add(name);note(t.inputs,{at:at(),axis:name,value});});
   let fireEnd=500;
   if(cfg.ads)press('AltFire',0,600);
   const fireFrom=cfg.ads?1300:700;
@@ -102,14 +111,14 @@
   }else if(cfg.fire==='hold'){press('Fire',0,fireFrom);press('Fire',1,fireFrom+cfg.holdMs);fireEnd=fireFrom+cfg.holdMs;}
   else if(cfg.fire==='tap')for(let i=0;i<cfg.shots;i++){press('Fire',0,fireFrom+i*cfg.gapMs);press('Fire',1,fireFrom+80+i*cfg.gapMs);fireEnd=fireFrom+80+i*cfg.gapMs;}
   if(cfg.ads){
-   const release=Math.min(cfg.durationMs-900,fireEnd+1200);
+   const release=Math.min(cfg.durationMs-900,cfg.adsHoldMs?600+cfg.adsHoldMs:fireEnd+1200);
    press('AltFire',1,release);
    // If aiming is set to toggle, the release leaves the sights up: toggle back.
    const fov0=pc.PlayerCameraManager.GetFOVAngle();
    schedule(release+500,()=>{if(pc.PlayerCameraManager.GetFOVAngle()<fov0-1){input(pc,'AltFire',0);note(t.inputs,{at:at(),action:'AltFire',event:0,toggleBack:true});setTimeout(()=>{try{input(pc,'AltFire',1);}catch(e){}},90);}});
   }
   for(const step of cfg.script){if(step.axis)push(step.axis,step.value,step.at);else press(step.action,step.event,step.at);}
-  const interval=setInterval(sample,16);
+  const interval=setInterval(sample,cfg.sampleMs);
   t.stop=function(reason){
    if(!t.running)return;t.running=false;t.stopReason=reason;t.ended=at();
    clearInterval(interval);timers.forEach(clearTimeout);

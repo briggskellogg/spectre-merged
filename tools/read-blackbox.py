@@ -18,7 +18,7 @@ d = path.read_bytes()
 if d[:7] != b'SMBBOX1':
     sys.exit('not a recorder file')
 (version, pid, base, start_tick, start_ft, heartbeat, frame_tick, exit_path, exit_code, exit_tick, exit_address,
- frames, frame_sum, frame_max, _reserved) = struct.unpack_from('<IIQQQQQIIQQQdfI', d, 8)
+ frames, frame_sum, frame_max, quiet_traps) = struct.unpack_from('<IIQQQQQIIQQQdfI', d, 8)
 buckets = struct.unpack_from('<8Q', d, 104)
 exception_next, marker_next, hitch_next, scripts, exception_total, last_script = struct.unpack_from('<IIIIQQ', d, 168)
 started = datetime.datetime(1601, 1, 1) + datetime.timedelta(microseconds=start_ft // 10)
@@ -68,7 +68,7 @@ for i in range(min(exception_next, 128)):
     tick, thread, code, address, info0, info1 = struct.unpack_from('<QIIQQQ', d, 200 + i * 40)
     exceptions.append((tick, thread, code, address, info0, info1))
 exceptions.sort()
-print(f'exceptions reaching structured handling: {exception_total} total; last {len(exceptions[-25:])}:')
+print(f'exceptions reaching structured handling: {exception_total} recorded in total (plus {quiet_traps} routine traps from system libraries, not recorded); last {len(exceptions[-25:])}:')
 for tick, thread, code, address, info0, info1 in exceptions[-25:]:
     detail = ''
     if code == 0xC0000005:

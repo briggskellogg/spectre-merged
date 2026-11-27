@@ -26,7 +26,7 @@ struct BlackBox{
  uint64_t exitTick,exitAddress;
  uint64_t frames;
  double frameMsSum;
- float frameMsMax;uint32_t reserved;
+ float frameMsMax;uint32_t quietTraps;   // breakpoint/single-step traps raised outside the game image
  uint64_t frameBuckets[8];        // <6, <9, <13, <17.5, <25, <34, <50, >=50 ms
  uint32_t exceptionNext,markerNext,hitchNext,scripts;
  uint64_t exceptionTotal,lastScriptTick;
@@ -53,6 +53,13 @@ static LONG CALLBACK blackBoxException(EXCEPTION_POINTERS* ep){
  const DWORD code=ep->ExceptionRecord->ExceptionCode;
  // Debugger chatter and thread naming are not failures.
  if(code==0x40010006||code==0x4001000a||code==0x406d1388)return EXCEPTION_CONTINUE_SEARCH;
+ // About 25 breakpoint traps a second are raised from system libraries in this
+ // process and handled by the client itself (measured November 27: 5,368 in
+ // 218 s). Counted, not recorded, so they cannot push real faults out of the ring.
+ if(code==0x80000003||code==0x80000004){
+  const uint64_t at=reinterpret_cast<uint64_t>(ep->ExceptionRecord->ExceptionAddress);
+  if(at<b->imageBase||at>=b->imageBase+0x96ae000ull){InterlockedIncrement(reinterpret_cast<volatile LONG*>(&b->quietTraps));return EXCEPTION_CONTINUE_SEARCH;}
+ }
  BlackBoxException& e=b->exceptions[(InterlockedIncrement(reinterpret_cast<volatile LONG*>(&b->exceptionNext))-1)%128];
  e.tick=GetTickCount64();e.thread=GetCurrentThreadId();e.code=code;
  e.address=reinterpret_cast<uint64_t>(ep->ExceptionRecord->ExceptionAddress);
@@ -61,11 +68,27 @@ static LONG CALLBACK blackBoxException(EXCEPTION_POINTERS* ep){
  InterlockedIncrement64(reinterpret_cast<volatile LONG64*>(&b->exceptionTotal));
  return EXCEPTION_CONTINUE_SEARCH;
 }
-static void blackBoxFrame(float gameDeltaSeconds){
+// The last 8,192 calls of the simulation tick, one line each: how long after
+// the previous call, the delta the engine passed, and the tick type. Written
+// to logs/frame-trace.tsv by the `frametrace` command.
+struct FrameTraceSample{float ms,gameDeltaMs;uint32_t tick;uint32_t type;};
+static FrameTraceSample frameTrace[8192];
+static unsigned frameTraceNext=0;
+static void blackBoxDumpFrames(const char* rootPath){
+ char path[MAX_PATH];snprintf(path,sizeof(path),"%slogs/frame-trace.tsv",rootPath);
+ FILE* out=fopen(path,"w");if(!out)return;
+ fprintf(out,"ms\tgameDeltaMs\ttickType\ttick\n");
+ const unsigned total=frameTraceNext,count=total<8192?total:8192;
+ for(unsigned i=0;i<count;i++){const FrameTraceSample& s=frameTrace[(total-count+i)%8192];fprintf(out,"%.3f\t%.3f\t%u\t%u\n",s.ms,s.gameDeltaMs,s.type,s.tick);}
+ fclose(out);
+}
+static void blackBoxFrame(float gameDeltaSeconds,int tickType){
  BlackBox* b=blackBox;if(!b)return;
  LARGE_INTEGER now;QueryPerformanceCounter(&now);
  if(blackBoxLastFrame.QuadPart&&blackBoxFrequency.QuadPart){
   const double ms=(now.QuadPart-blackBoxLastFrame.QuadPart)*1000.0/blackBoxFrequency.QuadPart;
+  FrameTraceSample& sample=frameTrace[(frameTraceNext++)%8192];
+  sample.ms=static_cast<float>(ms);sample.gameDeltaMs=gameDeltaSeconds*1000.0f;sample.tick=static_cast<uint32_t>(GetTickCount64());sample.type=static_cast<uint32_t>(tickType);
   // A gap of seconds is a load or a pause, not a frame.
   if(ms<5000){
    b->frames++;b->frameMsSum+=ms;if(ms>b->frameMsMax)b->frameMsMax=static_cast<float>(ms);

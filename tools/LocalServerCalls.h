@@ -81,7 +81,7 @@ static void removeLocalServerCalls(){
  for(unsigned i=0;i<localCallspaceCount;i++){
   auto& b=localCallspaceBindings[i];
   if(liveObject(b.object,b.index)&&*reinterpret_cast<uintptr_t**>(b.object)==b.table+1)*reinterpret_cast<uintptr_t**>(b.object)=b.original;
-  if(b.table)HeapFree(GetProcessHeap(),0,b.table);
+  // The table is left allocated: a destroyed-but-not-yet-freed actor may still use it.
   b={};
  }
  for(unsigned i=0;i<localServerFunctionCount;i++)

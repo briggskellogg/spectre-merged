@@ -1,7 +1,11 @@
 // Unattended sessions only. Starts Practice from the main menu through the same
 // lobby calls the menu's own Practice selection and START button make
-// (LobbySwitcher.switchToLobbyMode for Practice, then the play button's
-// StartMatchmaking), so an unattended run follows the path the player takes:
+// (LobbySwitcher.switchToLobbyMode for Practice, then, as the play button does
+// for the Practice and Custom modes, StartCustomGame), so an unattended run
+// follows the path the player takes. The first version called StartMatchmaking,
+// which the menu only uses for the queued modes: the range still loaded, but the
+// lobby was left with a request in flight and the return to the menu never
+// completed (measured November 27, 2026).
 // the local backend queues the request and the launcher performs the travel.
 // Progress is kept in global.autoPractice and read with read-practice-start.js.
 (function(){
@@ -20,7 +24,7 @@
   const error=e=>{try{return e&&(e.Message&&e.Message.ToString?e.Message.ToString():JSON.stringify(e));}catch(x){return String(e);}};
   const start=()=>{
    status.ready=describe();say('starting');
-   lobby.StartMatchmaking(()=>say('start-predicted'),(ok,e)=>{status.startResult=!!ok;say(ok?'started':'start-failed',ok?'':error(e));if(!ok)status.error='StartMatchmaking failed: '+error(e);},()=>{status.error='StartMatchmaking aborted';say('start-aborted');});
+   lobby.StartCustomGame(()=>say('start-predicted'),(ok,e)=>{status.startResult=!!ok;say(ok?'started':'start-failed',ok?'':error(e));if(!ok)status.error='StartCustomGame failed: '+error(e);},()=>{status.error='StartCustomGame aborted';say('start-aborted');});
   };
   const s=lobby.LobbyState;
   if(s.LobbyMode==='tutorial'&&s.Map==='ShootingRange_P'&&s.Profile==='ShootingRange_P'){start();return JSON.stringify(status);}

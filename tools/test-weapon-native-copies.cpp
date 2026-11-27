@@ -79,10 +79,17 @@ int main(){
  auto altered=LocalWeaponFireStopSpec;altered.hash=LocalNativeCopy::hash(original,altered.size);
  CHECK(!rejected.create(image,altered)&&!rejected.address()); // exact branch guard, even with matching hash
  original[0x133]^=1;
+ // A released copy stays mapped and is reused: game objects may still point at it.
+ const uintptr_t kept[5]={tick.address(),fx.address(),fire.address(),stop.address(),sound.address()};
  tick.release();fx.release();fire.release();stop.release();sound.release();
- CHECK(!tick.address()&&!fx.address()&&!fire.address()&&!stop.address()&&!sound.address());
+ CHECK(tick.address()==kept[0]&&fx.address()==kept[1]&&fire.address()==kept[2]&&stop.address()==kept[3]&&sound.address()==kept[4]);
+ CHECK(sound.create(image,LocalWeaponFireSoundSpec)&&sound.address()==kept[4]);
+ CHECK(tick.create(image,LocalWeaponTickSpec,&effectCall,1)&&tick.address()==kept[0]);
+ CHECK(unchangedOtherBytes(image,tick,LocalWeaponTickSpec,nullptr,0));
+ // A kept copy is never replaced by a different function, and never unmapped to make room for one.
+ CHECK(!sound.create(image,LocalWeaponFireStopSpec)&&sound.address()==kept[4]);
  CHECK(originalsMatch(image,specs,5));
  CHECK(RtlDeleteFunctionTable(entries));CHECK(VirtualFree(reinterpret_cast<void*>(image),0,MEM_RELEASE));
- printf("PASS: %u isolated native-copy checks; original bytes preserved, exact gates, call thunks, hash/tamper rejection and release. Synthetic unwind only; gameplay NOT tested.\n",checks);
+ printf("PASS: %u isolated native-copy checks; original bytes preserved, exact gates, call thunks, hash/tamper rejection, and copies kept and reused after release. Synthetic unwind only; gameplay NOT tested.\n",checks);
  return 0;
 }

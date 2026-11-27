@@ -12,6 +12,10 @@ class LocalNativeCopy {
  RUNTIME_FUNCTION entries[256]={};
  unsigned count=0;
  bool registered=false;
+ unsigned createdRva=0;
+ bool verified=false;
+ // Unmaps a copy nothing uses yet (a failed or unverified build).
+ void discard(){if(registered)RtlDeleteFunctionTable(entries);registered=false;count=0;if(code)VirtualFree(code,0,MEM_RELEASE);code=nullptr;verified=false;createdRva=0;}
 public:
  struct CallOverride { unsigned targetRva; uintptr_t replacement; };
  static bool preparePages(uintptr_t address,unsigned size){
@@ -37,7 +41,11 @@ public:
  }
  uintptr_t address()const{return reinterpret_cast<uintptr_t>(code);}
  bool create(uintptr_t image,const NativeCopySpec& spec,const CallOverride* overrides=nullptr,unsigned overrideCount=0){
-  if(code||overrideCount>8||(overrideCount&&!overrides))return false;
+  // A verified copy lives for the rest of the process and is reused by the
+  // next range session: objects made during a long session can still point
+  // at it after the range is left, so it must never be unmapped under them.
+  if(code){if(verified)return createdRva==spec.rva;discard();}
+  if(overrideCount>8||(overrideCount&&!overrides))return false;
   const auto original=reinterpret_cast<unsigned char*>(image+spec.rva);
   if(!preparePages(image+spec.rva,spec.size))return false;
   if(hash(original,spec.size)!=spec.hash)return false;
@@ -57,25 +65,25 @@ public:
   }
   for(unsigned i=0;i<spec.count;i++){
    const auto& r=spec.relocations[i];
-   if(r.offset+r.width>spec.size||r.next>spec.size){release();return false;}
+   if(r.offset+r.width>spec.size||r.next>spec.size){discard();return false;}
    uintptr_t target=r.internal?address()+r.target-spec.rva:image+r.target;
    for(unsigned j=0;j<overrideCount;j++)if(!r.internal&&r.target==overrides[j].targetRva){
-    if(r.offset<1||original[r.offset-1]!=0xe8||r.width!=4){release();return false;}
+    if(r.offset<1||original[r.offset-1]!=0xe8||r.width!=4){discard();return false;}
     overrideUses[j]++;
     target=address()+thunkStart+j*16;
    }
    const intptr_t displacement=static_cast<intptr_t>(target)-static_cast<intptr_t>(address()+r.next);
    if(r.width==4&&displacement>=INT32_MIN&&displacement<=INT32_MAX){int32_t d=static_cast<int32_t>(displacement);memcpy(code+r.offset,&d,4);}
    else if(r.width==1&&displacement>=INT8_MIN&&displacement<=INT8_MAX)code[r.offset]=static_cast<unsigned char>(displacement);
-   else{release();return false;}
+   else{discard();return false;}
   }
-  for(unsigned i=0;i<overrideCount;i++)if(overrideUses[i]!=1){release();return false;}
+  for(unsigned i=0;i<overrideCount;i++)if(overrideUses[i]!=1){discard();return false;}
   for(unsigned i=0;i<spec.gateCount;i++){
    const unsigned off=spec.gates[i];
    const bool opticGate=spec.rva==0x3431070&&spec.size==0x1b8&&off==0x34;
    const bool cueRoleGate=(spec.rva==0x3361e30&&spec.size==0x92d&&off==0x109)||
                           (spec.rva==0x33096a0&&spec.size==0x1d7&&off==0x8e);
-   if(off+6>spec.size||original[off]!=0x0f||original[off+1]!=((opticGate||cueRoleGate)?0x84:0x85)){release();return false;}
+   if(off+6>spec.size||original[off]!=0x0f||original[off+1]!=((opticGate||cueRoleGate)?0x84:0x85)){discard();return false;}
    memset(code+off,0x90,6);
   }
   if(spec.rva==0x30c8950){
@@ -83,7 +91,7 @@ public:
    // Per-instance installation is restricted to the local authoritative puck.
    const unsigned char expected[]={0x4c,0x8b,0x70,0x38};
    const unsigned char localState[]={0x49,0x89,0xc6,0x90};
-   if(spec.size!=0x46a||memcmp(original+0x85,expected,4)){release();return false;}
+   if(spec.size!=0x46a||memcmp(original+0x85,expected,4)){discard();return false;}
    memcpy(code+0x85,localState,4);
   }
   if(spec.rva==0x34340b0){
@@ -91,12 +99,12 @@ public:
    // actor role, simulation, native shot/recoil data or executable image.
    const unsigned char compare[]={0x80,0xbb,0x14,0x01,0,0,3};
    const unsigned char branch[]={0x74,0x10};
-   if(spec.size!=0x392||memcmp(original+0x27d,compare,7)||memcmp(original+0x291,branch,2)){release();return false;}
+   if(spec.size!=0x392||memcmp(original+0x27d,compare,7)||memcmp(original+0x291,branch,2)){discard();return false;}
    memset(code+0x291,0x90,2);
   }
   if(spec.rva==0x343fb70){
    const unsigned char guard[]={0x80,0x78,0x31,0,0x75,0x78,0x80,0x78,0x32,0,0x75,0x72};
-   if(spec.size!=0x4b7||memcmp(original+0x1ce,guard,sizeof(guard))){release();return false;}
+   if(spec.size!=0x4b7||memcmp(original+0x1ce,guard,sizeof(guard))){discard();return false;}
    // Local authority needs the original ViewState event. Keep the predicted
    // state guard and all first-person/owner checks to avoid duplicate kick.
    memset(code+0x1d2,0x90,2);
@@ -104,9 +112,9 @@ public:
   if(spec.rva==0x3442600){
    const unsigned offsets[]={0x409,0x776,0x8e2};
    const unsigned char jumps[]={0x20,0x30,0x12};
-   if(spec.size!=0x930){release();return false;}
+   if(spec.size!=0x930){discard();return false;}
    for(unsigned i=0;i<3;i++){
-    if(original[offsets[i]]!=0x74||original[offsets[i]+1]!=jumps[i]){release();return false;}
+    if(original[offsets[i]]!=0x74||original[offsets[i]+1]!=jumps[i]){discard();return false;}
     memset(code+offsets[i],0x90,2);
    }
    // Original one-shot/start-loop/update routing, event/skin data, attenuation,
@@ -114,12 +122,12 @@ public:
   }
   if(spec.rva==0x3440030){
    const unsigned char guard[]={0x80,0xbb,0x14,0x01,0,0,3,0x74,0x0d};
-   if(spec.size!=0x156||memcmp(original+0x12b,guard,sizeof(guard))){release();return false;}
+   if(spec.size!=0x156||memcmp(original+0x12b,guard,sizeof(guard))){discard();return false;}
    memset(code+0x132,0x90,2); // matching original stop, with the real sound ID
   }
   if(spec.rva==0x306d830){
    const unsigned char expected[]={0x0f,0x84,0xbf,0,0,0};
-   if(spec.size!=0x119||memcmp(original+0x3d,expected,6)){release();return false;}
+   if(spec.size!=0x119||memcmp(original+0x3d,expected,6)){discard();return false;}
    // Only the no-network-driver branch changes; all avatar, first/third person,
    // spectator and dedicated-server checks remain original. Caller is scoped
    // to screen-effect components in our active standalone training world.
@@ -131,17 +139,21 @@ public:
   unsigned cursor=spec.rva;
   while(cursor<spec.rva+spec.size){
    DWORD64 tableBase=0;auto f=RtlLookupFunctionEntry(image+cursor,&tableBase,nullptr);
-   if(!f||tableBase!=image||f->BeginAddress!=cursor||f->EndAddress<=cursor||f->EndAddress>spec.rva+spec.size||count>=256){release();return false;}
+   if(!f||tableBase!=image||f->BeginAddress!=cursor||f->EndAddress<=cursor||f->EndAddress>spec.rva+spec.size||count>=256){discard();return false;}
    entries[count++]={static_cast<DWORD>(address()-image+f->BeginAddress-spec.rva),static_cast<DWORD>(address()-image+f->EndAddress-spec.rva),f->UnwindData};
    cursor=f->EndAddress;
   }
-  if(!RtlAddFunctionTable(entries,count,image)){release();return false;}
+  if(!RtlAddFunctionTable(entries,count,image)){discard();return false;}
   registered=true;
-  DWORD ignored=0;if(!VirtualProtect(code,allocationSize,PAGE_EXECUTE_READ,&ignored)){release();return false;}
+  DWORD ignored=0;if(!VirtualProtect(code,allocationSize,PAGE_EXECUTE_READ,&ignored)){discard();return false;}
   FlushInstructionCache(GetCurrentProcess(),code,allocationSize);
   DWORD64 tableBase=0;auto f=RtlLookupFunctionEntry(address(),&tableBase,nullptr);
-  if(!f||tableBase!=image||f->BeginAddress!=entries[0].BeginAddress||f->UnwindData!=entries[0].UnwindData){release();return false;}
-  return hash(original,spec.size)==spec.hash;
+  if(!f||tableBase!=image||f->BeginAddress!=entries[0].BeginAddress||f->UnwindData!=entries[0].UnwindData){discard();return false;}
+  verified=hash(original,spec.size)==spec.hash;createdRva=spec.rva;
+  return verified;
  }
- void release(){if(registered)RtlDeleteFunctionTable(entries);registered=false;count=0;if(code)VirtualFree(code,0,MEM_RELEASE);code=nullptr;}
+ // Deliberately keeps the copy mapped (see create). Until v53 this unmapped the
+ // code when the range was left; the November 26 session that ended within a
+ // second of that teardown is the reason it no longer does.
+ void release(){}
 };
