@@ -6,9 +6,9 @@
 # recordings under logs/feel-<Tag>-*.json, then reports how the process ended
 # and decodes the bridge's flight recorder.
 #
-# Stages: idle, probes, dummy, leave. The player's saved display settings are
+# Stages: idle, symbols, census, aim, recoil, move, dummy, leave. The player's saved display settings are
 # checked before and after and restored if this run changed them.
-param([string]$Tag = 'auto', [string[]]$Stages = @('idle','probes','dummy','leave'), [int]$IdleSeconds = 20,
+param([string]$Tag = 'auto', [string[]]$Stages = @('idle','symbols','census','aim','recoil','move','dummy','leave'), [int]$IdleSeconds = 20,
       [int]$BuildVersion = 0, [switch]$KeepOpen, [switch]$Visible)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -93,6 +93,19 @@ function Probe([string]$Name, [string]$Config, [int]$DurationMs) {
     Start-Sleep -Milliseconds ($DurationMs + 700)
     Save $Name (Invoke-GameFile 'mod/probe/feel-probe-collect.js')
 }
+function Send-BridgeCommand([string]$Command) {
+    # Same mailbox the launcher uses, under the same lock.
+    $lock = $null
+    $deadline = [datetime]::UtcNow.AddSeconds(15)
+    do {
+        try { $lock = [IO.File]::Open((Join-Path $runtime 'local-command.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+        catch [IO.IOException] { if ([datetime]::UtcNow -ge $deadline) { throw }; Start-Sleep -Milliseconds 150 }
+    } while (!$lock)
+    try {
+        [IO.File]::WriteAllText((Join-Path $runtime 'native-command-v9.txt'), ([guid]::NewGuid().ToString('N') + ':' + $Command))
+        Start-Sleep -Milliseconds 1800
+    } finally { $lock.Dispose() }
+}
 function Test-GameAlive { $process = Get-Game; if (!$process) { return $false }; $process.Refresh(); return !$process.HasExited }
 $outcome = 'incomplete'
 try {
@@ -113,12 +126,34 @@ try {
         Write-Output "stage: $stage"
         switch ($stage) {
             'idle' { Start-Sleep -Seconds $IdleSeconds }
-            'probes' {
-                # Starting pistol, 12 rounds. Hip fire: spaced shots, then a fast string; then aimed.
+            'symbols' {
+                # One-time table of every function object and its native entry point.
+                Send-BridgeCommand 'symbols'
+                Start-Sleep -Seconds 4
+                $table = Join-Path $root 'logs/native-symbols.tsv'
+                if (Test-Path -LiteralPath $table) { Copy-Item -LiteralPath $table -Destination (Join-Path $root "logs/native-symbols-$Tag.tsv") -Force; Write-Output "symbols: $((Get-Content -LiteralPath $table | Measure-Object -Line).Lines) rows" }
+            }
+            'census' {
+                # Log every server call the engine absorbs from the local controller and bodies from here on.
+                Send-BridgeCommand 'servercalls'
+                Send-BridgeCommand 'aimstate'
+            }
+            'aim' {
+                Probe 'aim-toggle' "{adsToggles:5,durationMs:7000}" 7000
+                Send-BridgeCommand 'aimstate'
+                Probe 'aim-hold' "{ads:true,fire:'none',durationMs:5000}" 5000
+            }
+            'recoil' {
+                # Starting pistol, 12 rounds: spaced hip shots, a fast string, then aimed shots.
                 Probe 'taps'  "{fire:'tap',shots:3,gapMs:1200,durationMs:5500}" 5500
                 Probe 'rapid' "{fire:'tap',shots:5,gapMs:220,durationMs:4500}" 4500
-                Probe 'ads'   "{ads:true,fire:'tap',shots:2,gapMs:1200,durationMs:6500}" 6500
-                Probe 'adstoggle' "{adsToggles:6,fire:'none',durationMs:7500}" 7500
+                Probe 'ads-taps' "{ads:true,fire:'tap',shots:2,gapMs:1200,durationMs:6500}" 6500
+            }
+            'move' {
+                # Forward, stop, strafe, jump, crouch and walk along a fixed heading with the original inputs.
+                Probe 'move-forward' "{record:'move',face:{yaw:0},script:[{at:700,axis:'MoveForward',value:1},{at:2200,axis:'MoveForward',value:0},{at:2900,axis:'MoveForward',value:-1},{at:4300,axis:'MoveForward',value:0}],durationMs:5200}" 5200
+                Probe 'move-strafe' "{record:'move',face:{yaw:0},script:[{at:700,axis:'MoveRight',value:1},{at:1700,axis:'MoveRight',value:-1},{at:2700,axis:'MoveRight',value:0},{at:3100,action:'Jump',event:0},{at:3200,action:'Jump',event:1}],durationMs:5000}" 5000
+                Probe 'move-crouch' "{record:'move',face:{yaw:0},script:[{at:700,action:'UseCrouchHold',event:0},{at:1000,axis:'MoveForward',value:1},{at:2200,action:'UseCrouchHold',event:1},{at:3400,axis:'MoveForward',value:0}],durationMs:4600}" 4600
             }
             'dummy' {
                 $walk = Invoke-GameFile 'mod/probe/walk-to-dummy.js'

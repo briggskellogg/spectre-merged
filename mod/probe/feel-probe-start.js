@@ -1,15 +1,23 @@
-// Diagnostic only, started by hand; never part of a normal launch.
-// Fires through the original engine test-input path (no OS input, no custom
-// shot, recoil or damage) and records what the original game then does:
-// view/aim rotation per frame, ammunition, field of view, weapon state, target
-// health, and the damage/gameplay events delivered to the local player state.
+// Diagnostic only, for unattended sessions; never part of a normal launch.
+// Drives the possessed body through the original engine test-input path (no OS
+// input, no custom shot, recoil, damage or movement) and records what the
+// original game then does, once per frame.
 //
-// It must only run with nobody at the controls. The first v51 probe session ran
+// It must only run with nobody at the controls. The first probe session ran
 // while the player was still playing: it pressed their trigger and dropped their
-// aim. So the probe now waits, sends nothing if the view moved or a movement key
-// is down, and stops (releasing its inputs) the moment the view is moved by hand.
+// aim; a later one snapped their view and walked their character. So nothing is
+// sent, and the view is not touched, unless the view has been still and no
+// movement key is held for the first 450 ms, and the probe stops (releasing only
+// what it pressed) the moment the view is moved by hand.
 //
-// Configure with global.feelProbeConfig; collect with feel-probe-collect.js.
+// global.feelProbeConfig:
+//   record   'aim' (default) or 'move': which columns are recorded
+//   fire     'tap' | 'hold' | 'none'; shots, gapMs, holdMs
+//   ads      hold aim for the firing window; adsToggles: N aim in/out cycles
+//   aimDummy point at the range dummy once the stillness check has passed
+//   face     {pitch, yaw} to look along before a movement script
+//   script   extra timed inputs: [{at, action, event}] or [{at, axis, value}]
+// Collect with feel-probe-collect.js.
 (function(){
  if(typeof GWorld==='undefined')return 'Aux';
  try{
@@ -17,27 +25,24 @@
   if(LibJavascript.GetNetMode(GWorld)!==0||LibGameplay.GetCurrentLevelName(GWorld,true)!=='ShootingRange_P'||global.Merged)
    throw Error('Original standalone Practice required');
   if(global.feelProbe&&global.feelProbe.running)throw Error('A feel probe is already running');
-  const cfg=Object.assign({fire:'tap',shots:3,gapMs:1500,holdMs:1500,ads:false,adsToggles:0,aimDummy:false,durationMs:8000,authority:[]},global.feelProbeConfig||{});
+  const cfg=Object.assign({record:'aim',fire:'none',shots:3,gapMs:1500,holdMs:1500,ads:false,adsToggles:0,aimDummy:false,face:null,script:[],durationMs:8000},global.feelProbeConfig||{});
   if(cfg.durationMs>20000)throw Error('Probe duration is limited to 20 seconds');
-  const input=UMTInputBlueprintFunctionLibrary['^AAgNh6FqdtXuHkP3IqNE87lBE'];
-  if(typeof input!=='function')throw Error('Original engine input test method unavailable');
+  for(const step of cfg.script)if(!(step.at>=600))throw Error('Scripted inputs must start at 600 ms or later');
+  const input=UMTInputBlueprintFunctionLibrary['^AAgNh6FqdtXuHkP3IqNE87lBE'],axis=UMTInputBlueprintFunctionLibrary['^AAcN8ZpFIEUU5jP4ytMSocxbD'];
+  if(typeof input!=='function'||typeof axis!=='function')throw Error('Original engine input test methods unavailable');
   const pawn=pc.K2_GetPawn(),ps=pc.PlayerState;
-  let dummy=Array.from(LibGameplay.GetAllActorsOfClass(GWorld,typeof ASpectrePlayerPawn!=='undefined'?ASpectrePlayerPawn:AActor).OutActors).find(a=>/BP_Spectre_Bot_ShootingRange_Dummy_C_/.test(String(a)));
-  const norm=a=>a>180?a-360:a,r3=v=>Math.round(v*1000)/1000;
-  const t={running:true,started:Date.now(),cfg,rows:[],events:[],inputs:[],errors:[],dummy:String(dummy),weapon:String(pawn.GetPrimaryEquippedItem()),
-   columns:['at','frame','ctrlP','ctrlY','view0P','view0Y','aim1P','aim1Y','aim2P','aim2Y','camP','camY','fov','clip','state','hp','armor','opticX','opticY']};
+  const pawnClass=typeof ASpectrePlayerPawn!=='undefined'?ASpectrePlayerPawn:AActor;
+  let dummy=Array.from(LibGameplay.GetAllActorsOfClass(GWorld,pawnClass).OutActors).find(a=>/BP_Spectre_Bot_ShootingRange_Dummy_C_/.test(String(a)));
+  const norm=a=>a>180?a-360:a,r3=v=>Math.round(v*1000)/1000,r1=v=>Math.round(v*10)/10;
+  const columns=cfg.record==='move'
+   ?['at','frame','ctrlY','posX','posY','posZ','simX','simY','simZ','camX','camY','camZ','speed','velZ','fov']
+   :['at','frame','ctrlP','ctrlY','view0P','view0Y','aim1P','aim1Y','aim2P','aim2Y','camP','camY','fov','clip','state','hp','armor','opticX','opticY','adsFrac','viewAdsFrac','weaponAdsProgress'];
+  const t={running:true,started:Date.now(),cfg,rows:[],events:[],inputs:[],errors:[],dummy:String(dummy),weapon:String(pawn.GetPrimaryEquippedItem()),columns};
   global.feelProbe=t;
   const at=()=>Date.now()-t.started;
   const note=(list,value)=>{if(list.length<200)list.push(value);};
   const moveKeys=['W','A','S','D','SpaceBar','LeftControl','LeftShift'].map(n=>{const k=new FKey();k.KeyName=n;return k;});
   const keyHeld=()=>moveKeys.some(k=>{try{return pc.IsInputKeyDown(k);}catch(e){return false;}});
-  if(cfg.aimDummy){
-   if(!dummy)throw Error('No original dummy to aim at');
-   const target=dummy.K2_GetActorLocation(),eye=pc.PlayerCameraManager.K2_GetActorLocation();target.Z+=35;
-   const dx=target.X-eye.X,dy=target.Y-eye.Y,dz=target.Z-eye.Z;
-   const aim=FRotator.makeRotator(Math.atan2(dz,Math.sqrt(dx*dx+dy*dy))*180/Math.PI,Math.atan2(dy,dx)*180/Math.PI,0);
-   pawn.ForceViewRotation(aim);pc.SetControlRotation(aim);
-  }
   // Delivery of the original damage and gameplay-event delegates, read-only.
   const handles=[];
   const listen=(name,owner,make)=>{try{const d=owner[name];const h=d.Add(make);handles.push(()=>d.Remove(h));}catch(e){note(t.errors,name+': '+e);}};
@@ -46,69 +51,80 @@
   const ctrl=()=>{const r=pc.K2_GetPawn().GetControlRotation();return [norm(r.Pitch),norm(r.Yaw)];};
   const start=ctrl();let base=null,last='';
   const moved=(a,b,limit)=>Math.abs(a[0]-b[0])>limit||Math.abs(norm(a[1]-b[1]))>limit;
+  const get=f=>{try{const v=f();return typeof v==='number'?r3(v):(typeof v==='boolean'?(v?1:0):v);}catch(e){return null;}};
+  const rot=f=>{try{const r=f();return [r3(norm(r.Pitch)),r3(norm(r.Yaw))];}catch(e){return [null,null];}};
+  const vec=f=>{try{const v=f();return [r1(v.X),r1(v.Y),r1(v.Z)];}catch(e){return [null,null,null];}};
   const sample=()=>{
    try{
-    const p=pc.K2_GetPawn(),w=ASpectreWeapon.Cast(p.GetPrimaryEquippedItem()),c=ctrl();
+    const p=pc.K2_GetPawn(),c=ctrl();
     // Hands on the controls: stop at once, releasing every test input.
     if(base&&(moved(c,base,0.08)||keyHeld())){t.stop('player-input-detected');return;}
-    const get=f=>{try{const v=f();return typeof v==='number'?r3(v):v;}catch(e){return null;}};
-    const rot=f=>{try{const r=f();return [r3(norm(r.Pitch)),r3(norm(r.Yaw))];}catch(e){return [null,null];}};
-    const optic=(()=>{try{const o=p.GetScreenSpaceOpticOffsets();return [Math.round(o.X*1e5)/1e5,Math.round(o.Y*1e5)/1e5];}catch(e){return [null,null];}})();
-    let hp=null,armor=null;
-    if(dummy){try{hp=r3(dummy.AvatarState.getHealth());armor=r3(dummy.AvatarState.getArmor());}catch(e){dummy=null;note(t.events,{at:at(),type:'DummyGone'});}}
-    const row=[r3(c[0]),r3(c[1])].concat(rot(()=>p.GetWeaponAimRotation(0)),rot(()=>p.GetWeaponAimRotation(1)),rot(()=>p.GetWeaponAimRotation(2)),
-     rot(()=>pc.PlayerCameraManager.K2_GetActorRotation()),[get(()=>pc.PlayerCameraManager.GetFOVAngle()),w?get(()=>w.GetCurrentAmmoInClip()):null,w?get(()=>w.GetCurrentState()):null,hp,armor],optic);
+    let row;
+    if(cfg.record==='move'){
+     const velocity=(()=>{try{const v=p.GetVelocity();return [r1(Math.hypot(v.X,v.Y)),r1(v.Z)];}catch(e){return [null,null];}})();
+     row=[r3(c[1])].concat(vec(()=>p.K2_GetActorLocation()),vec(()=>p.SpectreMovement.GetMovementStateLocation()),vec(()=>pc.PlayerCameraManager.K2_GetActorLocation()),velocity,[get(()=>pc.PlayerCameraManager.GetFOVAngle())]);
+    }else{
+     const w=ASpectreWeapon.Cast(p.GetPrimaryEquippedItem());
+     const optic=(()=>{try{const o=p.GetScreenSpaceOpticOffsets();return [Math.round(o.X*1e5)/1e5,Math.round(o.Y*1e5)/1e5];}catch(e){return [null,null];}})();
+     let hp=null,armor=null;
+     if(dummy){try{hp=r3(dummy.AvatarState.getHealth());armor=r3(dummy.AvatarState.getArmor());}catch(e){dummy=null;note(t.events,{at:at(),type:'DummyGone'});}}
+     row=[r3(c[0]),r3(c[1])].concat(rot(()=>p.GetWeaponAimRotation(0)),rot(()=>p.GetWeaponAimRotation(1)),rot(()=>p.GetWeaponAimRotation(2)),
+      rot(()=>pc.PlayerCameraManager.K2_GetActorRotation()),[get(()=>pc.PlayerCameraManager.GetFOVAngle()),w?get(()=>w.GetCurrentAmmoInClip()):null,w?get(()=>w.GetCurrentState()):null,hp,armor],optic,
+      [get(()=>p.GetADSFrac()),get(()=>p.GetViewStateADSFrac()),w?get(()=>w.GetOwnerViewStateADSProgress()):null]);
+    }
     const key=row.join(',');
     if(key!==last){last=key;if(t.rows.length<330)t.rows.push([at(),LibFixedTick.GetCurrentFrame(GWorld)].concat(row));}
    }catch(e){note(t.errors,'sample: '+e);}
   };
-  const timers=[],restores=[];
-  const send=(action,event,when)=>timers.push(setTimeout(()=>{
-   if(!t.running)return;
-   try{
-    // Experiment: let server calls made during this shot run as the authority.
-    if(action==='Fire'&&event===0)for(const who of cfg.authority){
-     const actor=who==='controller'?pc:who==='pawn'?pc.K2_GetPawn():null;if(!actor)continue;
-     const before=actor.Role;actor.Role=3;const restore=()=>{actor.Role=before;};restores.push(restore);
-     timers.push(setTimeout(restore,300));note(t.inputs,{at:at(),authority:who,roleBefore:before});
-    }
-    input(pc,action,event);note(t.inputs,{at:at(),action,event});
-   }catch(e){note(t.errors,action+': '+e);}
-  },when));
+  const timers=[],axes=new Set();
+  const schedule=(when,fn)=>timers.push(setTimeout(()=>{if(!t.running)return;try{fn();}catch(e){note(t.errors,String(e));}},when));
+  const press=(action,event,when)=>schedule(when,()=>{input(pc,action,event);note(t.inputs,{at:at(),action,event});});
+  const push=(name,value,when)=>schedule(when,()=>{axis(pc,name,value);axes.add(name);note(t.inputs,{at:at(),axis:name,value});});
   let fireEnd=500;
-  if(cfg.ads)send('AltFire',0,600);
+  if(cfg.ads)press('AltFire',0,600);
   const fireFrom=cfg.ads?1300:700;
   if(cfg.adsToggles){
    // Repeated aim in/out to look for intermittent transitions.
-   for(let i=0;i<cfg.adsToggles;i++){send('AltFire',0,700+i*900);send('AltFire',1,700+i*900+500);}
-   fireEnd=700+cfg.adsToggles*900;
-  }else if(cfg.fire==='hold'){send('Fire',0,fireFrom);send('Fire',1,fireFrom+cfg.holdMs);fireEnd=fireFrom+cfg.holdMs;}
-  else if(cfg.fire==='tap')for(let i=0;i<cfg.shots;i++){send('Fire',0,fireFrom+i*cfg.gapMs);send('Fire',1,fireFrom+80+i*cfg.gapMs);fireEnd=fireFrom+80+i*cfg.gapMs;}
+   for(let i=0;i<cfg.adsToggles;i++){press('AltFire',0,700+i*1000);press('AltFire',1,700+i*1000+550);}
+   fireEnd=700+cfg.adsToggles*1000;
+  }else if(cfg.fire==='hold'){press('Fire',0,fireFrom);press('Fire',1,fireFrom+cfg.holdMs);fireEnd=fireFrom+cfg.holdMs;}
+  else if(cfg.fire==='tap')for(let i=0;i<cfg.shots;i++){press('Fire',0,fireFrom+i*cfg.gapMs);press('Fire',1,fireFrom+80+i*cfg.gapMs);fireEnd=fireFrom+80+i*cfg.gapMs;}
   if(cfg.ads){
    const release=Math.min(cfg.durationMs-900,fireEnd+1200);
-   send('AltFire',1,release);
+   press('AltFire',1,release);
    // If aiming is set to toggle, the release leaves the sights up: toggle back.
    const fov0=pc.PlayerCameraManager.GetFOVAngle();
-   timers.push(setTimeout(()=>{try{if(t.running&&pc.PlayerCameraManager.GetFOVAngle()<fov0-1){input(pc,'AltFire',0);note(t.inputs,{at:at(),action:'AltFire',event:0,toggleBack:true});setTimeout(()=>{try{input(pc,'AltFire',1);}catch(e){}},90);}}catch(e){note(t.errors,'toggle-back: '+e);}},release+500));
+   schedule(release+500,()=>{if(pc.PlayerCameraManager.GetFOVAngle()<fov0-1){input(pc,'AltFire',0);note(t.inputs,{at:at(),action:'AltFire',event:0,toggleBack:true});setTimeout(()=>{try{input(pc,'AltFire',1);}catch(e){}},90);}});
   }
+  for(const step of cfg.script){if(step.axis)push(step.axis,step.value,step.at);else press(step.action,step.event,step.at);}
   const interval=setInterval(sample,16);
   t.stop=function(reason){
    if(!t.running)return;t.running=false;t.stopReason=reason;t.ended=at();
    clearInterval(interval);timers.forEach(clearTimeout);
-   restores.forEach(r=>{try{r();}catch(e){}});
    // Never leave a test input held; only release what this probe pressed.
-   const pressed=new Set(t.inputs.filter(i=>i.event===0).map(i=>i.action));
-   pressed.forEach(a=>{try{input(pc,a,1);}catch(e){}});
+   axes.forEach(name=>{try{axis(pc,name,0);}catch(e){}});
+   new Set(t.inputs.filter(i=>i.event===0).map(i=>i.action)).forEach(a=>{try{input(pc,a,1);}catch(e){}});
    handles.forEach(h=>{try{h();}catch(e){}});
   };
-  // Nothing is sent before this check passes (first input is at 600 ms or later).
+  // Nothing is sent, and the view is not touched, before this check passes.
   timers.push(setTimeout(()=>{
-   const now=ctrl();
-   if(moved(now,start,0.02)||keyHeld()){t.stop('player-active-before-start');return;}
-   base=now;
+   if(moved(ctrl(),start,0.02)||keyHeld()){t.stop('player-active-before-start');return;}
+   const p=pc.K2_GetPawn();
+   let look=null;
+   if(cfg.aimDummy&&dummy){
+    const target=dummy.K2_GetActorLocation(),eye=pc.PlayerCameraManager.K2_GetActorLocation();target.Z+=35;
+    const dx=target.X-eye.X,dy=target.Y-eye.Y,dz=target.Z-eye.Z;
+    look=FRotator.makeRotator(Math.atan2(dz,Math.hypot(dx,dy))*180/Math.PI,Math.atan2(dy,dx)*180/Math.PI,0);
+    t.dummyDistance=Math.round(Math.hypot(dx,dy));
+   }else if(cfg.face){look=FRotator.makeRotator(cfg.face.pitch||0,cfg.face.yaw||0,0);}
+   if(look){p.ForceViewRotation(look);pc.SetControlRotation(look);}
+   base=ctrl();
   },450));
   setTimeout(()=>t.stop('duration'),cfg.durationMs);
   sample();
   return JSON.stringify({started:true,cfg,dummy:t.dummy,weapon:t.weapon});
- }catch(e){return JSON.stringify({started:false,error:String(e),stack:String(e.stack).slice(0,400)});}
+ }catch(e){
+  if(global.feelProbe&&global.feelProbe.running&&!global.feelProbe.stop)global.feelProbe.running=false;
+  return JSON.stringify({started:false,error:String(e),stack:String(e.stack).slice(0,400)});
+ }
 })();

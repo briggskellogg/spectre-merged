@@ -51,6 +51,7 @@ static void removeTargetHitAbilities();
 static void removeProjectilePresentation();
 static void removeOriginalOverlapIdentity();
 static void removeOriginalPostProcess();
+static void removeLocalServerCalls();
 struct FString { wchar_t* data; int count,capacity; };
 static void log(const char* format,...) {
     char path[MAX_PATH];snprintf(path,sizeof(path),"%slogs/range-bridge.log",root);
@@ -125,6 +126,7 @@ static bool verifyWeaponRegistration(){
         *reinterpret_cast<uintptr_t*>(base+0x76ab4e8+0x908)==base+0x1a11940;
 }
 static void removeNativeLocal(){
+ removeLocalServerCalls();
  removeOriginalPostProcess();
  removeOriginalShotPresentation();
  removeOriginalWeaponPresentation();
@@ -348,6 +350,8 @@ static void notifyLocalProjectile(uintptr_t actor){
  }
 }
 #include "LocalTargetHits.h"
+#include "LocalServerCalls.h"
+#include "LocalDiagnostics.h"
 static void recycleLocalHistory(){
     if(!localPresentationManager)return;
     uintptr_t m=localPresentationManager;
@@ -439,7 +443,8 @@ static void command(const char* text){
     // Routine menu polling must not rewrite multi-megabyte reflection dumps.
     // Explicit status/recovery commands still capture those diagnostics.
     commandOk=false;
-    Found f=scan(!batchMode&&strstr(text,":script")==nullptr&&strstr(text,":weaponpresentationstatus")==nullptr);
+    const bool diagnostic=strstr(text,":symbols")||strstr(text,":aimstate")||strstr(text,":servercalls");
+    Found f=scan(!batchMode&&!diagnostic&&strstr(text,":script")==nullptr&&strstr(text,":weaponpresentationstatus")==nullptr);
 #ifdef SPECTRE_WEAPON_FX_CANDIDATE
     if(strstr(text,":weaponpresentationstatus")){
         unsigned bound=0,equippedBodies=0;
@@ -584,6 +589,30 @@ static void command(const char* text){
             unsigned char first=0;invoke(pawn,f.isFirstPerson,&first,1);log("First person after view update=%u",first);
         }
         if(strstr(text,":restart")&&pawn&&local){log("ClientRestart=%d",invoke(f.pc,f.restart,&pawn,8));}
+        if(diagnostic&&pawn&&local&&nativeLocalManager==f.manager){
+            // Unattended diagnostics only (see LocalDiagnostics.h, LocalServerCalls.h).
+            uintptr_t bodies[4]={pawn};unsigned bodyCount=1;
+#ifdef SPECTRE_WEAPON_FX_CANDIDATE
+            for(unsigned i=0;i<localWeaponBindingCount&&bodyCount<4;i++){
+                const auto& w=localWeaponBindings[i];
+                if(!liveObject(w.object,w.index))continue;
+                uintptr_t owner=0;
+                __try{owner=*reinterpret_cast<uintptr_t*>(w.object+0x370);}__except(EXCEPTION_EXECUTE_HANDLER){owner=0;}
+                if(!owner||!liveObject(owner,*reinterpret_cast<unsigned*>(owner+8)))continue;
+                bool seen=false;for(unsigned j=0;j<bodyCount;j++)if(bodies[j]==owner)seen=true;
+                if(!seen)bodies[bodyCount++]=owner;
+            }
+#endif
+            if(strstr(text,":symbols")){blackBoxMark("diagnostic symbols");dumpNativeSymbols();}
+            if(strstr(text,":aimstate"))for(unsigned i=0;i<bodyCount;i++)logViewState(bodies[i]);
+            if(strstr(text,":servercalls")){
+                blackBoxMark("diagnostic servercalls");
+                bool ok=installLocalServerCalls(f.pc);
+                for(unsigned i=0;i<bodyCount;i++)ok=installLocalServerCalls(bodies[i])&&ok;
+                log("Server call census bound controller and %u bodies ok=%d",bodyCount,ok);
+            }
+            commandOk=true;
+        }
         if(strstr(text,":meshes")&&pawn&&local){unsigned char first=1;log("Update first-person meshes=%d",invoke(pawn,f.updateMeshes,&first,1));}
         if((strstr(text,":legacyinput")||strstr(text,":bufferedinput"))&&pawn&&local){
             uintptr_t input=*reinterpret_cast<uintptr_t*>(f.pc+0x888);

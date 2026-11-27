@@ -1,8 +1,12 @@
 """Summarize a feel-probe recording (logs/feel-<name>.json). File-only.
 
-Per shot it reports how far each rotation moved from its value just before the
-shot: the camera, and the three weapon-aim offsets the game exposes. It makes no
-judgement about whether the result is the original feel.
+For an aim recording it reports, per shot, how far the camera and each of the
+three weapon-aim offsets moved from their value just before the shot, and it
+lists each aim-in/aim-out transition: how the field of view, the two aim
+fractions, the weapon's aim progress and the sight's screen offset moved, and
+the largest single-frame jump in the sight offset. For a movement recording it
+reports speed, the largest per-frame steps and how far the simulated body, the
+drawn body and the camera were apart. It makes no judgement about feel.
 """
 import json
 import math
@@ -19,9 +23,12 @@ rows = [dict(zip(cols, r)) for r in d['rows']]
 print('cfg', json.dumps(d['cfg']), '| stop', d.get('stopReason'), d.get('ended'), '| rows', len(rows), '| weapon', d.get('weapon', '')[:40])
 print('inputs', [tuple(i.values()) for i in d['inputs']])
 print('errors', d['errors'])
+if d.get('stopReason', '').startswith('player'):
+    print('NOTE: a player was at the controls; this recording is not a clean measurement.')
 if len(rows) > 1 and rows[-1]['at'] > rows[0]['at']:
     rate = (rows[-1]['frame'] - rows[0]['frame']) * 1000 / (rows[-1]['at'] - rows[0]['at'])
-    print(f'simulation rate over the probe: {rate:.1f} fixed frames/s (62.5 expected)')
+    gaps = [b['at'] - a['at'] for a, b in zip(rows, rows[1:])]
+    print(f'simulation rate {rate:.1f} fixed frames/s (62.5 expected); sample gaps median {sorted(gaps)[len(gaps) // 2]} ms, max {max(gaps)} ms')
 kinds = {}
 for e in d['events']:
     kinds.setdefault(e['type'] + ':' + e.get('tag', ''), []).append(e['at'])
@@ -30,6 +37,43 @@ for key, times in kinds.items():
 for e in d['events']:
     if e['type'] == 'DidDamage':
         print('  DidDamage', e['at'], e['victim'], e['info'][:300])
+
+
+def changes(key, limit=70):
+    seq = []
+    for r in rows:
+        if r.get(key) is not None and (not seq or seq[-1][1] != r[key]):
+            seq.append((r['at'], r[key]))
+    return seq
+
+
+if 'posX' in cols:
+    steps, speeds, sim_gap, cam_gap, cam_height = [], [], [], [], []
+    for a, b in zip(rows, rows[1:]):
+        if None in (a['posX'], b['posX']):
+            continue
+        dt = max(b['at'] - a['at'], 1)
+        step = math.hypot(b['posX'] - a['posX'], b['posY'] - a['posY'])
+        steps.append((step, step * 1000 / dt, b['at']))
+    for r in rows:
+        if None not in (r['posX'], r['simX'], r['camX']):
+            sim_gap.append(math.dist((r['posX'], r['posY'], r['posZ']), (r['simX'], r['simY'], r['simZ'])))
+            cam_gap.append(math.hypot(r['camX'] - r['posX'], r['camY'] - r['posY']))
+            cam_height.append(r['camZ'] - r['posZ'])
+        if r['speed'] is not None:
+            speeds.append(r['speed'])
+    travelled = sum(s for s, _, _ in steps)
+    print(f'travelled {travelled / 100:.2f} m; reported speed max {max(speeds, default=0):.0f} cm/s')
+    if steps:
+        worst = sorted(steps, reverse=True)[:5]
+        print('  largest per-sample steps (cm, implied cm/s, at ms):', [(round(s, 1), round(v), t) for s, v, t in worst])
+        implied = sorted(v for _, v, _ in steps if v > 1)
+        if implied:
+            print(f'  implied speed while moving: median {implied[len(implied) // 2]:.0f}, 95th pct {implied[int(len(implied) * 0.95)]:.0f}, max {implied[-1]:.0f} cm/s')
+    if sim_gap:
+        print(f'  drawn body vs simulated body: max {max(sim_gap):.2f} cm; camera vs body horizontal: max {max(cam_gap):.2f} cm; eye height {min(cam_height):.1f}..{max(cam_height):.1f} cm')
+    print('  height (posZ) changes:', changes('posZ')[:25])
+    sys.exit(0)
 
 
 def moved(row, base, a, b):
@@ -60,10 +104,36 @@ for n, i in enumerate(shots):
     print(line)
 if len(shots) > 1:
     print('  ms between shots:', [rows[shots[n + 1]]['at'] - rows[shots[n]]['at'] for n in range(len(shots) - 1)])
-for key in ('fov', 'state', 'hp', 'armor', 'opticX', 'opticY'):
-    seq = []
-    for r in rows:
-        if r[key] is not None and (not seq or seq[-1][1] != r[key]):
-            seq.append((r['at'], r[key]))
+
+# Aim transitions: every stretch in which the field of view is changing.
+fov = [(r['at'], r['fov'], i) for i, r in enumerate(rows) if r['fov'] is not None]
+transitions, current = [], None
+for (t0, f0, i0), (t1, f1, i1) in zip(fov, fov[1:]):
+    if abs(f1 - f0) > 0.02:
+        if current is None:
+            current = [i0, i1]
+        current[1] = i1
+    elif current is not None and t1 - rows[current[1]]['at'] > 150:
+        transitions.append(tuple(current))
+        current = None
+if current is not None:
+    transitions.append(tuple(current))
+for n, (a, b) in enumerate(transitions):
+    lo, hi = max(a - 2, 0), min(b + 12, len(rows) - 1)
+    window = rows[lo:hi + 1]
+    jumps = []
+    for p, q in zip(window, window[1:]):
+        if None not in (p['opticX'], q['opticX']):
+            jumps.append((math.hypot(q['opticX'] - p['opticX'], q['opticY'] - p['opticY']), q['at']))
+    biggest = max(jumps, default=(0, 0))
+    total = math.hypot(window[-1]['opticX'] - window[0]['opticX'], window[-1]['opticY'] - window[0]['opticY']) if None not in (window[0]['opticX'], window[-1]['opticX']) else 0
+    print(f"aim transition {n + 1}: fov {rows[a]['fov']} -> {rows[b]['fov']} over {rows[b]['at'] - rows[a]['at']} ms (from {rows[a]['at']} ms)")
+    print(f"   sight offset moved {total:.4f} in total; largest single-frame jump {biggest[0]:.4f} at {biggest[1]} ms ({biggest[0] * 100 / total if total else 0:.0f}% of the move)")
+    for key in ('adsFrac', 'viewAdsFrac', 'weaponAdsProgress'):
+        if key in cols:
+            series = [(r['at'] - rows[a]['at'], r[key]) for r in window if r[key] is not None]
+            print(f'   {key}:', series[::2][:14])
+for key in ('state', 'hp', 'armor'):
+    seq = changes(key)
     if len(seq) > 1:
-        print(key, 'changes', len(seq), seq[:70])
+        print(key, 'changes', len(seq), seq[:40])
