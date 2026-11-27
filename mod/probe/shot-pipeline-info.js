@@ -15,7 +15,7 @@
  read('controller',()=>who(pc));
  read('playerState',()=>who(pc.PlayerState));
  read('pawns',()=>Array.from(pc.PlayerState.getAvatarPawns()).map(p=>({pawn:who(p),possessed:p===pawn,avatarState:who(p.AvatarState),item:who(p.GetPrimaryEquippedItem()),fixedTickAuthority:p.HasFixedTickAuthority(),localControl:p.IsLocallyControlled()})));
- read('dummy',()=>{const d=Array.from(LibGameplay.GetAllActorsOfClass(GWorld,AActor).OutActors).find(a=>/BP_Spectre_Bot_ShootingRange_Dummy_C_/.test(String(a)));
+ read('dummy',()=>{const d=Array.from(LibGameplay.GetAllActorsOfClass(GWorld,typeof ASpectrePlayerPawn!=='undefined'?ASpectrePlayerPawn:AActor).OutActors).find(a=>/BP_Spectre_Bot_ShootingRange_Dummy_C_/.test(String(a)));
   return d?{actor:who(d),avatarState:who(d.AvatarState),health:d.AvatarState.getHealth(),armor:d.AvatarState.getArmor(),alive:d.IsAlive()}:null;});
  read('recoilBehavior',()=>pawn.GetRecoilBehavior());
  read('frame',()=>LibFixedTick.GetCurrentFrame(GWorld));

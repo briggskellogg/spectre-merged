@@ -59,7 +59,9 @@ static void log(const char* format,...) {
     va_list args;va_start(args,format);vfprintf(f,format,args);va_end(args);
     fputc('\n',f);fclose(f);
 }
+#include "LocalBlackBox.h"
 static LONG WINAPI Crash(EXCEPTION_POINTERS* ep){
+    blackBoxExit(2,ep->ExceptionRecord->ExceptionCode,reinterpret_cast<uint64_t>(ep->ExceptionRecord->ExceptionAddress));
     log("Unhandled exception=%lx address=%p",ep->ExceptionRecord->ExceptionCode,ep->ExceptionRecord->ExceptionAddress);
     char path[MAX_PATH];snprintf(path,sizeof(path),"%slogs/local-range-crash.dmp",root);
     HANDLE file=CreateFileA(path,GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -205,6 +207,12 @@ static void refreshNativeLocalSlice(){
   remaining-=end-refreshCursor;refreshCursor=end;
  }
 }
+// Every simulation frame passes through here on its way to the verified copy of
+// the original tick; the only addition is the frame-pacing record.
+static void __fastcall localManagerTickRecorded(uintptr_t manager,float delta,int tickType,uintptr_t tickFunction){
+ blackBoxFrame(delta);
+ reinterpret_cast<TickComponentFn>(localTickCopy.address())(manager,delta,tickType,tickFunction);
+}
 static bool installNativeLocal(uintptr_t manager){
  if(nativeLocalManager)return nativeLocalManager==manager;
  auto vt=*reinterpret_cast<uintptr_t**>(manager);
@@ -214,7 +222,7 @@ static bool installNativeLocal(uintptr_t manager){
  if(!localInterpolateCopy.create(base,LocalInterpolateSpec)){localTickCopy.release();log("Local state copy verification failed");return false;}
  nativeLocalTable=static_cast<uintptr_t*>(HeapAlloc(GetProcessHeap(),0,257*sizeof(uintptr_t)));
  if(!nativeLocalTable){localTickCopy.release();localInterpolateCopy.release();return false;}
- memcpy(nativeLocalTable,vt-1,257*sizeof(uintptr_t));nativeLocalTable[110]=localTickCopy.address();
+ memcpy(nativeLocalTable,vt-1,257*sizeof(uintptr_t));nativeLocalTable[110]=reinterpret_cast<uintptr_t>(localManagerTickRecorded);blackBoxResetFramePacing();
  memcpy(localStateTable,stateVT-1,sizeof(localStateTable));localStateTable[9]=localInterpolateCopy.address();
  nativeLocalOriginalTable=vt;nativeLocalManager=manager;nativeLocalManagerIndex=*reinterpret_cast<unsigned*>(manager+8);
  *reinterpret_cast<uintptr_t**>(manager)=nativeLocalTable+1;
@@ -423,6 +431,11 @@ static void installLocalInput(uintptr_t manager){
 static bool lifeBegin(const char* text);
 static void command(const char* text){
     log("Command=%s",text);
+    if(blackBox){
+        const char* name=strchr(text,':');name=name?name+1:text;
+        if(strcmp(name,"script")){blackBoxMark("command %s",name);}
+        else{blackBox->scripts++;blackBox->lastScriptTick=GetTickCount64();}
+    }
     // Routine menu polling must not rewrite multi-megabyte reflection dumps.
     // Explicit status/recovery commands still capture those diagnostics.
     commandOk=false;
@@ -722,6 +735,7 @@ static void lifeWriteState(const char* state,const char* detail){
     fputs("\"}",file);fclose(file);
     MoveFileExA(pending,path,MOVEFILE_REPLACE_EXISTING);
     log("Range lifecycle state=%s step=%u/%u detail=%.200s",state,lifeStepIndex,lifeStepCount,detail);
+    blackBoxMark("lifecycle %s %u/%u",state,lifeStepIndex,lifeStepCount);
 }
 static bool lifeControllerAndPawn(const Found& f,uintptr_t& pc,uintptr_t& pawn){
     pc=0;pawn=0;if(!f.world)return false;
@@ -784,6 +798,7 @@ static bool lifeLoadManifest(){
 }
 static bool lifeRunStep(const Found& f,const LifeStep& step){
     lifeOutput[0]=0;
+    {const char* leaf=strrchr(step.target,'/');blackBoxMark("setup %u %s",lifeStepIndex,leaf?leaf+1:step.target);}
     if(step.kind=='C'){
         char text[220];snprintf(text,sizeof(text),"%s:%s",lifeSession,step.target);
         commandOk=false;command(text);
@@ -871,6 +886,7 @@ static void lifeTick(){
             // The player confirmed the original Leave Match dialog. Same guarded
             // menu travel the launcher used to request through the mailbox.
             lifeState=LifeLeaving;lifeWriteState("leaving","");
+            blackBoxMark("leave confirmed; menu travel");
             char text[64];snprintf(text,sizeof(text),"%s:menu",lifeSession);
             command(text);
         }
@@ -892,6 +908,7 @@ static void timerLifecycle(){
     __try{lifeTick();}__except(EXCEPTION_EXECUTE_HANDLER){batchMode=false;lifeState=LifeFailed;log("Range lifecycle exception=%lx",GetExceptionCode());}
 }
 static VOID CALLBACK Timer(HWND,UINT,UINT_PTR,DWORD){
+    if(blackBox)blackBox->heartbeatTick=GetTickCount64();
     if(busy)return;busy=true;
     // Ticks are requested every 50 ms but arrive irregularly. The mailbox and
     // history housekeeping keep their 750 ms cadence by elapsed time.
@@ -918,14 +935,19 @@ static DWORD WINAPI Worker(void*){
     auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(base);
     auto nt=reinterpret_cast<IMAGE_NT_HEADERS64*>(base+dos->e_lfanew);
     if(nt->OptionalHeader.SizeOfImage!=0x96ae000)return 1;
+    const bool recorder=blackBoxOpen(root,base);
     for(int attempt=0;attempt<150&&!gameWindow;attempt++){EnumWindows(FindWindow,0);if(!gameWindow)Sleep(200);}
     if(!gameWindow){log("Game window unavailable");return 2;}
     previousWindowProc=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(gameWindow,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(GameWindowProc)));
     SetWindowTextW(gameWindow,L"Spectre Merged");
     priorFilter=SetUnhandledExceptionFilter(Crash);
-    log("Bridge initialized windowThread=%lu windowProc=%p error=%lu",windowThread,previousWindowProc,GetLastError());
+    log("Bridge initialized windowThread=%lu windowProc=%p error=%lu recorder=%d",windowThread,previousWindowProc,GetLastError(),recorder);
+    blackBoxMark("bridge initialized");
     return 0;
 }
 BOOL WINAPI DllMain(HINSTANCE instance,DWORD reason,void*){
-    if(reason==DLL_PROCESS_ATTACH){module=instance;DisableThreadLibraryCalls(instance);HANDLE t=CreateThread(nullptr,0,Worker,nullptr,0,nullptr);if(t)CloseHandle(t);}return TRUE;
+    if(reason==DLL_PROCESS_ATTACH){module=instance;DisableThreadLibraryCalls(instance);HANDLE t=CreateThread(nullptr,0,Worker,nullptr,0,nullptr);if(t)CloseHandle(t);}
+    // Reached when the process ends through ExitProcess; a killed process never gets here.
+    if(reason==DLL_PROCESS_DETACH)blackBoxExit(1,0,0);
+    return TRUE;
 }

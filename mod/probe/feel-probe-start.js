@@ -22,7 +22,7 @@
   const input=UMTInputBlueprintFunctionLibrary['^AAgNh6FqdtXuHkP3IqNE87lBE'];
   if(typeof input!=='function')throw Error('Original engine input test method unavailable');
   const pawn=pc.K2_GetPawn(),ps=pc.PlayerState;
-  let dummy=Array.from(LibGameplay.GetAllActorsOfClass(GWorld,AActor).OutActors).find(a=>/BP_Spectre_Bot_ShootingRange_Dummy_C_/.test(String(a)));
+  let dummy=Array.from(LibGameplay.GetAllActorsOfClass(GWorld,typeof ASpectrePlayerPawn!=='undefined'?ASpectrePlayerPawn:AActor).OutActors).find(a=>/BP_Spectre_Bot_ShootingRange_Dummy_C_/.test(String(a)));
   const norm=a=>a>180?a-360:a,r3=v=>Math.round(v*1000)/1000;
   const t={running:true,started:Date.now(),cfg,rows:[],events:[],inputs:[],errors:[],dummy:String(dummy),weapon:String(pawn.GetPrimaryEquippedItem()),
    columns:['at','frame','ctrlP','ctrlY','view0P','view0Y','aim1P','aim1Y','aim2P','aim2Y','camP','camY','fov','clip','state','hp','armor','opticX','opticY']};

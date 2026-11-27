@@ -1,5 +1,5 @@
 # Offline only: writes a separate candidate DLL; never launches/attaches.
-param([switch]$FiringPresentation, [int]$Version=0)
+param([switch]$FiringPresentation, [int]$Version=0, [switch]$Stage)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $zig = Join-Path $root 'runtime/zig/zig-windows-x86_64-0.13.0/zig.exe'
@@ -34,8 +34,9 @@ try {
     if (Test-Path -LiteralPath $output) { [IO.File]::Replace((Join-Path $root $staged),(Join-Path $root $output),[NullString]::Value) }
     else { [IO.File]::Move((Join-Path $root $staged),(Join-Path $root $output)) }
     . (Join-Path $PSScriptRoot 'launcher-build.ps1')
-    Register-LauncherBuild -NativeDirectory (Join-Path $root 'runtime/native') -Version $Version -File ([IO.Path]::GetFileName($output)) -Readiness $true -WeaponEffects $true -FiringPresentation ([bool]$FiringPresentation) -StatusVersion "v$Version" -Lifecycle ($Version -ge 51)
-    Write-Output 'Desktop launcher will select the newest completed build automatically.'
+    Register-LauncherBuild -NativeDirectory (Join-Path $root 'runtime/native') -Version $Version -File ([IO.Path]::GetFileName($output)) -Readiness $true -WeaponEffects $true -FiringPresentation ([bool]$FiringPresentation) -StatusVersion "v$Version" -Lifecycle ($Version -ge 51) -Staged ([bool]$Stage)
+    if ($Stage) { Write-Output "Staged v$Version for testing (start-merged.ps1 -BuildVersion $Version). The desktop launch target is unchanged." }
+    else { Write-Output 'Desktop launcher will select the newest completed build automatically.' }
     Write-Output 'Candidate compiled separately. Live behavior and runtime unwind verification remain untested. No game was launched.'
 } finally {
     Pop-Location

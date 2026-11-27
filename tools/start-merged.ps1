@@ -82,6 +82,8 @@ try {
     & (Join-Path $PSScriptRoot 'launch-client.ps1') -WindowedTest:$WindowedTest
     $record = Get-Content -LiteralPath (Join-Path $runtime 'client-process.json') -Raw | ConvertFrom-Json
     $game = Get-Process -Id $record.id
+    # Keep a handle so the exit code is still readable after the process ends.
+    try { $null = $game.Handle } catch { }
     $session=@{id=[guid]::NewGuid().ToString('N');startedUtc=[datetime]::UtcNow.ToString('o');heartbeatUtc='';state='welcome';consumedRequestId='';clientId=$record.id}
     Write-PracticeSession $session $runtime
     $deadline = [datetime]::UtcNow.AddSeconds(60)
@@ -336,6 +338,17 @@ try {
     Write-Error $_
     exit 1
 } finally {
+    # Every session records how the game process ended.
+    try {
+        if ($game) {
+            $game.Refresh()
+            if ($game.HasExited) {
+                $ended = 'Game process ended at {0:HH:mm:ss} with exit code 0x{1:X8}.' -f $game.ExitTime, $game.ExitCode
+                Write-Output $ended
+                Add-Content -LiteralPath (Join-Path $root 'logs/session-ends.txt') -Value ('{0:u} build v{1} {2}' -f [datetime]::UtcNow, $(if($selectedBuild){$selectedBuild.version}else{'?'}), $ended)
+            }
+        }
+    } catch { Write-Output "Exit code unavailable: $_" }
     if($session){$session.state='closed';Write-PracticeSession $session $runtime}
     if ($lock) { $lock.Dispose() }
 }
