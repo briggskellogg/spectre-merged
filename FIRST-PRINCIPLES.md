@@ -51,6 +51,31 @@ All four failures you reported (recoil, gun audio, hit reactions, blackout and l
 
 Steps 0 to 2 can be done without touching the game. Everything after needs live sessions on this PC, and steps 3 to 5 need you to listen and play at the acceptance points. The voice step needs credentials only you can provide. The project cannot be completed in one sitting, and no step from 3 onward can be called done from offline checks.
 
+## Status after the first working session (November 26, 2026)
+
+Nothing below has run in the game. v51 compiles and passes the file-only checks; its first live run is still to come.
+
+**Step 0, done.** The project is a git repository. `master` holds the v50 baseline; the work below is on `rework/in-process-lifecycle`.
+
+**Step 1, built, not live-tested: bridge v51.**
+
+- The launcher writes one manifest of the 25 setup steps and sends a single `rangebatch` command. The bridge waits for the range pawn (checking every 250 ms during loading), then runs all 25 steps in one pass on the game thread. Each step is the same script or native command as before with the same success condition; `tools/test-range-setup-manifest.ps1` checks that parity against the step-by-step path.
+- Two steps that depend on the game finishing its own initialization (weapon binding status, final readiness) may retry for up to 10 seconds. Every other step fails closed with input still held, and the launcher names the step.
+- While you play, the launcher sends nothing to the game. It reads `runtime/range-lifecycle.json`, which the bridge writes on state changes. The bridge checks for a confirmed Leave Match once every 750 ms with a one-line script in the one script context that owns the world, then performs the same guarded menu travel as before.
+- The every-750 ms walk over all 121,400 game objects is now spread over 15 ticks of 50 ms. New weapons and state machines are still picked up within 750 ms.
+- v50 remains selectable: `Start Spectre Merged v50.cmd`, or `start-merged.ps1 -BuildVersion 50`. Registering a newer build now keeps the previous build's record.
+
+Known limits of v51: the loading screen is not forced to stay up. The setup instead finishes within one pass of the pawn appearing, so the question for the live run is how many frames are drawn between the pawn existing and setup starting (at most 250 ms by design). The old flow left gaps of 0.25 to 1.6 s between steps; if any step silently relied on frames passing, v51 will stop at that step and say which.
+
+**Step 2, done as a first pass.**
+
+- Script census (`tools/census-script-stubs.py`): 25 functions are stripped outright in the client script. 21 are empty `Server*` request endpoints, 2 reject client access, 2 assert. Local adapters already name 8 of them. One of the asserting functions is `BP_HandleKill` in the player state, so player and clone death handling is a class A gap as well as a presentation one. That corrects the claim above that none of the reported failures is class A: hit reactions are partly class A.
+- This count is a floor. Server code that was compiled out from inside a function leaves no trace, and 111 empty `On*`/`Handle*` methods cannot be told apart from genuinely empty ones by shape alone.
+- Authority-gate census (`tools/census-authority-gates.py`): the saved image holds 358 direct compares of the actor role against authority, 270 of them in the gameplay code span. 11 are inside functions already copied, covering 9 of the 18 copies. That leaves 259 unexamined compares in about 180 clusters. This is the bounded worklist that replaces symptom hunting.
+- Limits: 86 further places load the role into a register first and are counted but not located; the image's unwind table is blank, so hits are clustered by address and not yet attributed to exact functions; classifying each as presentation or simulation still requires reading it.
+
+**Next.** A live run of v51 (start, enter Practice, move, fire, leave, re-enter), then the recoil and audio harness from step 3, using the census to choose which gates to read first.
+
 ## Open decisions
 
 - Whether a build must pass an automated start, fire and leave check before it becomes the shortcut's target. Your standing rule is "newest completed build"; this would tighten what "completed" means.

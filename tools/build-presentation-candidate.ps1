@@ -34,7 +34,7 @@ try {
     if (Test-Path -LiteralPath $output) { [IO.File]::Replace((Join-Path $root $staged),(Join-Path $root $output),[NullString]::Value) }
     else { [IO.File]::Move((Join-Path $root $staged),(Join-Path $root $output)) }
     . (Join-Path $PSScriptRoot 'launcher-build.ps1')
-    Register-LauncherBuild -NativeDirectory (Join-Path $root 'runtime/native') -Version $Version -File ([IO.Path]::GetFileName($output)) -Readiness $true -WeaponEffects $true -FiringPresentation ([bool]$FiringPresentation) -StatusVersion "v$Version"
+    Register-LauncherBuild -NativeDirectory (Join-Path $root 'runtime/native') -Version $Version -File ([IO.Path]::GetFileName($output)) -Readiness $true -WeaponEffects $true -FiringPresentation ([bool]$FiringPresentation) -StatusVersion "v$Version" -Lifecycle ($Version -ge 51)
     Write-Output 'Desktop launcher will select the newest completed build automatically.'
     Write-Output 'Candidate compiled separately. Live behavior and runtime unwind verification remain untested. No game was launched.'
 } finally {

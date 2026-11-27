@@ -1,4 +1,4 @@
-param([int]$LoginTimeoutSeconds = 600, [switch]$OpenRange, [switch]$WindowedTest, [switch]$CandidateReadiness, [switch]$CandidateWeaponEffects, [switch]$CandidateWeaponPresentation,
+param([int]$LoginTimeoutSeconds = 600, [int]$BuildVersion = 0, [switch]$OpenRange, [switch]$WindowedTest, [switch]$CandidateReadiness, [switch]$CandidateWeaponEffects, [switch]$CandidateWeaponPresentation,
       [ValidateSet('Baseline','NativeRecovery','NativeLocal')][string]$RecoveryMode = 'NativeLocal')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -8,13 +8,16 @@ $presentationStatusVersion = if ($CandidateWeaponPresentation) { 'v49' } else { 
 # User preference: normal desktop launches always use the newest completed
 # build, including candidates. Explicit comparison switches remain available.
 if ($RecoveryMode -eq 'NativeLocal' -and !$CandidateWeaponEffects -and !$CandidateWeaponPresentation) {
-    $selectedBuild = Get-LatestLauncherBuild (Join-Path $root 'runtime/native')
+    $selectedBuild = Get-LatestLauncherBuild (Join-Path $root 'runtime/native') $BuildVersion
     $CandidateReadiness = $CandidateReadiness -or $selectedBuild.readiness
     $CandidateWeaponPresentation = $selectedBuild.firingPresentation
     $CandidateWeaponEffects = $selectedBuild.weaponEffects -and !$selectedBuild.firingPresentation
     $presentationStatusVersion = $selectedBuild.statusVersion
-    Write-Output "Spectre Merged: newest completed build v$($selectedBuild.version)."
+    Write-Output $(if ($BuildVersion) { "Spectre Merged: selected build v$($selectedBuild.version)." } else { "Spectre Merged: newest completed build v$($selectedBuild.version)." })
 }
+# Builds from v51 run the whole range setup inside the game in one pass and
+# report state through a file; earlier builds keep the step-by-step mailbox.
+$lifecycle = [bool]($selectedBuild -and $selectedBuild.PSObject.Properties['lifecycle'] -and $selectedBuild.lifecycle)
 if ($CandidateReadiness -and $RecoveryMode -ne 'NativeLocal') { throw 'Candidate readiness requires NativeLocal recovery.' }
 if (($CandidateWeaponEffects -or $CandidateWeaponPresentation) -and $RecoveryMode -ne 'NativeLocal') { throw 'Candidate weapon presentation requires NativeLocal recovery.' }
 if ($CandidateWeaponEffects -and $CandidateWeaponPresentation) { throw 'Choose one weapon candidate.' }
@@ -56,6 +59,25 @@ try {
         return $request
         } finally {$mailboxLock.Dispose()}
     }
+    function Read-RangeLifecycle([string]$Request) {
+        # Written atomically by the bridge. Reading it never touches the game.
+        try {
+            $life = Get-Content -LiteralPath (Join-Path $runtime 'range-lifecycle.json') -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        } catch { return $null }
+        if ($life.session -ne ($Request -split ':')[0]) { return $null }
+        return $life
+    }
+    function Complete-MenuReturn {
+        $null=Send-LocalCommand 'recoverystop'
+        $completionDeadline=[datetime]::UtcNow.AddSeconds(15)
+        do {
+            $completion=Run-Mod 'finish-local-practice-queue.js'
+            if($completion.ready){break}
+            if([datetime]::UtcNow -ge $completionDeadline){throw 'The original Practice menu did not finish returning from the range.'}
+            Start-Sleep -Milliseconds 500
+        } while($true)
+    }
+    . (Join-Path $PSScriptRoot 'range-setup-manifest.ps1')
     & (Join-Path $PSScriptRoot 'start-local.ps1')
     & (Join-Path $PSScriptRoot 'launch-client.ps1') -WindowedTest:$WindowedTest
     $record = Get-Content -LiteralPath (Join-Path $runtime 'client-process.json') -Raw | ConvertFrom-Json
@@ -141,6 +163,49 @@ try {
     $session.state='loading-range'
     Write-PracticeSession $session $runtime
     Write-Output 'Loading the local practice range...'
+    if ($lifecycle) {
+        if (!$CandidateReadiness -or !$CandidateWeaponPresentation -or $RecoveryMode -ne 'NativeLocal') { throw 'The in-game range setup requires the complete NativeLocal build.' }
+        Write-RangeSetupManifest (Join-Path $runtime 'range-setup-manifest.txt')
+        Remove-Item -LiteralPath (Join-Path $runtime 'range-lifecycle.json') -ErrorAction SilentlyContinue
+        $request = Send-LocalCommand 'rangebatch'
+        $deadline = [datetime]::UtcNow.AddSeconds(120)
+        do {
+            Start-Sleep -Milliseconds 250
+            $game.Refresh()
+            if ($game.HasExited) { throw 'The game closed while the range was loading.' }
+            $life = Read-RangeLifecycle $request
+            if ($life -and $life.state -in @('range','failed')) { break }
+            if ([datetime]::UtcNow -ge $deadline) { throw 'The in-game range setup did not report a result. See logs/range-bridge.log.' }
+        } while ($true)
+        if ($life.state -ne 'range') { throw "Range setup stopped at step $($life.step + 1) of $($life.total): $($life.detail). Input remains held. See logs/range-setup-result.txt." }
+        $effectsResult = Get-Content -LiteralPath (Join-Path $runtime 'native-weapon-presentation-result.json') -Raw | ConvertFrom-Json
+        if ($effectsResult.candidate -ne $presentationStatusVersion) { throw 'The loaded weapon presentation build does not match the selected build.' }
+        $readyLine = Get-Content -LiteralPath (Join-Path $root 'logs/range-setup-result.txt') | Where-Object { $_ -match 'finish-practice-readiness\.js\tok\t' } | Select-Object -Last 1
+        if ($readyLine) { ($readyLine -split "`t")[4] | Set-Content -LiteralPath (Join-Path $root 'logs/practice-readiness-latest.json') }
+        Write-Output "Original two-body practice range loaded ($RecoveryMode, v$($selectedBuild.version)): $($life.total) setup steps ran in-game in $($life.setupMs) ms. Recovery is incomplete; see SPECTRE-MERGED.md for verified behavior and remaining issues."
+        $session.state='range'
+        Write-PracticeSession $session $runtime
+        # Nothing is sent to the game while the player is in the range.
+        do {
+            Start-Sleep -Seconds 1
+            $game.Refresh()
+            if($game.HasExited){return}
+            $life = Read-RangeLifecycle $request
+        } while (!$life -or $life.state -notin @('leaving','left','failed'))
+        $session.state='returning-menu'
+        Write-PracticeSession $session $runtime
+        $deadline = [datetime]::UtcNow.AddSeconds(90)
+        do {
+            Start-Sleep -Seconds 2
+            $game.Refresh()
+            if($game.HasExited){return}
+            $state = Run-Mod 'startup-status.js'
+            if ($state.stage -eq 'menu') { break }
+            if ([datetime]::UtcNow -ge $deadline) { throw 'The main menu did not return after leaving the range.' }
+        } while ($true)
+        Complete-MenuReturn
+        continue
+    }
     $null = Send-LocalCommand 'range'
     $deadline = [datetime]::UtcNow.AddSeconds(90)
     do {
@@ -262,14 +327,7 @@ try {
             $null=Send-LocalCommand 'menu'
         }
         if($state.stage -eq 'menu'){
-            $null=Send-LocalCommand 'recoverystop'
-            $completionDeadline=[datetime]::UtcNow.AddSeconds(15)
-            do {
-                $completion=Run-Mod 'finish-local-practice-queue.js'
-                if($completion.ready){break}
-                if([datetime]::UtcNow -ge $completionDeadline){throw 'The original Practice menu did not finish returning from the range.'}
-                Start-Sleep -Milliseconds 500
-            } while($true)
+            Complete-MenuReturn
             break
         }
     } while($true)

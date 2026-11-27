@@ -22,6 +22,9 @@ static DWORD windowThread;
 static WNDPROC previousWindowProc;
 static bool timerInstalled=false, busy=false, lookupVerified=false;
 static char previous[128]={};
+// In-process range lifecycle: a setup batch runs every step in one game-thread
+// pass. batchMode suppresses reflection dumps; commandOk reports a native step.
+static bool batchMode=false, commandOk=false;
 static LPTOP_LEVEL_EXCEPTION_FILTER priorFilter;
 using TickComponentFn=void(__fastcall*)(uintptr_t,float,int,uintptr_t);
 static TickComponentFn originalManagerTick;
@@ -140,15 +143,17 @@ static void removeNativeLocal(){
  localTickCopy.release();localInterpolateCopy.release();
  log("Removed local instance presentation; original executable unchanged");
 }
-static void refreshNativeLocal(){
- if(!nativeLocalManager)return;
- if(!liveObject(nativeLocalManager,nativeLocalManagerIndex)){removeNativeLocal();localPresentationManager=0;return;}
- if(*reinterpret_cast<unsigned char*>(nativeLocalManager+0xb94))return;
+static bool refreshNativeLocalGuard(){
+ if(!nativeLocalManager)return false;
+ if(!liveObject(nativeLocalManager,nativeLocalManagerIndex)){removeNativeLocal();localPresentationManager=0;return false;}
+ if(*reinterpret_cast<unsigned char*>(nativeLocalManager+0xb94))return false;
  if(localWeaponPlayerState&&!liveObject(localWeaponPlayerState,localWeaponPlayerStateIndex))localWeaponPlayerState=0;
+ return true;
+}
+static void refreshNativeLocalRange(unsigned begin,unsigned end){
  // Only live original state-machine interface tables with local authority.
  // New weapon/disc state machines keep their native simulation authority.
- const unsigned count=objectCount();
- for(unsigned i=0;i<count;i++){
+ for(unsigned i=begin;i<end;i++){
   bool registering=false;
   __try{
    uintptr_t object=objectAt(i);
@@ -169,6 +174,25 @@ static void refreshNativeLocal(){
    if(registering){localWeaponPlayerState=0;log("Disabled weapon initialization after exception");}
   }
  }
+}
+static void refreshNativeLocal(){
+ if(!refreshNativeLocalGuard())return;
+ refreshNativeLocalRange(0,objectCount());
+}
+// Routine discovery of new weapons/state machines during play. One full pass
+// over the object array still completes every RefreshSlices timer ticks (the
+// previous 750 ms cadence), but no single tick walks the whole array.
+static const unsigned RefreshSlices=15;
+static unsigned refreshCursor=0;
+static void refreshNativeLocalSlice(){
+ if(!refreshNativeLocalGuard())return;
+ const unsigned count=objectCount();
+ if(count>2000000)return;
+ if(refreshCursor>=count)refreshCursor=0;
+ unsigned end=refreshCursor+count/RefreshSlices+1;
+ if(end>count)end=count;
+ refreshNativeLocalRange(refreshCursor,end);
+ refreshCursor=end;
 }
 static bool installNativeLocal(uintptr_t manager){
  if(nativeLocalManager)return nativeLocalManager==manager;
@@ -385,11 +409,13 @@ static void installLocalInput(uintptr_t manager){
     hookedManager=manager;inputStages=0;
     log("Installed local input phase on manager=%llx",(unsigned long long)manager);
 }
+static bool lifeBegin(const char* text);
 static void command(const char* text){
     log("Command=%s",text);
     // Routine menu polling must not rewrite multi-megabyte reflection dumps.
     // Explicit status/recovery commands still capture those diagnostics.
-    Found f=scan(strstr(text,":script")==nullptr&&strstr(text,":weaponpresentationstatus")==nullptr);
+    commandOk=false;
+    Found f=scan(!batchMode&&strstr(text,":script")==nullptr&&strstr(text,":weaponpresentationstatus")==nullptr);
 #ifdef SPECTRE_WEAPON_FX_CANDIDATE
     if(strstr(text,":weaponpresentationstatus")){
         unsigned bound=0,equippedBodies=0;
@@ -424,6 +450,10 @@ static void command(const char* text){
 #endif
         char path[MAX_PATH];snprintf(path,sizeof(path),"%sruntime/native-weapon-presentation-result.json",root);
         FILE* result=fopen(path,"w");
+        commandOk=ok;
+#ifdef SPECTRE_WEAPON_FIRE_CANDIDATE
+        commandOk=firingConfigured;
+#endif
         if(result){fprintf(result,"{\"request\":\"%s\",\"configured\":%s,\"candidate\":\"%s\",\"firingConfigured\":%s,\"boundWeapons\":%u,\"equippedBodies\":%u,\"verificationFailed\":%s,\"gameplayVerified\":false}",text,ok?"true":"false",candidateVersion,firingConfigured?"true":"false",bound,equippedBodies,localWeaponEffectsFailed?"true":"false");fclose(result);}
         return;
     }
@@ -457,10 +487,12 @@ static void command(const char* text){
         if(result){fprintf(result,"{\"request\":\"%s\",\"configured\":%s,\"mode\":\"%s\",\"gameplayVerified\":false,\"error\":\"%s\"}",text,ok?"true":"false",localCopy?"NativeLocal":(candidate?"NativeRecovery":"Baseline"),error);fclose(result);}
         log("Recovery configured=%d candidate=%d reason=%s",ok,candidate,error);
         if(!ok)return;
+        commandOk=true;
     }
     if(strstr(text,":overlapidentity")){
         bool ok=nativeLocalManager==f.manager&&configureOriginalOverlapIdentity(f.world);
         log("Original overlap identity setup=%d",ok);
+        commandOk=ok;
         char path[MAX_PATH];snprintf(path,sizeof(path),"%sruntime/native-overlap-result.json",root);
         FILE* result=fopen(path,"w");if(result){fprintf(result,"{\"request\":\"%s\",\"configured\":%s}",text,ok?"true":"false");fclose(result);}
         return;
@@ -557,6 +589,7 @@ static void command(const char* text){
                     localPresentationManagerIndex=*reinterpret_cast<unsigned*>(f.manager+8);
                     historyPasses=0;
                     log("Local presentation groups=%d",count);
+                    commandOk=true;
                 }else log("Local presentation group or original instruction guard rejected");
             }else log("Local presentation identity/timing guard rejected");
         }
@@ -571,6 +604,7 @@ static void command(const char* text){
                     if(!installProjectilePresentation())log("Original puck display setup failed identity/relocation check");
                     refreshNativeLocal();
                     log("Original weapon initialization enabled for local player=%llx",(unsigned long long)playerState);
+                    commandOk=true;
                 }else log("Original weapon diagnostic grants=%u",registerOriginalWeapon(*reinterpret_cast<uintptr_t*>(pawn+0x5c8),playerState));
             }else log("Weapon registration identity guard rejected");
         }
@@ -627,6 +661,7 @@ static void command(const char* text){
             }
         }
     }
+    if(strstr(text,":rangebatch")&&lookupVerified&&!lifeBegin(text))return;
     if((strstr(text,":range")||strstr(text,":listen")||strstr(text,":explore")||strstr(text,":menu"))&&lookupVerified){
         if(!stopCandidateWeaponAudioBeforeTravel()){log("Original weapon audio cleanup did not complete; refusing map travel");return;}
         localPresentationManager=0;
@@ -644,17 +679,216 @@ static void command(const char* text){
         bool ok=invoke(f.pc,f.travel,params,36);log("Travel call returned=%d",ok);
     }
 }
-static VOID CALLBACK Timer(HWND,UINT,UINT_PTR,DWORD){
-    if(busy)return;busy=true;
+// ---------------------------------------------------------------------------
+// In-process range lifecycle (v51).
+// The launcher used to configure the range through about twenty separate
+// mailbox round trips after the map was already visible, then asked the game
+// "still in the range?" every few seconds for the whole session. Here the
+// launcher hands over one manifest; the bridge waits for the range pawn, runs
+// every step in a single game-thread pass, and reports state transitions to a
+// file the launcher reads without touching the game. Each step is the same
+// script or native command as before, with the same success condition.
+struct LifeStep{char kind;bool wait;char target[160];char check[2][96];};
+enum LifeState{LifeIdle,LifeAwaitRange,LifeSetup,LifeRange,LifeLeaving,LifeFailed};
+static LifeStep lifeSteps[48];
+static unsigned lifeStepCount=0,lifeStepIndex=0,lifeTicks=0;
+static LifeState lifeState=LifeIdle;
+static char lifeSession[40]={};
+static ULONGLONG lifeStarted=0,lifeSetupStarted=0,lifeStepStarted=0;
+static LocalStateBinding lifeController={},lifeContext={};
+static char lifeOutput[8192];
+static const wchar_t LifeStatusScript[]=L"(function(){if(typeof GWorld==='undefined')return 'Aux';try{const pc=LibGameplay.GetPlayerController(GWorld,0);return pc&&String(pc).includes('ShootingRangeController')&&pc.K2_GetPawn()?'range':'loading';}catch(e){return 'loading';}})();";
+static const wchar_t LifeLeaveScript[]=L"(function(){if(typeof GWorld==='undefined')return 'Aux';return global.localRangeNavigation&&global.localRangeNavigation.requested?'leave':'stay';})();";
+static void lifeWriteState(const char* state,const char* detail){
+    char path[MAX_PATH],pending[MAX_PATH];
+    snprintf(path,sizeof(path),"%sruntime/range-lifecycle.json",root);
+    snprintf(pending,sizeof(pending),"%sruntime/range-lifecycle.json.tmp",root);
+    FILE* file=fopen(pending,"w");if(!file)return;
+    fprintf(file,"{\"session\":\"%s\",\"state\":\"%s\",\"step\":%u,\"total\":%u,\"waitMs\":%llu,\"setupMs\":%llu,\"detail\":\"",lifeSession,state,lifeStepIndex,lifeStepCount,
+        (unsigned long long)(lifeSetupStarted?lifeSetupStarted-lifeStarted:0),(unsigned long long)(lifeSetupStarted?GetTickCount64()-lifeSetupStarted:0));
+    for(const char* c=detail;*c;c++)if(*c>=32&&*c!='"'&&*c!='\\')fputc(*c,file);
+    fputs("\"}",file);fclose(file);
+    MoveFileExA(pending,path,MOVEFILE_REPLACE_EXISTING);
+    log("Range lifecycle state=%s step=%u/%u detail=%.200s",state,lifeStepIndex,lifeStepCount,detail);
+}
+static bool lifeControllerAndPawn(const Found& f,uintptr_t& pc,uintptr_t& pawn){
+    pc=0;pawn=0;if(!f.world)return false;
+    struct Lookup{uintptr_t world;int index,pad;uintptr_t result;} lp={f.world,0,0,0};
+    if(!invoke(f.statics,f.lookup,&lp,24)||!lp.result)return false;
+    pc=lp.result;invoke(pc,f.getPawn,&pawn,8);return true;
+}
+// Runs one script in the game's script contexts and keeps the first result that
+// is not the auxiliary context's 'Aux' marker. onlyContext limits the call to a
+// context already known to own the world.
+static bool lifeRunScript(const Found& f,const wchar_t* script,int chars,char* output,int capacity,uintptr_t onlyContext){
+    output[0]=0;bool captured=false;
+    if(!f.runScript||!f.expose||*reinterpret_cast<unsigned short*>(f.runScript+0xec)!=40||*reinterpret_cast<unsigned short*>(f.expose+0xec)!=24)return false;
+    uintptr_t pc=0,pawn=0;lifeControllerAndPawn(f,pc,pawn);
+    for(unsigned i=0;i<f.contextCount;i++){
+        if(onlyContext&&f.contexts[i]!=onlyContext)continue;
+        if(f.world){
+            const wchar_t* names[]={L"LocalRangeWorld",L"LocalRangeController",L"LocalRangePawn"};uintptr_t objects[]={f.world,pc,pawn};
+            for(int j=0;j<3;j++){struct Expose{FString name;uintptr_t object;} ep={{const_cast<wchar_t*>(names[j]),(int)wcslen(names[j])+1,(int)wcslen(names[j])+1},objects[j]};invoke(f.contexts[i],f.expose,&ep,24);}
+        }
+        struct Params{FString script;unsigned char options[8];FString result;} params={{const_cast<wchar_t*>(script),chars+1,chars+1},{0},{}};
+        invoke(f.contexts[i],f.runScript,&params,40);
+        if(params.result.data){
+            if(!captured&&params.result.count>1&&params.result.count<1000000&&wcscmp(params.result.data,L"Aux")!=0){
+                int written=WideCharToMultiByte(CP_UTF8,0,params.result.data,params.result.count-1,output,capacity-1,nullptr,nullptr);
+                if(written<=0){
+                    // Result longer than the buffer: keep a truncated prefix.
+                    int keep=params.result.count-1;if(keep>capacity/4)keep=capacity/4;
+                    written=WideCharToMultiByte(CP_UTF8,0,params.result.data,keep,output,capacity-1,nullptr,nullptr);if(written<0)written=0;
+                }
+                output[written]=0;captured=true;
+                lifeContext={f.contexts[i],*reinterpret_cast<unsigned*>(f.contexts[i]+8)};
+            }
+            reinterpret_cast<void(__fastcall*)(void*)>(base+0x29662b0)(params.result.data);
+        }
+    }
+    return captured;
+}
+static bool lifeLoadManifest(){
+    lifeStepCount=0;
+    char path[MAX_PATH];snprintf(path,sizeof(path),"%sruntime/range-setup-manifest.txt",root);
+    FILE* file=fopen(path,"r");if(!file)return false;
+    char line[512];bool valid=true;
+    while(fgets(line,sizeof(line),file)){
+        line[strcspn(line,"\r\n")]=0;if(!line[0])continue;
+        if(lifeStepCount>=48){valid=false;break;}
+        LifeStep step={};char* fields[5]={};int count=0;char* cursor=line;
+        while(count<5){fields[count++]=cursor;char* tab=strchr(cursor,'\t');if(!tab)break;*tab=0;cursor=tab+1;}
+        if(count<3||(fields[0][0]!='S'&&fields[0][0]!='C')||fields[0][1]||strlen(fields[2])>=sizeof(step.target)||strstr(fields[2],"..")||strchr(fields[2],':')){valid=false;break;}
+        step.kind=fields[0][0];step.wait=fields[1][0]=='1';strcpy(step.target,fields[2]);
+        for(int i=0;i<2;i++)if(count>3+i){if(strlen(fields[3+i])>=sizeof(step.check[i])){valid=false;break;}strcpy(step.check[i],fields[3+i]);}
+        // A script step with no success condition could never be verified.
+        if(step.kind=='S'&&!step.check[0][0])valid=false;
+        if(!valid)break;
+        lifeSteps[lifeStepCount++]=step;
+    }
+    fclose(file);
+    if(!valid||!lifeStepCount){lifeStepCount=0;return false;}
+    return true;
+}
+static bool lifeRunStep(const Found& f,const LifeStep& step){
+    lifeOutput[0]=0;
+    if(step.kind=='C'){
+        char text[220];snprintf(text,sizeof(text),"%s:%s",lifeSession,step.target);
+        commandOk=false;command(text);
+        snprintf(lifeOutput,sizeof(lifeOutput),"native %s",commandOk?"ok":"rejected");
+        return commandOk;
+    }
+    char path[MAX_PATH];snprintf(path,sizeof(path),"%s%s",root,step.target);
+    FILE* file=fopen(path,"rb");if(!file){snprintf(lifeOutput,sizeof(lifeOutput),"script file missing");return false;}
+    static char source[65536];static wchar_t script[65536];
+    size_t length=fread(source,1,sizeof(source)-1,file);fclose(file);
+    int chars=MultiByteToWideChar(CP_UTF8,0,source,(int)length,script,65535);
+    if(chars<=0){snprintf(lifeOutput,sizeof(lifeOutput),"script unreadable");return false;}
+    script[chars]=0;
+    if(!lifeRunScript(f,script,chars,lifeOutput,sizeof(lifeOutput),0)){snprintf(lifeOutput,sizeof(lifeOutput),"no script result");return false;}
+    for(int i=0;i<2;i++)if(step.check[i][0]&&!strstr(lifeOutput,step.check[i]))return false;
+    return true;
+}
+static bool lifeRunStepGuarded(const Found& f,const LifeStep& step){
+    __try{return lifeRunStep(f,step);}
+    __except(EXCEPTION_EXECUTE_HANDLER){snprintf(lifeOutput,sizeof(lifeOutput),"exception %lx",GetExceptionCode());return false;}
+}
+static void lifeRunSetup(){
+    batchMode=true;
+    char recordPath[MAX_PATH];snprintf(recordPath,sizeof(recordPath),"%slogs/range-setup-result.txt",root);
+    FILE* record=fopen(recordPath,lifeStepIndex?"a":"w");
+    while(lifeStepIndex<lifeStepCount){
+        const LifeStep& step=lifeSteps[lifeStepIndex];
+        // Native steps change what scan() can reuse; look the range up per step.
+        Found f=scan(false);
+        if(!lifeStepStarted)lifeStepStarted=GetTickCount64();
+        const bool ok=lifeRunStepGuarded(f,step);
+        if(record)fprintf(record,"%u\t%c\t%s\t%s\t%s\n",lifeStepIndex,step.kind,step.target,ok?"ok":"FAILED",lifeOutput);
+        if(!ok){
+            // Steps that depend on the game finishing its own initialization may
+            // be retried on later ticks; everything else fails closed at once.
+            if(step.wait&&GetTickCount64()-lifeStepStarted<10000)break;
+            char detail[400];snprintf(detail,sizeof(detail),"%s: %.300s",step.target,lifeOutput);
+            lifeState=LifeFailed;lifeWriteState("failed",detail);
+            if(record)fclose(record);
+            batchMode=false;return;
+        }
+        lifeStepIndex++;lifeStepStarted=0;
+    }
+    if(record)fclose(record);
+    batchMode=false;
+    if(lifeStepIndex<lifeStepCount)return;
+    Found f=scan(false);uintptr_t pc=0,pawn=0;
+    if(!lifeControllerAndPawn(f,pc,pawn)||!pawn){lifeState=LifeFailed;lifeWriteState("failed","range controller lost after setup");return;}
+    lifeController={pc,*reinterpret_cast<unsigned*>(pc+8)};
+    lifeState=LifeRange;lifeWriteState("range",lifeOutput);
+}
+// Called from the travel command: remember the session and wait for the pawn.
+static bool lifeBegin(const char* text){
+    const char* colon=strchr(text,':');
+    if(!colon||colon-text>=(ptrdiff_t)sizeof(lifeSession))return false;
+    memcpy(lifeSession,text,colon-text);lifeSession[colon-text]=0;
+    lifeStepIndex=0;lifeStepStarted=0;lifeSetupStarted=0;lifeStarted=GetTickCount64();lifeController={};lifeContext={};
+    if(!lifeLoadManifest()){lifeState=LifeFailed;lifeWriteState("failed","range setup manifest missing or invalid");return false;}
+    lifeState=LifeAwaitRange;lifeWriteState("loading","");
+    return true;
+}
+static void lifeTick(){
+    lifeTicks++;
+    if(lifeState==LifeAwaitRange){
+        // Every 250 ms while the map loads. The moment the range pawn exists the
+        // whole setup runs in this same pass, before another frame is simulated.
+        if(lifeTicks%5)return;
+        if(GetTickCount64()-lifeStarted>90000){lifeState=LifeFailed;lifeWriteState("failed","the range did not become ready");return;}
+        Found f=scan(false);
+        if(!f.world||!f.contextCount)return;
+        char status[64];
+        if(!lifeRunScript(f,LifeStatusScript,(int)_countof(LifeStatusScript)-1,status,sizeof(status),0)||strcmp(status,"range"))return;
+        lifeState=LifeSetup;lifeSetupStarted=GetTickCount64();
+        lifeRunSetup();
+    }else if(lifeState==LifeSetup){
+        if(lifeTicks%5)return;
+        lifeRunSetup();
+    }else if(lifeState==LifeRange){
+        if(lifeTicks%RefreshSlices)return;
+        if(!liveObject(lifeController.object,lifeController.index)){lifeState=LifeIdle;lifeWriteState("left","range controller ended");return;}
+        if(!cachedRangeLookupValid()||!liveObject(lifeContext.object,lifeContext.index))return;
+        char status[64];
+        if(lifeRunScript(cachedRangeFound,LifeLeaveScript,(int)_countof(LifeLeaveScript)-1,status,sizeof(status),lifeContext.object)&&!strcmp(status,"leave")){
+            // The player confirmed the original Leave Match dialog. Same guarded
+            // menu travel the launcher used to request through the mailbox.
+            lifeState=LifeLeaving;lifeWriteState("leaving","");
+            char text[64];snprintf(text,sizeof(text),"%s:menu",lifeSession);
+            command(text);
+        }
+    }
+}
+static void timerMailbox(){
     char path[MAX_PATH];snprintf(path,sizeof(path),"%sruntime/native-command-v9.txt",root);
     FILE* f=fopen(path,"r");char next[128]={};
     if(f){fgets(next,sizeof(next),f);fclose(f);next[strcspn(next,"\r\n")]=0;}
     if(next[0]&&strcmp(next,previous)!=0){strcpy(previous,next);__try{command(next);}__except(EXCEPTION_EXECUTE_HANDLER){log("Command exception=%lx",GetExceptionCode());}}
-    __try{refreshNativeLocal();recycleLocalHistory();}__except(EXCEPTION_EXECUTE_HANDLER){localPresentationManager=0;log("Stopped local history after exception=%lx",GetExceptionCode());}
+}
+static void timerHistory(){
+    __try{recycleLocalHistory();}__except(EXCEPTION_EXECUTE_HANDLER){localPresentationManager=0;log("Stopped local history after exception=%lx",GetExceptionCode());}
+}
+static void timerRefresh(){
+    __try{refreshNativeLocalSlice();}__except(EXCEPTION_EXECUTE_HANDLER){localPresentationManager=0;log("Stopped local refresh after exception=%lx",GetExceptionCode());}
+}
+static void timerLifecycle(){
+    __try{lifeTick();}__except(EXCEPTION_EXECUTE_HANDLER){batchMode=false;lifeState=LifeFailed;log("Range lifecycle exception=%lx",GetExceptionCode());}
+}
+static VOID CALLBACK Timer(HWND,UINT,UINT_PTR,DWORD){
+    if(busy)return;busy=true;
+    static unsigned ticks=0;
+    // 50 ms ticks. The mailbox and history housekeeping keep their 750 ms cadence.
+    if(ticks++%RefreshSlices==0){timerMailbox();timerHistory();}
+    timerRefresh();
+    timerLifecycle();
     busy=false;
 }
 static LRESULT CALLBACK GameWindowProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
-    if(!timerInstalled){timerInstalled=SetTimer(hwnd,0x53504543,750,Timer)!=0;log("Window timer installed=%d",timerInstalled);}
+    if(!timerInstalled){timerInstalled=SetTimer(hwnd,0x53504543,50,Timer)!=0;log("Window timer installed=%d",timerInstalled);}
     return CallWindowProcW(previousWindowProc,hwnd,msg,wp,lp);
 }
 static BOOL CALLBACK FindWindow(HWND w,LPARAM){

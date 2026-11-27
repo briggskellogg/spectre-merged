@@ -14,8 +14,12 @@ function Assert-LauncherBuild {
 }
 
 function Get-LatestLauncherBuild {
-    param([string]$NativeDirectory)
-    $build = Get-Content -LiteralPath (Join-Path $NativeDirectory 'latest-build.json') -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    param([string]$NativeDirectory, [int]$Version = 0)
+    # Version 0 is the newest completed build. A specific version reads the
+    # record kept beside it, so an earlier build stays one switch away.
+    $record = if ($Version) { "build-v$Version.json" } else { 'latest-build.json' }
+    $build = Get-Content -LiteralPath (Join-Path $NativeDirectory $record) -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    if ($Version -and $build.version -ne $Version) { throw 'The kept build record does not match the requested version.' }
     Assert-LauncherBuild $NativeDirectory $build
     return $build
 }
@@ -23,13 +27,15 @@ function Get-LatestLauncherBuild {
 function Register-LauncherBuild {
     param([string]$NativeDirectory, [int]$Version, [string]$File,
           [bool]$Readiness = $false, [bool]$WeaponEffects = $false,
-          [bool]$FiringPresentation = $false, [string]$StatusVersion = '')
+          [bool]$FiringPresentation = $false, [string]$StatusVersion = '', [bool]$Lifecycle = $false)
     $build = [pscustomobject]@{
         schema=1; version=$Version; file=$File
         sha256=(Get-FileHash -LiteralPath (Join-Path $NativeDirectory $File) -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
         readiness=$Readiness; weaponEffects=$WeaponEffects; firingPresentation=$FiringPresentation
         statusVersion=$StatusVersion; completedUtc=[datetime]::UtcNow.ToString('o')
     }
+    # In-process range lifecycle: the bridge runs the whole setup itself.
+    if ($Lifecycle) { $build | Add-Member -NotePropertyName lifecycle -NotePropertyValue $true }
     Assert-LauncherBuild $NativeDirectory $build
     # Serialize publishers so an older comparison build cannot replace a newer
     # build completed at the same time. Release the lock on any failure.
@@ -39,6 +45,11 @@ function Register-LauncherBuild {
         if (Test-Path -LiteralPath $manifest) {
             $previous = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
             if ($previous.version -gt $Version) { return }
+            # Keep the record being replaced so that build remains selectable.
+            if ($previous.version -lt $Version) {
+                $kept = Join-Path $NativeDirectory "build-v$($previous.version).json"
+                if (!(Test-Path -LiteralPath $kept)) { Copy-Item -LiteralPath $manifest -Destination $kept }
+            }
         }
         $pending = Join-Path $NativeDirectory ('latest-build.' + [guid]::NewGuid().ToString('N') + '.tmp')
         [IO.File]::WriteAllText($pending, ($build | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
