@@ -107,7 +107,51 @@ One design lead for it, read from the script and not yet tried: the number of bo
 
 **Next, when the player allows the game to be opened.** One unattended run of v53 (`run-hands-off-session.ps1 -BuildVersion 53`), about six minutes, then fixes chosen from what it shows, each verified the same way before promotion.
 
+## Third working session (November 27, 2026, early hours): unattended runs, and the cause of the feel complaints
+
+The player authorized unattended runs. Nine were made (tags `pre1` to `pre6`, `ver57`, `ver57b`, `ver58`); every figure below is from their recordings under `logs/`.
+
+**The cause of "aiming has glitches" and "movement is wonky": the game was pacing itself like a server.**
+
+- The fixed-tick manager contains its own frame limiter (manager+0x148; table at image+0x7496e50; routine 0x2273320). `UEngine::UpdateTimeAndHandleMaxTickRate` (0x5d1d0b0) asks registered limiters first; when this one is enabled it sleeps until the next simulation step and the engine's normal frame-rate handling is skipped.
+- The manager's start-up routine (0x226b7b0) enables it when the manager's owner has the authority role. On a player's machine the owner is not the authority; here it is.
+- Measured: 90% of 240 game-thread samples were inside that sleep. The frame loop ran at about 62 frames a second, plus an extra very short frame 11 to 22 times a second (the limiter sleeps whole milliseconds, wakes a little early, and a frame runs before the step is due). `t.MaxFPS` 240 and 0 changed nothing. Slowing the bridge's own window timer from 50 ms to 1000 ms changed nothing: the first guess, that the bridge's timer caused it, was wrong.
+- Whenever two engine frames fall inside one simulation step, the presented aim fraction leaps ahead and stalls: 26 to 49% of the sight's travel in one sample.
+- With the limiter's enabled byte cleared ("client pacing"): the simulation still steps 62.5 times a second; running speed 502 against 503 cm/s; jump 46.5 cm and about 0.35 s in the air both ways; shots 220 ms apart as commanded; reload 1.71 s both ways; the largest single step of the sight during an aim transition falls to 5 to 6% of its travel.
+- Uncapped, an idle off-screen scene runs at over 1,000 frames a second, and at that rate a pistol shot kicks the view 0.61 degrees at -29 degrees. At 144 and 240 frames a second it kicks 0.36 to 0.37 degrees at -21 to -25, as under the old pacing and as authored (-19.85). So v58 caps the frame rate at 240 unless the player's own Frame Rate Limit setting is on.
+
+**What else the runs established.**
+
+- Movement responds correctly under either pacing: run 504 cm/s, crouch, slow walk (280 cm/s), jump.
+- No server call from the controller or the two bodies was absorbed by the engine during aiming, firing or reloading. The earlier suspicion that absorbed calls explained the feel complaints is not supported.
+- The aim progress, the "view state" fraction and the eased fraction are consistent with each other (the eased one is the cube of the progress two steps earlier). There is no stale copy.
+- The main menu is capped at 60 frames a second by the game itself.
+- The client's `-log` console exists but stays empty; it is not a source of the engine's log.
+- Swapping bodies with the original input works both ways in about half a second (v57, client pacing).
+- The range dummy stands behind a level-authored blocking volume (`BlockingVolume5_2`) on the game's own navigation route from the spawn point. It is a target to be shot from a distance, not walked up to. The eleven shots fired "at" it from where the route stops hit a container 4.6 m away. Hit feedback on enemies therefore remains untested by automation.
+
+**The exit after leaving the range (November 26, 22:35).** The bridge's log shows the process ended within a second of the teardown that follows the return to the menu. Until v53 that teardown unmapped the code copies and freed the per-object tables. From v54 nothing an object may still point at is freed (a released copy reports address 0 but stays mapped). Five unattended leave and return cycles since then all survived, but so did the one made on v53, so this is a hardening, not a demonstrated fix. `logs/session-ends.txt` and `logs/sessions/` now record how every session ends.
+
+**Mistakes made in this session, and what they changed.**
+
+- Two workflows of twelve review and research agents exhausted the account's five-hour usage limit in about seven minutes and returned nothing. The work was then done directly.
+- The first window guard relabelled every large window of the test client, including its log console. The bridge finds the game window by a title beginning with "Spectre", attached to the console, and the run stalled; the console also kept keyboard focus for about 18 seconds. The guard was rewritten and is checked against a stand-in program before use: it hides the console, parks the game window off screen, and gets the foreground back by asking a window to minimize itself. Measured since: 0.4 to 1.8 seconds of foreground per run, at start-up and during map loads.
+- The automated Practice start called `StartMatchmaking`; the menu's own START button calls `StartCustomGame` for Practice. The wrong call left a lobby request in flight and the return to the menu never completed.
+- v54's change made a pre-travel check believe weapon audio cleanup had not finished, so a second range entry was refused. Fixed in v56 (verified in three runs).
+
+**Builds.** v51 ran the first sessions. v52 to v57 are staged test builds. v58 = client pacing with the 240 cap, the no-free hardening, the recorder, and the diagnostics (`symbols`, `aimstate`, `servercalls`, `frametrace`, `timerperiod`, `stacksample`, `pacing`), none of which runs unless commanded. A file `runtime/frame-pacing.txt` containing `server` restores the old pacing for comparison; `client 0` removes the cap.
+
+**How to test without a person.** `tools/run-hands-off-session.ps1 -Tag <name> -BuildVersion <n> [-Stages a,b,c]`. Summaries: `summarize-session.py`, `summarize-feel-probe.py`, `summarize-frame-trace.py`, `summarize-stack-samples.py`, `summarize-fps-check.py`, `compare-pacing.py`, `read-blackbox.py`.
+
+**Still open.**
+
+- Hit feedback on enemies: the shooter's `DidDamage` never fired in the one recorded kill; the bridge still applies the dummy's damage itself. Needs a firing position with a clear line to the dummy, then the game's own damage chain.
+- Recoil has only been compared with the authored direction of the first pistol shot. Bursts, recovery and other weapons are unmeasured.
+- The puck: the smoke test pressed the inputs and saw no change in what it records; that says nothing either way.
+- Frame pacing in a focused full-screen session has not been recorded (the recorder will now keep it for every session the player runs).
+- The three-character goal and the game-side executor for the agent socket.
+
 ## Open decisions
 
-- Whether a build must pass an automated start, fire and leave check before it becomes the shortcut's target. Your standing rule is "newest completed build"; this would tighten what "completed" means.
+- Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.
 - What v50 felt like in your last session on November 4. Nothing in the files records it.

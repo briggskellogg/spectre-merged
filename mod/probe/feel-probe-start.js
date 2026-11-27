@@ -18,6 +18,8 @@
 //   aimDummy point at the range dummy once the stillness check has passed
 //   face     {pitch, yaw} to look along before a movement script
 //   script   extra timed inputs: [{at, action, event}] or [{at, axis, value}]
+//   expectViewChange  the inputs themselves change the view (swapping bodies):
+//            after the stillness check, a moving view no longer stops the probe
 // Collect with feel-probe-collect.js.
 (function(){
  if(typeof GWorld==='undefined')return 'Aux';
@@ -78,7 +80,7 @@
    try{
     const p=pc.K2_GetPawn(),c=ctrl();
     // Hands on the controls: stop at once, releasing every test input.
-    if(base&&(moved(c,base,0.08)||(!ownKeys&&keyHeld()))){t.stop('player-input-detected');return;}
+    if(base&&!cfg.expectViewChange&&(moved(c,base,0.08)||(!ownKeys&&keyHeld()))){t.stop('player-input-detected');return;}
     let row;
     if(cfg.record==='move'){
      const velocity=(()=>{try{const v=p.GetVelocity();return [r1(Math.hypot(v.X,v.Y)),r1(v.Z)];}catch(e){return [null,null];}})();

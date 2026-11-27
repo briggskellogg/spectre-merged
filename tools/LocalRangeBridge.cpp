@@ -214,7 +214,7 @@ static void refreshNativeLocalSlice(){
 // the original tick; the only addition is the frame-pacing record.
 static void __fastcall localManagerTickRecorded(uintptr_t manager,float delta,int tickType,uintptr_t tickFunction){
  blackBoxFrame(delta,tickType);
- reinterpret_cast<TickComponentFn>(localTickCopy.address())(manager,delta,tickType,tickFunction);
+ reinterpret_cast<TickComponentFn>(localTickCopy.rawAddress())(manager,delta,tickType,tickFunction);
 }
 static bool installNativeLocal(uintptr_t manager){
  if(nativeLocalManager)return nativeLocalManager==manager;
@@ -436,11 +436,37 @@ static void installLocalInput(uintptr_t manager){
 }
 static bool lifeBegin(const char* text);
 static VOID CALLBACK Timer(HWND,UINT,UINT_PTR,DWORD);
+// The fixed-tick manager carries its own frame limiter (manager+0x148; table at
+// image+0x7496e50; routine 0x2273320). The engine asks it first on every frame:
+// when it is enabled it sleeps until the next simulation step and the engine's
+// normal frame-rate handling (t.MaxFPS, the player's Frame Rate Limit setting)
+// is skipped. The manager's start-up routine (0x226b7b0) enables it only when
+// the manager's owner has the authority role, which is how a dedicated server
+// paces itself; on a player's machine the owner is not the authority and the
+// limiter stays off. Here the owner is the authority, so the whole game was
+// held to about 62 frames a second, with an extra short frame whenever the
+// whole-millisecond sleep woke early (measured November 27, 2026: 90% of game
+// thread samples inside this sleep; t.MaxFPS without effect).
+// Client pacing clears the limiter's enabled byte and its remembered wait.
+static bool setLocalFramePacing(bool client){
+    __try{
+        if(!nativeLocalManager||!liveObject(nativeLocalManager,nativeLocalManagerIndex)){log("Frame pacing unchanged: no live fixed-tick manager");return false;}
+        if(*reinterpret_cast<uintptr_t*>(nativeLocalManager+0x148)!=base+0x7496e50){log("Frame pacing unchanged: limiter not recognized");return false;}
+        const unsigned char before=*reinterpret_cast<unsigned char*>(nativeLocalManager+0x168);
+        *reinterpret_cast<unsigned char*>(nativeLocalManager+0x168)=client?0:1;
+        if(client)*reinterpret_cast<float*>(nativeLocalManager+0x164)=0.0f;
+        log("Frame pacing=%s limiter enabled %u -> %u interval=%f authority=%u",client?"client":"server",before,client?0:1,
+            *reinterpret_cast<float*>(nativeLocalManager+0x160),*reinterpret_cast<unsigned char*>(nativeLocalManager+0xb80));
+        blackBoxMark("frame pacing %s",client?"client":"server");
+        return true;
+    }__except(EXCEPTION_EXECUTE_HANDLER){log("Frame pacing change failed=%lx",GetExceptionCode());return false;}
+}
 static void command(const char* text){
     log("Command=%s",text);
     // Unattended diagnostics that need no object scan.
     if(strstr(text,":frametrace")){blackBoxDumpFrames(root);log("Frame trace written");return;}
     if(strstr(text,":stacksample")){startStackSampler();log("Stack sampler started");return;}
+    if(const char* pacing=strstr(text,":pacing ")){commandOk=setLocalFramePacing(strstr(pacing,"client")!=nullptr);return;}
     if(const char* period=strstr(text,":timerperiod ")){
         const int ms=atoi(period+13);
         if(ms>=10&&ms<=5000&&gameWindow){SetTimer(gameWindow,0x53504543,static_cast<UINT>(ms),Timer);log("Window timer period=%d ms",ms);}
@@ -888,6 +914,36 @@ static void lifeRunSetup(){
     Found f=scan(false);uintptr_t pc=0,pawn=0;
     if(!lifeControllerAndPawn(f,pc,pawn)||!pawn){lifeState=LifeFailed;lifeWriteState("failed","range controller lost after setup");return;}
     lifeController={pc,*reinterpret_cast<unsigned*>(pc+8)};
+    // From v57 the range runs with the frame pacing of a player's machine. One
+    // unattended session (November 27, 2026) recorded the same inputs both ways:
+    // the simulation kept its 62.5 steps a second, speed, jump, fire cadence and
+    // reload time were unchanged, and the largest single step of the sight during
+    // an aim transition fell from 26-49% of its travel to 5-6%. A file
+    // runtime/frame-pacing.txt containing "server" keeps the old pacing for comparison.
+    //
+    // With the limiter off the engine's own cap applies, and in the range that
+    // cap is off unless the player has switched Frame Rate Limit on. Uncapped,
+    // an idle scene ran at over 1,000 frames a second and a pistol shot kicked
+    // the view 0.61 degrees at -29 degrees; at 144 and 240 frames a second it
+    // kicked 0.36-0.37 degrees at -21 to -25, as it did before and as authored
+    // (-19.85). So unless the player's own limit is on, the frame rate is capped
+    // at 240, the value the game's Frame Rate Limit setting itself starts from.
+    // runtime/frame-pacing.txt: "server", or "client <cap>" (0 for no cap).
+    {
+        char path[MAX_PATH];snprintf(path,sizeof(path),"%sruntime/frame-pacing.txt",root);
+        char choice[32]={};FILE* setting=fopen(path,"r");
+        if(setting){fgets(choice,sizeof(choice),setting);fclose(setting);}
+        if(strncmp(choice,"server",6)==0)log("Frame pacing left as server (runtime/frame-pacing.txt)");
+        else if(setLocalFramePacing(true)){
+            int cap=240;
+            if(strncmp(choice,"client ",7)==0)cap=atoi(choice+7);
+            if(cap<0||cap>1000)cap=240;
+            wchar_t script[640];
+            const int length=swprintf(script,_countof(script),L"(function(){if(typeof GWorld==='undefined')return 'Aux';try{const own=UGameUserSettings.GetGameUserSettings().GetFrameRateLimit();if(own>0)return 'player limit '+own;if(%d<=0)return 'no cap';LibSystem.ExecuteConsoleCommand(GWorld,'t.MaxFPS %d',LibGameplay.GetPlayerController(GWorld,0));return 'capped %d';}catch(e){return 'error '+String(e).slice(0,60);}})();",cap,cap,cap);
+            char result[96]={};
+            if(length>0&&lifeRunScript(f,script,length,result,sizeof(result),0))log("Frame rate cap: %s",result);else log("Frame rate cap script did not run");
+        }
+    }
     lifeState=LifeRange;lifeWriteState("range",lifeOutput);
 }
 // Called from the travel command: remember the session and wait for the pawn.

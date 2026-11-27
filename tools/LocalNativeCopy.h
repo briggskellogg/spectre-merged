@@ -14,8 +14,11 @@ class LocalNativeCopy {
  bool registered=false;
  unsigned createdRva=0;
  bool verified=false;
+ // Installed for the current range session. A released copy stays mapped but
+ // reports address 0, which is what the rest of the bridge tests for.
+ bool active=false;
  // Unmaps a copy nothing uses yet (a failed or unverified build).
- void discard(){if(registered)RtlDeleteFunctionTable(entries);registered=false;count=0;if(code)VirtualFree(code,0,MEM_RELEASE);code=nullptr;verified=false;createdRva=0;}
+ void discard(){if(registered)RtlDeleteFunctionTable(entries);registered=false;count=0;if(code)VirtualFree(code,0,MEM_RELEASE);code=nullptr;verified=false;createdRva=0;active=false;}
 public:
  struct CallOverride { unsigned targetRva; uintptr_t replacement; };
  static bool preparePages(uintptr_t address,unsigned size){
@@ -39,12 +42,18 @@ public:
  static uint64_t hash(const unsigned char* bytes,unsigned size){
   uint64_t h=14695981039346656037ull;for(unsigned i=0;i<size;i++)h=(h^bytes[i])*1099511628211ull;return h;
  }
- uintptr_t address()const{return reinterpret_cast<uintptr_t>(code);}
+ uintptr_t address()const{return active?reinterpret_cast<uintptr_t>(code):0;}
+ // The mapping whether installed or not: for a call that can still arrive
+ // through an object left over from an earlier range session.
+ uintptr_t rawAddress()const{return reinterpret_cast<uintptr_t>(code);}
  bool create(uintptr_t image,const NativeCopySpec& spec,const CallOverride* overrides=nullptr,unsigned overrideCount=0){
   // A verified copy lives for the rest of the process and is reused by the
   // next range session: objects made during a long session can still point
   // at it after the range is left, so it must never be unmapped under them.
-  if(code){if(verified)return createdRva==spec.rva;discard();}
+  if(code){
+   if(verified){if(createdRva!=spec.rva)return false;active=true;return true;}
+   discard();
+  }
   if(overrideCount>8||(overrideCount&&!overrides))return false;
   const auto original=reinterpret_cast<unsigned char*>(image+spec.rva);
   if(!preparePages(image+spec.rva,spec.size))return false;
@@ -56,6 +65,7 @@ public:
   for(uintptr_t at=begin;at<image+0x60000000&&!code;at+=gran)
    code=static_cast<unsigned char*>(VirtualAlloc(reinterpret_cast<void*>(at),allocationSize,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
   if(!code)return false;
+  active=true;
   memcpy(code,original,spec.size);
   unsigned overrideUses[8]={};
   for(unsigned i=0;i<overrideCount;i++){
@@ -149,11 +159,11 @@ public:
   FlushInstructionCache(GetCurrentProcess(),code,allocationSize);
   DWORD64 tableBase=0;auto f=RtlLookupFunctionEntry(address(),&tableBase,nullptr);
   if(!f||tableBase!=image||f->BeginAddress!=entries[0].BeginAddress||f->UnwindData!=entries[0].UnwindData){discard();return false;}
-  verified=hash(original,spec.size)==spec.hash;createdRva=spec.rva;
+  verified=hash(original,spec.size)==spec.hash;createdRva=spec.rva;active=verified;
   return verified;
  }
  // Deliberately keeps the copy mapped (see create). Until v53 this unmapped the
  // code when the range was left; the November 26 session that ended within a
  // second of that teardown is the reason it no longer does.
- void release(){}
+ void release(){active=false;}
 };

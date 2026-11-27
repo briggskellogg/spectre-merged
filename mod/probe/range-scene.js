@@ -29,9 +29,19 @@
   return {hit:!!(r.$&&r.OutHit.bBlockingHit),distance:Math.round(r.OutHit.Distance),actor:actor.slice(0,56),reachesDummy:/Dummy/.test(actor)};
  };
  read('seeFromHere',()=>{const at=loc(p);return see(at[0],at[1],at[2]+64);});
+ // What a body walking a leg of the route would run into, at chest height (the pawn collision profile).
+ const walk=(a,b)=>{
+  const start=new FVector();start.X=a.X;start.Y=a.Y;start.Z=a.Z+90;
+  const end=new FVector();end.X=b.X;end.Y=b.Y;end.Z=b.Z+90;
+  const r=LibSystem.LineTraceSingleByProfile(GWorld,start,end,'Pawn',false,[p],0,new FHitResult,false,FLinearColor.RED,FLinearColor.GREEN,0);
+  let actor='';try{actor=String(r.OutHit.Actor||'');}catch(e){actor='?';}
+  return {blocked:!!(r.$&&r.OutHit.bBlockingHit),after:Math.round(r.OutHit.Distance),by:actor.slice(0,64)};
+ };
+ read('walls',()=>all.filter(a=>/SplineCollisionWall/.test(String(a))).slice(0,16).map(a=>[String(a).slice(1,30)].concat(loc(a),[a.GetActorEnableCollision()])));
  read('path',()=>{
   const path=UNavigationSystemV1.FindPathToLocationSynchronously(GWorld,p.K2_GetActorLocation(),dummy.K2_GetActorLocation(),p,null);
   const points=JSON.parse(JSON.stringify(path.PathPoints));
+  out.legs=points.slice(1).map((q,i)=>{try{return walk(points[i],q);}catch(e){return {error:String(e).slice(0,90)};}});
   return {partial:path.IsPartial(),points:points.map(q=>{
    const at=[Math.round(q.X),Math.round(q.Y),Math.round(q.Z)];
    let view;try{view=see(q.X,q.Y,q.Z+150);}catch(e){view={error:String(e).slice(0,90)};}

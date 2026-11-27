@@ -349,6 +349,19 @@ try {
             }
         }
     } catch { Write-Output "Exit code unavailable: $_" }
+    # Keep this session's flight recorder (the next launch overwrites logs/blackbox.bin);
+    # read one with: python tools/read-blackbox.py logs/sessions/<file>. The newest 40 are kept.
+    try {
+        $recorder = Join-Path $root 'logs/blackbox.bin'
+        if ($game -and (Test-Path -LiteralPath $recorder)) {
+            $kept = Join-Path $root 'logs/sessions'
+            $null = New-Item -ItemType Directory -Force -Path $kept
+            $stream = [IO.FileStream]::new($recorder, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            try { $bytes = New-Object byte[] $stream.Length; $null = $stream.Read($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+            [IO.File]::WriteAllBytes((Join-Path $kept ('blackbox-{0:yyyyMMdd-HHmmss}-v{1}.bin' -f [datetime]::Now, $(if($selectedBuild){$selectedBuild.version}else{'x'}))), $bytes)
+            Get-ChildItem -LiteralPath $kept -Filter 'blackbox-*.bin' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 40 | Remove-Item -ErrorAction SilentlyContinue
+        }
+    } catch { }
     if($session){$session.state='closed';Write-PracticeSession $session $runtime}
     if ($lock) { $lock.Dispose() }
 }

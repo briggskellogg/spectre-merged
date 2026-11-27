@@ -15,9 +15,11 @@
 #
 # Stages: idle, pace, stack, scene, symbols, census, aim, recoil, reload, move, dummy, leave, reenter.
 # 'stack' needs build v55 or later (stack sampler).
+# 'baseline' then 'client' (v56 or later) record the same aim and movement inputs under the
+# frame pacing the range starts with and with the fixed-tick frame limiter switched off.
 # 'pace' needs build v54 or later (frame trace and timer period commands).
 param([string]$Tag = 'auto',
-      [string[]]$Stages = @('idle','pace','aim','recoil','reload','move','dummy','leave','reenter'),
+      [string[]]$Stages = @('idle','frames','aim','recoil','reload','move','dummy','leave','reenter'),
       [int]$IdleSeconds = 20, [int]$BuildVersion = 0, [switch]$KeepOpen, [switch]$Visible, [switch]$DirectRange,
       [switch]$Audible, [switch]$Force)
 $ErrorActionPreference = 'Stop'
@@ -304,6 +306,56 @@ try {
                 Save-FrameTrace 'fps0'
                 Snapshot-Recorder 'pace-restore'
                 FrameProbe 'restored' "t.MaxFPS $defaultFps"
+            }
+            'frames' {
+                # How the frame loop is running right now: rates, then the last few seconds frame by frame.
+                FrameProbe 'range'
+                Save-FrameTrace 'range'
+            }
+            'fps' {
+                # Does the frame rate change what a shot or an aim transition does? The same inputs at
+                # 144, 240 and unlimited frames a second (the engine's own cap; client pacing required).
+                foreach ($limit in 144, 240, 0) {
+                    FrameProbe "limit$limit" "t.MaxFPS $limit" 2000
+                    Probe "taps-fps$limit" "{fire:'tap',shots:2,gapMs:1300,durationMs:4200,sampleMs:1}" 4200
+                    Probe "aim-fps$limit" "{adsToggles:2,durationMs:3200,sampleMs:1}" 3200
+                    Probe "move-fps$limit" "{record:'move',face:{yaw:180},script:[{at:700,axis:'MoveForward',value:1},{at:1900,axis:'MoveForward',value:0}],durationMs:2600,sampleMs:1}" 2600
+                }
+                Probe 'reload-fps' "{script:[{at:700,action:'Reload',event:0},{at:800,action:'Reload',event:1}],durationMs:3200}" 3200
+            }
+            'swap' {
+                # Swap to the other body and back with the original input; the recorded position follows the possessed body.
+                Probe 'swap' "{record:'move',expectViewChange:true,script:[{at:700,action:'UseDualitySwap',event:0},{at:800,action:'UseDualitySwap',event:1},{at:3400,action:'UseDualitySwap',event:0},{at:3500,action:'UseDualitySwap',event:1}],durationMs:6200}" 6200
+                try { Save 'after-swap' (Invoke-GameFile 'mod/probe/shot-pipeline-info.js') } catch { Say "after swap: $_" }
+            }
+            'puck' {
+                # Take out the puck and throw it with the original inputs.
+                Probe 'puck' "{record:'move',expectViewChange:true,script:[{at:700,action:'DualityEquipment',event:0},{at:800,action:'DualityEquipment',event:1},{at:2200,action:'Fire',event:0},{at:2300,action:'Fire',event:1}],durationMs:7000}" 7000
+                try { Save 'after-puck' (Invoke-GameFile 'mod/probe/shot-pipeline-info.js') } catch { Say "after puck: $_" }
+            }
+            'baseline' {
+                Save-FrameTrace 'server'
+                Probe 'aim-toggle-server' "{adsToggles:4,durationMs:5400,sampleMs:1}" 5400
+                Probe 'move-forward-server' "{record:'move',face:{yaw:0},script:[{at:700,axis:'MoveForward',value:1},{at:2200,axis:'MoveForward',value:0},{at:2900,axis:'MoveForward',value:-1},{at:4300,axis:'MoveForward',value:0}],durationMs:5200,sampleMs:1}" 5200
+            }
+            'client' {
+                Snapshot-Recorder 'client-pacing'
+                Send-BridgeCommand 'pacing client'
+                Start-Sleep -Seconds 2
+                FrameProbe 'client'
+                Start-Sleep -Seconds 3
+                Save-FrameTrace 'client'
+                Probe 'aim-toggle-client' "{adsToggles:4,durationMs:5400,sampleMs:1}" 5400
+                Probe 'move-forward-client' "{record:'move',face:{yaw:0},script:[{at:700,axis:'MoveForward',value:1},{at:2200,axis:'MoveForward',value:0},{at:2900,axis:'MoveForward',value:-1},{at:4300,axis:'MoveForward',value:0}],durationMs:5200,sampleMs:1}" 5200
+                Probe 'move-strafe-client' "{record:'move',face:{yaw:0},script:[{at:700,axis:'MoveRight',value:1},{at:1700,axis:'MoveRight',value:-1},{at:2700,axis:'MoveRight',value:0},{at:3100,action:'Jump',event:0},{at:3200,action:'Jump',event:1}],durationMs:5000,sampleMs:1}" 5000
+                Probe 'rapid-client' "{fire:'tap',shots:5,gapMs:220,durationMs:4500,sampleMs:1}" 4500
+                Probe 'reload-client' "{script:[{at:700,action:'Reload',event:0},{at:800,action:'Reload',event:1}],durationMs:4000}" 4000
+                $samples = Join-Path $logs 'stack-samples.txt'
+                Remove-Item -LiteralPath $samples -ErrorAction SilentlyContinue
+                Send-BridgeCommand 'stacksample'
+                Start-Sleep -Seconds 2
+                if (Test-Path -LiteralPath $samples) { Copy-Shared $samples (Join-Path $logs "stack-samples-$Tag-client.txt") }
+                Snapshot-Recorder 'client-pacing-end'
             }
             'stack' {
                 # Where the game thread is while each frame waits: 240 instantaneous samples.

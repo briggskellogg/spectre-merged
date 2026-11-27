@@ -79,10 +79,13 @@ int main(){
  auto altered=LocalWeaponFireStopSpec;altered.hash=LocalNativeCopy::hash(original,altered.size);
  CHECK(!rejected.create(image,altered)&&!rejected.address()); // exact branch guard, even with matching hash
  original[0x133]^=1;
- // A released copy stays mapped and is reused: game objects may still point at it.
+ // A released copy reports address 0 (not installed) but stays mapped, because
+ // game objects may still point at it; installing again returns the same mapping.
  const uintptr_t kept[5]={tick.address(),fx.address(),fire.address(),stop.address(),sound.address()};
  tick.release();fx.release();fire.release();stop.release();sound.release();
- CHECK(tick.address()==kept[0]&&fx.address()==kept[1]&&fire.address()==kept[2]&&stop.address()==kept[3]&&sound.address()==kept[4]);
+ CHECK(!tick.address()&&!fx.address()&&!fire.address()&&!stop.address()&&!sound.address());
+ CHECK(tick.rawAddress()==kept[0]&&fx.rawAddress()==kept[1]&&fire.rawAddress()==kept[2]&&stop.rawAddress()==kept[3]&&sound.rawAddress()==kept[4]);
+ CHECK(*reinterpret_cast<unsigned char*>(kept[0])==*reinterpret_cast<unsigned char*>(image+LocalWeaponTickSpec.rva));
  CHECK(sound.create(image,LocalWeaponFireSoundSpec)&&sound.address()==kept[4]);
  CHECK(tick.create(image,LocalWeaponTickSpec,&effectCall,1)&&tick.address()==kept[0]);
  CHECK(unchangedOtherBytes(image,tick,LocalWeaponTickSpec,nullptr,0));
