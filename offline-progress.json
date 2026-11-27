@@ -1,0 +1,146 @@
+{
+  "updated": "2026-11-03",
+  "scope": "Practice-range original loading, movement, gun recoil/effects/audio; then ElevenLabs-controlled inactive clone",
+  "gameLaunched": false,
+  "processAttached": false,
+  "voiceSessionStarted": false,
+  "desktopLauncherBuild": "v49; automatically selects newest completed build, including candidates, per user preference",
+  "candidate": {
+    "switch": "tools/start-merged.ps1 -CandidateReadiness",
+    "purpose": "Keep original loading screen and input restrictions through initialization, then synchronize original audio phase from actual game state.",
+    "status": "Offline tests only; not live accepted; do not launch until the user says ready.",
+    "testLog": "logs/offline-practice-candidate-tests.txt",
+    "isolatedTestsPassed": 21,
+    "limitations": [
+      "Lifecycle and original loading predicate delivery across real travel remain unverified.",
+      "Offline readiness does not establish correct simulation/camera, audibility or removal of movement blackouts."
+    ]
+  },
+  "confirmedOfflineEvidence": [
+    {
+      "finding": "Original JS weapon construction applies authored weapon configuration; recoil patterns/springs remain in the shipped source.",
+      "source": "runtime/inspected-assets/Spectre/Content/ScriptBundles/shipping-bundle.js",
+      "lines": [
+        199298,
+        199337,
+        201312,
+        202836
+      ],
+      "limit": "Does not prove native recoil/view presentation executes."
+    },
+    {
+      "finding": "Existing archive listings name 5344 audio banks and 66 first/third-person firing banks, including Init.bnk.",
+      "source": "runtime/offline-restoration/audit.json",
+      "limit": "Named entries are not decoded bank validity, load success or audible firing."
+    },
+    {
+      "finding": "Original controller initializes audio match/round state, firing-skin upgrade state and weapon-aim state; the candidate repeats only match/round initialization after setup.",
+      "source": "runtime/inspected-assets/Spectre/Content/ScriptBundles/shipping-bundle.js",
+      "lines": [
+        78860,
+        78861,
+        78882,
+        78888,
+        78892,
+        78901
+      ],
+      "limit": "Whether these states are stale in the user's session is unproven."
+    },
+    {
+      "finding": "Original sound helpers route through vision/viewer RPC components and distinguish server/local delivery.",
+      "source": "runtime/inspected-assets/Spectre/Content/ScriptBundles/shipping-bundle.js",
+      "lines": [
+        69997,
+        70027,
+        70067,
+        70133,
+        73671
+      ],
+      "limit": "Native weapon firing entry and standalone delivery need a fresh scoped runtime snapshot; no speculative native sound patch installed."
+    },
+    {
+      "finding": "The active native bridge scans the entire object array for new state/weapon registrations every 750ms; setup previously enabled input before all later adapters completed.",
+      "source": "tools/LocalRangeBridge.cpp; tools/start-merged.ps1; mod/configure-local-range.js",
+      "limit": "Potential timing contributors, not established causes of blackout or physical latency."
+    },
+    {
+      "finding": "Existing input-test helpers target the active player controller, not an independently controlled inactive avatar.",
+      "source": "runtime/test-paced-original-fire.js; runtime/record-original-weapon.js; agent/integration-contract.json",
+      "limit": "Do not wire voice commands to the human controller. Per-avatar input ownership remains to be implemented and tested."
+    },
+    {
+      "finding": "Authority skips the original weapon Niagara update, ViewState firing impulse and local sound delivery. Separate candidates preserve the original function bodies except the selected presentation branches.",
+      "source": "runtime/offline-restoration/weapon-effects-candidate.json",
+      "limit": "Static code evidence only. Native event reachability, live unwind coverage, rendering, recoil fidelity and audible output remain unverified."
+    },
+    {
+      "finding": "The original controller ShouldShowLoadingScreen returns its initialization predicate. Candidate adds only its pending local setup condition and preserves the original result after release.",
+      "source": "shipping-bundle.js:79458; mod/candidate/arm-practice-readiness.js",
+      "limit": "Original screen display and lifecycle delivery require a later fresh launch."
+    },
+    {
+      "finding": "The last saved bridge session retained at most 257 history frames at its last two periodic checkpoints, with frame counter advancing.",
+      "source": "logs/range-bridge.log",
+      "limit": "This does not identify the blackout cause or establish continuous history correctness; history scheduling was not changed."
+    }
+  ],
+  "nextAuthorizedLiveChecks": [
+    "Do not execute until the user explicitly permits launch.",
+    "Fresh v49 candidate session: runtime hashes/unwind and both-body weapon bindings must verify before input is released. Use v48 for effects-only comparison if needed.",
+    "Confirm the original loading screen remains through setup, then original movement/input rules resume. Record candidate loading query count.",
+    "Read inspect-gun-presentation once: compare authored/native recoil, view kick/shake, preferences, SFX/master volume, attenuation, phase, firing-skin state and viewer/RPC components.",
+    "Manually tap, burst and hold pistol/automatic fire; verify original audible start/sustain/stop, muzzle effects, view kick, actual recoil pattern and ADS modes.",
+    "Release, reload, change weapon/body, die and return to menu; check no stuck or doubled sound/effects. Both original inventories must work after reentry.",
+    "If useful, manually arm the bounded presentation recorder during shooting/movement, collect and analyze the saved JSON. Do not infer audible/visual acceptance from numerical samples.",
+    "Long physical movement still needs explicit visual acceptance for rare blackouts. No fix is claimed from offline work.",
+    "After original gameplay feels correct, recover the inactive-avatar input executor and connect the tested voice ownership router. No microphone/ElevenLabs session is configured or running."
+  ],
+  "completion": "Incomplete. User-reported recoil, audio, movement and hit-reaction failures remain the acceptance baseline. No background launch or voice connection is scheduled.",
+  "nativeCandidates": {
+    "v48": {
+      "switch": "-CandidateWeaponEffects",
+      "scope": "Original Niagara weapon-effects update"
+    },
+    "v49": {
+      "switch": "-CandidateWeaponPresentation",
+      "scope": "v48 plus original ViewState firing impulse and sound start/update/stop; original pre-travel loop stop"
+    },
+    "build": "tools/build-presentation-candidate.ps1 [-FiringPresentation]",
+    "status": "Both compiled; not launched or attached; gameplay unverified",
+    "evidence": "runtime/offline-restoration/weapon-effects-candidate.json",
+    "isolatedNativeAssertionsPassed": 45,
+    "testLog": "logs/weapon-native-copy-tests.txt",
+    "testLimit": "Synthetic unwind metadata in isolated test memory; no copied game function executed. Actual runtime hashes/unwind still must match.",
+    "runtimeGuards": [
+      "exact original code/branch/vtable identity",
+      "complete original unwind coverage",
+      "local authoritative weapon ownership",
+      "both-body bindings before input release",
+      "failed verification latched",
+      "original stop and table restoration before explicit travel"
+    ],
+    "hashes": {
+      "LocalRangeBridge-v47.dll": "a774b3f58d3f0a9463c80892d07790a84f52c2038fc6c3d1e774e33ccb9ca1f5",
+      "LocalRangeBridge-v48-candidate.dll": "14787bbcc268ffab78772b7dc6ee8c527bccc31eefe26981cc8be5f418c3754b",
+      "LocalRangeBridge-v49-candidate.dll": "dc95f6122271d7dc28bf9f6657084b56b9968ca36d72d19e86c36016894d479c"
+    }
+  },
+  "preparedRecording": {
+    "start": "mod/candidate/record-original-presentation.js",
+    "collect": "mod/candidate/collect-original-presentation.js",
+    "analyze": "tools/summarize-presentation-recording.cjs",
+    "durationMs": 15000,
+    "maxSamples": 300,
+    "executedInGame": false,
+    "audioVideoRecorded": false,
+    "injectsInput": false,
+    "limits": "Manual aim affects camera angles; sampling gaps are not input latency; teleports can be legitimate. Missing data stays unknown."
+  },
+  "launcherPolicy": {
+    "alwaysNewestCompletedBuild": true,
+    "includesCandidates": true,
+    "manifest": "runtime/native/latest-build.json",
+    "liveAcceptanceStillRequired": true,
+    "gameLaunchedForUpdate": false
+  }
+}

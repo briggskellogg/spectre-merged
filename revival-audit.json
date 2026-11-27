@@ -1,0 +1,99 @@
+{
+  "project": "Spectre: Merge",
+  "reviewedOn": "2026-11-01",
+  "scope": "One original map playable locally, then AI-driven content; online play deferred.",
+  "status": "Original client login and main menu verified against local backend; no playable local map yet.",
+  "goalAchieved": false,
+  "currentSourceCheckout": {
+    "repository": "https://github.com/SpectreRevival/PragmaBackend",
+    "commit": "66bfd1ded3df519bf135193b5050cee8005f9a57",
+    "path": "upstream/PragmaBackend-current",
+    "modified": true,
+    "built": true,
+    "executed": true,
+    "patch": "tools/backend-local.patch",
+    "buildProperty": "DO_TICKET_BYPASS=true"
+  },
+  "historicalSourceCheckout": {
+    "repository": "https://github.com/SpectreRevival/PragmaBackend",
+    "tag": "0.1.1",
+    "commit": "52bc0b89e9e1acff1f646eb7e3f684f8ee292397",
+    "path": "upstream/PragmaBackend-0.1.1",
+    "modified": false,
+    "built": false,
+    "executed": false
+  },
+  "launcherSource": {
+    "repository": "https://github.com/SpectreRevival/SpectreLauncher",
+    "tag": "0.2.4",
+    "commit": "10c668fa2985fd83df2cfe3e4f5faefb0c18a29e",
+    "path": "upstream/SpectreLauncher-0.2.4",
+    "usage": "Read client download and launch implementation; reused bundled SSE assets; did not install launcher."
+  },
+  "client": {
+    "downloaded": true,
+    "extracted": true,
+    "executed": true,
+    "build": "173322.shipping.local",
+    "archive": "downloads/LATEST_STOCK.zip",
+    "downloadSource": "https://drive.usercontent.google.com/download?id=1FufAYW6KtXnQpXuRolUvItHYcCdJjXzv&export=download&confirm=t",
+    "archiveBytes": 11211630346,
+    "archiveSha256": "9877b51502a880360754fd15ecb0d65cc05efecc3077842685b2bd01e9a6c496",
+    "extractedBytes": 13192303466,
+    "executable": "runtime/client/LATEST_STOCK/Spectre/Binaries/Win64/SpectreClient-Win64-Shipping.exe",
+    "executableSha256": "8119b255755d4b537b0adcaa4eacb5d6cb8bf1aa6c16c684758cfc19d84abd55",
+    "patchRelease": "https://github.com/astroval0/SpectrePatcher/releases/tag/1.0",
+    "patchSha256": "35f0c36517a6c919d74e33f0a414785d8743bfa371d7ecb61cc065ceb7f9bdb8",
+    "originalDllBackup": "runtime/backups/BEClient_x64-stock.dll",
+    "personalSteamCredentialsUsed": false
+  },
+  "dependencies": {
+    "dotnetSdk": "10.0.403 portable; official SHA512 verified",
+    "postgresql": "17.11-3 portable",
+    "postgresqlArchiveSha256": "4b8db0930c38f6ef845db919551dedda3b6b845aeb0927b3d79a6e8e9e4537cf",
+    "postgresqlPublishedHashVerified": false,
+    "database": "pragmabackend",
+    "databaseEndpoint": "127.0.0.1:55432",
+    "backendEndpoints": [
+      "127.0.0.1:21330",
+      "127.0.0.1:21331",
+      "127.0.0.1:21332"
+    ],
+    "gameplayHostInstalled": false,
+    "advertisedGameplayEndpoint": "127.0.0.1:7777"
+  },
+  "verification": {
+    "buildSucceeded": true,
+    "databaseInitialized": true,
+    "backendHttpResponded": true,
+    "syntheticAuthenticationSucceeded": true,
+    "realClientMenuLoginSucceeded": true,
+    "gameAndSocialConnectionsSucceeded": true,
+    "menuEvidence": "logs/local-menu.jpg",
+    "practiceMenuResult": "Lost connection to host",
+    "positionalMapArgumentResult": "Welcome screen and menu; no gameplay world",
+    "startupIniOverridesResult": "Welcome screen and menu; no gameplay world",
+    "consoleKeyResult": "No usable console appeared",
+    "startShortcutSucceeded": true,
+    "finalStopShortcutSucceeded": true,
+    "playableMap": false,
+    "movementFiringDamageDualityTested": false,
+    "aiImplemented": false,
+    "networkDisconnectedTestPerformed": false,
+    "clientLogFileCaptured": false
+  },
+  "practiceMap": "/Game/Maps/Production/ShootingRange/ShootingRange_P",
+  "report": "LOCAL-PLAY.md",
+  "startShortcut": "Start Local Menu.cmd",
+  "stopShortcut": "Stop Local Test.cmd",
+  "remainingDependency": "A compatible gameplay server for build 173322, or a newly implemented and verified standalone client modification.",
+  "publicEvidence": [
+    "https://github.com/SpectreRevival/PragmaBackend/issues/131",
+    "https://github.com/SpectreRevival/PragmaBackend/pull/9",
+    "https://github.com/SpectreRevival/PragmaBackend/commit/136fcc2a64538c39e9b47ab7089a41c3da7c4afa",
+    "https://spectrerebirth.win/"
+  ],
+  "rebirthWebsiteObservation": "Pre-alpha, tutorial work in progress, public release next; no download on the homepage as checked November 1, 2026.",
+  "communityContacted": false,
+  "finalProcessState": "Stopped: no project client, loader, backend, or PostgreSQL process remains; test service ports no longer listening."
+}

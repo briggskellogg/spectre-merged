@@ -1,0 +1,362 @@
+{
+  "title": "Spectre Merged — complete original gameplay and first-match restoration",
+  "updated": "2026-11-03",
+  "state": "Planned; offline investigation and implementation permitted. Live acceptance pending user readiness.",
+  "objective": "Immediate milestone: restore original practice-range loading, movement, recoil, gun effects and audio, then connect one ElevenLabs voice agent to the inactive clone. Preserve the complete original-match plan as a later milestone.",
+  "roster": {
+    "teams": 2,
+    "playersPerTeam": 3,
+    "avatarsPerPlayer": 2,
+    "players": 6,
+    "clones": 6,
+    "physicalBodies": 12,
+    "confirmedByUser": true
+  },
+  "constraints": [
+    "Do not launch, attach to, focus or control the game until the user explicitly says they are ready. Do not change desktop audio, GPU or display settings while they play other games.",
+    "Offline work may inspect existing files, recover source contracts, write code and run bounded isolated checks. Avoid sustained CPU, disk or GPU load while the PC is in use.",
+    "The November 3 playtest overrides earlier bounded passes: recoil feel, firing audio, startup movement/camera stability and hit reactions are failed acceptance areas.",
+    "Preserve original authored movement, weapon, recoil, ballistic, ability and economy data. Do not substitute arbitrary damage, teleport movement, shake effects or timers to simulate missing behavior.",
+    "Every missing authority function must have a documented contract, original data source, invariants and lifecycle. Source presence is not proof that it works locally.",
+    "Keep the desktop launcher on the newest completed build, including candidates, as explicitly requested. Preserve runtime checks and honest live-acceptance status. Do not re-enable the retired three-body prototype.",
+    "Skins means all assets present in this client and locally usable original catalog entries. Identify missing packages or backend-only dependencies explicitly; do not claim absent content is restored.",
+    "Online services remain outside scope. Preserve original local UI and accurately disable actions whose external service is unavailable; do not present fake matchmaking, purchases or progression as working.",
+    "Future agents use original player inputs and rules, one controller per player. Voice/autopilot follows stable original mechanics and is not part of the initial match acceptance."
+  ],
+  "method": [
+    "For each feature, trace input → authoritative simulation → state/event → presentation → audio → UI → cleanup/save.",
+    "Record the exact source module, native signature or asset reference supporting each restoration. Distinguish present, absent, stripped, inferred and tested.",
+    "Use narrow identity-checked adapters only at missing boundaries; retain native runtime ownership and original state-machine transitions.",
+    "Offline checks establish build/contracts only. Visual fidelity, audibility, physical responsiveness and gameplay correctness require an explicitly authorized live session.",
+    "Compare fresh launch, repeat use, cancellation, body switch, death, round reset, menu return and restart. A single successful use does not pass a feature."
+  ],
+  "phases": [
+    {
+      "id": "P0",
+      "name": "Baseline, evidence and recovery architecture",
+      "dependsOn": [],
+      "status": "In progress offline",
+      "tasks": [
+        "Preserve v47 and enumerate all active hooks, role changes, copied functions, timers and ownership assumptions.",
+        "Revise the inventory to retain user-reported failures and distinguish numerical tests from actual audiovisual acceptance.",
+        "Inventory original scripts, native interfaces, map packages, sound banks, cosmetics and server-only stubs.",
+        "Create an explicit dependency graph and a no-launch offline build path that cannot silently replace the default launcher build.",
+        "Identify rollback and teardown behavior for every adapter; fail closed on unknown client signatures."
+      ],
+      "acceptance": [
+        "Auditable manifest with source/asset evidence and missing implementation list.",
+        "No game launch/attachment or changes to unrelated user processes.",
+        "Known baseline remains selectable and recoverable."
+      ]
+    },
+    {
+      "id": "P1",
+      "name": "Original simulation scheduling, input and camera",
+      "dependsOn": [
+        "P0"
+      ],
+      "status": "Failed live acceptance; original loading/input readiness candidate prepared offline",
+      "tasks": [
+        "Trace original fixed-tick input collection, simulation, history, presentation interpolation and view-target order.",
+        "Audit standalone authority/client role assumptions and any double execution, skipped stages or stale histories.",
+        "Inspect recurring whole-object scans, blocking script mailboxes and startup ordering as hitch candidates, without claiming causality prematurely.",
+        "Gate gameplay readiness on all required player, inventory, presentation and audio initialization instead of merely recognizing the map.",
+        "Restore original look, acceleration, friction, stop, crouch, jump/landing, stairs/slopes, collision, fatigue and body-switch camera behavior."
+      ],
+      "acceptance": [
+        "Physical held input and view motion remain responsive from first controllable frame.",
+        "No blackout, unexplained relocation or invalid camera on movement, swaps, equipment, death or reentry.",
+        "Frame pacing and input-to-display latency measured separately under an agreed display/FPS configuration.",
+        "Original movement constants and authored timing preserved; long-session and repeated-entry checks pass."
+      ]
+    },
+    {
+      "id": "P2",
+      "name": "Weapon recoil, aiming, animation and firing events",
+      "dependsOn": [
+        "P1"
+      ],
+      "status": "Failed live acceptance; v48/v49 original effects/view impulse candidates compiled offline",
+      "tasks": [
+        "Trace original weapon recoil springs/patterns, view rotation, weapon model motion, spread, recovery and ADS settings independently.",
+        "Audit simulation-authority versus local-client presentation gates for fire/equip/reload/optic events.",
+        "Reconnect missing event delivery without duplicate effects or polling for synthetic firing.",
+        "Restore all 19 firearms across both avatars, fire modes, empty/tactical reloads, equip/unequip, scopes and interruptions.",
+        "Verify animation notifies, magazine state, recoil, muzzle flash, shell ejection and shot/trail cues share the same original shot lifecycle."
+      ],
+      "acceptance": [
+        "Every firearm visibly recoils and recenters according to original data in hip fire and ADS.",
+        "Shot count, ammo use, animation, effects and sound stay synchronized under repeated and interrupted actions.",
+        "No dependence on a diagnostic observer, artificial equip delay or manual recovery command.",
+        "Weapon skins and attachments preserve the same gameplay behavior."
+      ]
+    },
+    {
+      "id": "P3",
+      "name": "Audio engine, weapons and world sound",
+      "dependsOn": [
+        "P0",
+        "P1"
+      ],
+      "status": "Failed live acceptance; v49 original firing sound start/update/stop candidate compiled offline",
+      "tasks": [
+        "Inventory sound banks/media and original audio events; map bank loading, audio component registration, listener ownership and output routing.",
+        "Trace missing first-person fire sound through native/JS event dispatch, role gates, switches, attenuation and mix states.",
+        "Audit original saved master/SFX/music/voice settings and configuration application without modifying OS audio.",
+        "Restore equip/reload, footsteps/landing, impacts, projectiles, ability loops, objective sounds and announcer delivery.",
+        "Check pause/focus/mute states, body switch listener transfer, spatialization, obstruction/occlusion and cleanup of looping voices."
+      ],
+      "acceptance": [
+        "Actual listening confirms every weapon fires audibly and in sync, at original relative levels.",
+        "Correct near/far, own/ally/enemy, first/third-person and obstructed sound behavior.",
+        "No doubled shots, stuck loops, silent banks or output changes after travel/restart.",
+        "All original audio sliders and available output choices work and persist."
+      ]
+    },
+    {
+      "id": "P4",
+      "name": "Damage, collision, hit reactions and death",
+      "dependsOn": [
+        "P1",
+        "P2"
+      ],
+      "status": "Partial numerical evidence; presentation failed",
+      "tasks": [
+        "Retain original traces, hit results, material penetration, falloff, hit locations, armor and GAS execution.",
+        "Restore hit reactions, damage feedback, death flags, ragdoll/animation, collision changes and corpse lifecycle for players, clones and dummies.",
+        "Audit environmental props and shootable range controls individually; distinguish authored destructible objects from static scenery.",
+        "Replace the range-only death notification gap with complete original avatar/pawn death propagation where recoverable.",
+        "Verify friendly fire, invulnerability, healing, damage-over-time, trade kills and elimination when both avatars die."
+      ],
+      "acceptance": [
+        "Original numerical damage and visible/audible hit response agree for each supported target type.",
+        "Dead bodies cannot act, block or be possessed incorrectly; surviving clone behavior follows original rules.",
+        "Penetration and distance tests match original authored material/weapon data.",
+        "Round reset and training respawn reset all original state without stale avatar bindings."
+      ]
+    },
+    {
+      "id": "P5",
+      "name": "Duality, puck and all sponsor equipment",
+      "dependsOn": [
+        "P1",
+        "P3",
+        "P4"
+      ],
+      "status": "Partial; broad fidelity unverified",
+      "tasks": [
+        "Validate original two-avatar ownership, swap queue, cancel, distance/cooldown/moving-body restrictions and screen transitions.",
+        "Restore puck throw/bounce/nav validation, invalid landing, redeploy, recall, alternate use and feedback.",
+        "Audit all 27 items across nine sponsors: equip/place/throw/activate, primary/alternate use, duration, charges, refill and cancellation.",
+        "Recover original area effects, team filters, status effects, damage/heal, vision/screen overlays, audio and cleanup.",
+        "Exercise simultaneous effects, ownership through clone swaps, death and round transitions; remove finite binding leaks or stale object references."
+      ],
+      "acceptance": [
+        "Each catalog item has repeatable input, mechanics, audiovisual feedback and cleanup acceptance on both bodies.",
+        "No off-map effect positions, stuck particles/loops, duplicate damage or charge errors.",
+        "Puck and swap rules match original state-machine conditions, including invalid and interrupted cases."
+      ]
+    },
+    {
+      "id": "P6",
+      "name": "Map selection and original level integration",
+      "dependsOn": [
+        "P0"
+      ],
+      "status": "Later milestone; offline asset comparison available",
+      "tasks": [
+        "Choose one original production map by completeness of persistent level, gameplay, collision, audio, spawn, objective and intro assets unless the user specifies a preference.",
+        "Resolve display name to asset path from original catalog metadata; do not infer from a codename.",
+        "Audit streaming dependencies, team spawns, barrier actors, sites, buy areas, navmesh, collision and audio volumes.",
+        "Prepare an explicit development-only map manifest and loader contract, keeping normal Practice unchanged until validated."
+      ],
+      "acceptance": [
+        "All required package references present or explicit blockers recorded.",
+        "Authorized live travel loads the correct original level, collision, lighting, sound and gameplay layers.",
+        "No placeholder spawn coordinates or reconstructed geometry where original data exists."
+      ]
+    },
+    {
+      "id": "P7",
+      "name": "Six-player roster with original clones",
+      "dependsOn": [
+        "P1",
+        "P4",
+        "P5",
+        "P6"
+      ],
+      "status": "Later milestone; confirmed roster retained",
+      "tasks": [
+        "Create six distinct original player identities/controllers/states: three on each opposing team.",
+        "Initialize two original avatar states and two pawns per player, twelve bodies total, with unique handles and correct team/owner links.",
+        "Use original spawn selection, inventory, sponsor, customization and possession lifecycle; no transfer of a third avatar into one player's pair.",
+        "Keep nonlocal players stationary initially but capable of receiving the original bounded input interface later.",
+        "Ensure death, spectators, scoreboards, outlines, buying and round resets operate on the correct player/avatar distinction."
+      ],
+      "acceptance": [
+        "Six unique players, twelve initial bodies, exactly two avatars per player and no shared inventory/ability ownership.",
+        "Both teams damage and react correctly; original ally/enemy visuals and sound filters agree.",
+        "Repeated round respawn and clone switching preserve all identities and leave no orphan actors."
+      ]
+    },
+    {
+      "id": "P8",
+      "name": "Original game mode and round authority",
+      "dependsOn": [
+        "P4",
+        "P6",
+        "P7"
+      ],
+      "status": "Later milestone; original match source indexed",
+      "tasks": [
+        "Default to the original defusal mode, using shipped match/round data rather than invented rules.",
+        "Map original warmup/preparation/buy/live/post-round/side-change/overtime/end-match transitions and their authority functions.",
+        "Restore spawn barriers, movement/fire restrictions, phase timers, round starts and barrier release.",
+        "Restore objective assignment, pickup/drop, site validity, plant/cancel/defuse, explosion, elimination/timeout wins and simultaneous outcomes.",
+        "Restore economy, starting loadouts, purchases/refunds, survivor retention, round rewards, side swaps, score and match completion.",
+        "Connect original announcer, HUD, music and world events to a single authoritative phase transition; avoid duplicate client/server presentation.",
+        "Where authority code is absent, document the reconstruction against original rules/data and keep it isolated for review and tests."
+      ],
+      "acceptance": [
+        "A full match completes on the selected map, including both sides, objective and elimination round wins, restart and clean menu return.",
+        "Barriers visibly/audibly open at the correct phase and physically block during preparation.",
+        "Timers, score, economy, objective state and announcements agree for all six players and spectator views.",
+        "No fabricated progression or remote-server dependency required for local completion."
+      ]
+    },
+    {
+      "id": "P9",
+      "name": "Skins, cosmetics and persistence",
+      "dependsOn": [
+        "P0",
+        "P2",
+        "P7"
+      ],
+      "status": "Catalog audit pending",
+      "tasks": [
+        "Inventory every locally present character/body, outfit, hair, face, weapon skin, variant, charm, spray, banner and related item by actual catalog type.",
+        "Resolve catalog IDs to asset packages, animation/audio dependencies, material variants and fallback behavior.",
+        "Restore Locker/Weapons previews, selection, both-avatar assignments, save/restart and menu-to-match application.",
+        "Verify first/third-person models, hands, attachments, dropped weapons, pickup ownership and spectator presentation.",
+        "Explicitly list missing or backend-dependent content; maintain original ownership constraints where applicable and avoid claiming absent assets are available."
+      ],
+      "acceptance": [
+        "Every available catalog entry loads without a missing mesh/material or broken animation/sound dependency.",
+        "Selections persist and match previews, gameplay, clone swaps and next launch.",
+        "Cosmetics do not change damage, collision or input behavior."
+      ]
+    },
+    {
+      "id": "P10",
+      "name": "Full original local UI and settings",
+      "dependsOn": [
+        "P3",
+        "P7",
+        "P8",
+        "P9"
+      ],
+      "status": "Partial; comprehensive behavior unverified",
+      "tasks": [
+        "Audit every menu, modal, HUD, buy screen, scoreboard, objective indicator, spectator/death screen and match result screen.",
+        "Validate every instantiated setting and conditional setting: change/apply/cancel/reset, save/restart, focus, navigation and gameplay effect.",
+        "Cover keybinding conflicts, sensitivity, recoil/ADS behavior, audio, graphics, accessibility, crosshair and stats.",
+        "Test supported resolutions, scaling and keyboard/mouse navigation; verify controller-only settings where supported.",
+        "Retain original layouts and transitions; clearly lock unavailable online actions and remove stale revival references without inventing working services.",
+        "Verify no template placeholders, invisible blockers, wrong input mode or menu callbacks surviving world teardown."
+      ],
+      "acceptance": [
+        "Every local UI action has a correct outcome and return path; external-service actions are explicitly unavailable.",
+        "All supported settings have behavioral evidence and persistence evidence, not merely visible controls.",
+        "HUD accurately reflects original match/player/avatar state at spawn, swap, damage, death and phase changes."
+      ]
+    },
+    {
+      "id": "P11",
+      "name": "Integration, stability and release acceptance",
+      "dependsOn": [
+        "P1",
+        "P2",
+        "P3",
+        "P4",
+        "P5",
+        "P6",
+        "P7",
+        "P8",
+        "P9",
+        "P10"
+      ],
+      "status": "Awaiting later live authorization",
+      "tasks": [
+        "Run ordered live tests only when the user is ready: startup/input/audio first, then weapons, effects, roster and full match.",
+        "Measure first-use hitches, sustained frame pacing, physical input response, memory/actor growth and repeated effect/round counts.",
+        "Run extended match sessions, repeated map/menu travel, settings changes, death/swap/equip interruptions and restarts.",
+        "Package a selectable candidate with exact build provenance, rollback and a concise known-issues report.",
+        "Automatically select the newest completed build in the desktop launcher per user preference; retain runtime guards and separate live acceptance."
+      ],
+      "acceptance": [
+        "No known blocking movement, audio, recoil, damage or match-flow failure.",
+        "Repeated full matches and training sessions complete with stable cleanup and no crashes/blackouts.",
+        "User playtest confirms original feel; all remaining deviations explicitly documented.",
+        "No promise of full fidelity based solely on offline checks or numeric probes."
+      ]
+    },
+    {
+      "id": "P12",
+      "name": "Practice-range voice-controlled clone, then later squad roles",
+      "dependsOn": [
+        "P1",
+        "P2",
+        "P3",
+        "P4",
+        "P5"
+      ],
+      "status": "Ownership router tested offline; original inactive-avatar executor and voice connection not implemented",
+      "tasks": [
+        "One ElevenLabs voice agent controls only the inactive living original avatar; human input retains exclusive ownership of the possessed body.",
+        "Use confirmed original avatar/possession events for handoff. Cancel outstanding actions and release all held agent inputs before transferring ownership.",
+        "Reject stale commands across body switches, death, loading and world changes; stop on disconnect or ambiguous ownership.",
+        "Map voice intent to bounded original gameplay/navigation actions; never accept arbitrary script, memory writes, teleport movement or unrestricted console commands.",
+        "Return actual action outcomes to the agent so spoken acknowledgements cannot pretend a failed or unsupported action succeeded.",
+        "Use a later explicit setup step for ElevenLabs credentials and microphone/voice connection. No account changes, recording or external audio transmission during offline work.",
+        "After training acceptance, extend the same original-input boundary to the later six-player roster and aggressor/defender/lurker roles."
+      ],
+      "acceptance": [
+        "Human and agent never control the same body, including during interrupted or repeated swaps.",
+        "Stale queued/late asynchronous commands cannot affect a newly possessed body.",
+        "Commands work through original physics, collision, weapon and ability rules; unsupported actions fail clearly.",
+        "Microphone/session stop, body death, menu travel and connection loss release all agent inputs.",
+        "Actual voice latency and action results verified in a later authorized session."
+      ]
+    }
+  ],
+  "firstOfflineWork": [
+    "Produce original source/asset dependency audit and map comparison.",
+    "Trace recoil/fire audio and scheduling from existing saved artifacts without process attachment.",
+    "Create an isolated candidate build target and bounded offline checks.",
+    "Prepare source-supported changes and a later live test checklist; leave unverified work clearly labeled."
+  ],
+  "definitionOfDone": "Immediate milestone: original-feeling training range with stable loading/input/camera, recoil, weapon effects, audible synchronized gunfire and correct hit reactions, plus one ElevenLabs agent commanding the inactive clone with safe handoff. The full original six-player match, cosmetics and UI acceptance remain in the longer-term plan. No live gameplay or voice certification is possible during this offline-only phase.",
+  "immediateMilestone": {
+    "location": "ShootingRange_P",
+    "players": 1,
+    "physicalBodies": 2,
+    "human": "currently possessed body",
+    "agent": "other living original avatar",
+    "handoff": "after confirmed original possession; cancel and release previous agent input before reassignment",
+    "provider": "ElevenLabs",
+    "networkConnection": "not configured or started",
+    "priority": [
+      "loading/input/camera stability",
+      "gun recoil/effects/audio",
+      "hit reactions and equipment",
+      "commandable inactive clone",
+      "remaining UI/skins/settings acceptance"
+    ],
+    "fullMatch": "deferred until range foundation and clone control work"
+  },
+  "offlineCheckpoint": {
+    "summary": "v48/v49 candidates compiled; original loading predicate extended; 21 isolated behavior tests and 45 native-copy assertions passed. No game launch or attachment. Launcher selects v49 and follows newest completed builds per user preference. All reported fidelity failures still require live acceptance.",
+    "progress": "offline-progress.json",
+    "nativeEvidence": "runtime/offline-restoration/weapon-effects-candidate.json"
+  }
+}

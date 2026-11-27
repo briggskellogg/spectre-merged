@@ -1,0 +1,86 @@
+"""Generate a reviewable inventory from the shipped catalog and settings source."""
+from pathlib import Path
+import json,re,html
+root=Path(__file__).resolve().parents[1]
+def read_catalog(name):
+    return next(json.loads(s) for s in (root/'logs'/name).read_text(encoding='utf-8-sig').splitlines() if s.startswith('['))
+guns=read_catalog('catalog-identities-v30a.txt')
+sponsors=read_catalog('sponsor-catalog-v43a.txt')
+live_settings=json.loads((root/'logs/settings-inventory-v44a.json').read_text(encoding='utf-8-sig'))
+damage_trials=json.loads((root/'logs/catalog-damage-summary-v44a.json').read_text())['trials']
+damage_passes={trial['weaponId']:trial for trial in damage_trials if trial['pass']}
+source=(root/'runtime/inspected-assets/Spectre/Content/ScriptBundles/shipping-bundle.js').read_text(encoding='utf-8')
+settings=[]
+for module,body in re.findall(r'/\*\*\*/ "([^"\n]+Settings/Configs/[^"\n]+)":\s*([\s\S]*?)(?=/\*\*\*/ "|\Z)',source):
+    category=re.search(r"const ID = '([^']+)'",body)
+    ids=list(dict.fromkeys(re.findall(r"\bId: ['\"]([^'\"]+)['\"]",body)))
+    for setting in ids:settings.append({'category':category[1] if category else Path(module).stem,'id':setting,'status':'Unverified','source':module})
+rows=[]
+def add(group,item,status,evidence,acceptance):
+    rows.append(dict(group=group,item=item,status=status,evidence=evidence,acceptance=acceptance))
+add('Core','Menu → Practice → menu → reentry','Partial','v45 original menu → Start → range → Leave Match → menu → Start → new range passed with two original bodies and fresh health bindings. Final v47b normal 4K launch also passed menu → range → menu with automatic UI restrictions.','Longer repeat sessions; no stale queue or input state; repeat after future adapter changes.')
+add('Core','Locker and customization','Partial','v45 original outfit previews, saved appearance and both-body customization selection visibly work.','Every slot, save/restart persistence and unavailable items.')
+add('Core','Unsupported modes and social/store UI','Partial','Original feature locks installed. Offline chat notice removed; pause labels the session LOCAL and hides Copy Match ID. Practice now restricts unavailable contracts/endorsement/battlepass panels after original lobby updates. The launcher waits for the actual Play screen; v47b fresh normal launch and return from Practice automatically restricted all three panels; Locker/Play navigation was also checked. Original Options still exposes Support and Patch Notes, which remain unaudited.','No dead-end actions or misleading online promises; all keyboard/gamepad navigation paths.')
+add('Core','Startup and shutdown stability','Partial','v45c and final v47b clean normal launches reached the menu and Practice with saved display/audio preferences. v47b returned to the menu and exited through the original Exit Game confirmation; recorded game, loader and launcher processes all ended. logs/exit-final-v47b.json. v45b crashed after an early welcome-screen diagnostic; exact cause unproven. The diagnostic now refuses welcome-screen execution.','Repeated clean launches, settings changes and exits; isolate any recurrent crash. logs/crash-v45b-summary.json.')
+add('Core','Movement, camera and collisions','Partial','v42a: 125-second external observation, 316.4 m, no >200-unit jumps. User reports rare blackout.','Long physical input, stairs/slopes, crouch, landing, swap, equipment and reentry without a visible blackout.')
+add('Core','Jump fatigue / stamina behavior','Unverified','No replacement stamina system added.','Identify original authored rules and measure repeated jumps and recovery against those values.')
+add('Core','Recoil, spread and aiming','Partial','Original weapon simulation and recoil exercised.','All guns standing/crouched/moving/ADS; recovery, spread and sensitivity match original data.')
+add('Core','Reload, equip and interruption animations','Partial','v40 paced tests passed selected interruptions; user reports intermittent failures.','All guns, empty/tactical reload, swap/ADS/equipment interruptions; sound and magazine synchronization.')
+add('Core','Puck collision and redeployment','Partial','Original collision/nav/timers; both bodies exercised.','All terrain, invalid placement, recall, cancellation, cooldown and alternating throws.')
+add('Core','Body switch rules and screen effects','Partial','v40 queue/cancel and v41/v42 three-switch effects passed.','Distance/cooldown/recall restrictions; animation and sound; invalid-target and death cases.')
+add('Core','Dummy bullet damage','Partial','v44 all 19 firearms consumed ammunition and damaged the dummy through original shop/input/trace/GAS paths, across both bodies. Carbon torso/leg/head damage 26/22/74. Automatic original 1.5-second respawn passed. logs/catalog-damage-summary-v44a.json; logs/hit-locations-v44a.txt.','Distance, penetration and original death presentation; broader hit locations for every gun. No synthetic health writes.')
+add('Core','Penetration, hit location and falloff','Partial','Original trace retained. Carbon torso/leg/head damage 26/22/74 confirmed; concrete impact particles verified. Penetration and falloff remain unaccepted.','Known materials, thickness, distance and other weapon hit locations; compare original trace damage to actual health/armor loss.')
+add('Core','Damage feedback and death','Partial','v45 fresh entry and reentry passed real lethal bullets → original 1.5-second respawn at 100 health/50 armor. Acid damage also passed using the same persistent avatar Health callback. No per-pellet script calls. Native death-state/animation propagation remains incomplete.','Hit sounds, blood/impact effects, damage numbers, hit reactions and native death state/animation.')
+add('Core','Player damage, armor, healing and invulnerability','Partial','Original range unlimited-armor clamp identified.','Default practice protections, optional damage, healing, overheal, ally/enemy restrictions.')
+add('Core','Buying and refunds','Partial','Original 19-gun catalog, prices, pairs and refunds restored.','Every pair/slot, ammo, armor, sponsor consumables, refunds, affordability and reentry.')
+add('Core','Range controls and drills','Partial','Five-target reset, silhouette, 15 m selector passed.','All distances, drill modes, target resets, reload controls and humanoid respawn.')
+add('Core','Responsiveness and pacing','Partial','v43 caches validated range lookups; v45 removes per-pellet script handoffs and caps hit logs. v45 reentry/movement observation: 899 intervals, median 16 ms, p99 18 ms, max 54 ms, one >33 ms. Stutter remains possible. Earlier 1 ms probe coincided with exits; no valid baseline comparison.','Longer frame-time observation plus physical input-to-display measurement; isolate the remaining hitch and delayed equip reports.')
+add('Core','Sound and mixing','Partial','v44 found saved audio-output configuration valid but active configuration unset. Original setter now applies the saved preference; engine state and visible Platform Default label verified. Sound cues still need an audibility audit.','Every weapon/equipment, positional distance/occlusion, sliders, device selection and persistence.')
+add('Core','HUD, menus and settings','Partial','All seven tabs visually opened. 203 entries belong to the active settings screen (including headers); four cached/template entries excluded from the earlier 207 count. FPS Hide → Graph → Text changed the live HUD, survived screen reopening and a full restart; restored to Hide and confirmed again in v47b. Normal launch uses saved borderless 3840×2160; audio saved/active configuration agrees.','Every control, focus, scaling, rebinding, apply/cancel/reset, restart persistence and menu/range consistency.')
+add('Future','One map with three players and their clones per side','Deferred','Confirmed roster: six players and six clones, twelve physical bodies total. Latest steering prioritizes the original two-body practice range.','Original defusal mechanics, team spawns/barriers, economy, objective, rounds, sounds and announcers; twelve original avatars with correct ownership.')
+add('Practice extension','ElevenLabs voice-controlled inactive clone','In progress','Confirmed scope: human owns the possessed body; one agent controls the other. Offline command router and client-tool wrappers pass swap/death/loading/disconnect/stale-command/deadline tests. No voice session or game executor connected. agent/integration-contract.json; logs/offline-practice-candidate-tests.txt.','Original per-avatar input executor, pre-swap cancellation, confirmed possession handoff, collision-aware navigation and live voice tests. Never feed agent commands through the human controller input helper.')
+for g in guns:
+    trial=damage_passes.get(g['id'])
+    evidence=f"Original catalog: {g['id']}; price {g['price']}. Historical fire/reload/popup-target checks."
+    if trial:evidence+=f" v44 real torso shots: {trial['roundsConsumed']} rounds consumed; {trial['observedHealthArmorLoss']} total health/armor depleted (may be capped by target death). {trial['source']}."
+    if g['id']=='weapon_sniper_boltaction':evidence+=' First short-delay attempt did not fire; later original ready-state retest passed.'
+    add('Firearms',g['display'],'Partial',evidence,'Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage.')
+for s in sponsors:
+    for i in s['items']:
+        status='Unverified';ev='Original equipment class loaded; presence is not gameplay acceptance.'
+        if i['name']=='Smoke Shift':status='Partial';ev='Normal smoke visibility and 14-second lifetime verified; alternate puck interaction incomplete.'
+        elif i['name']=='Meltdown':status='Partial';ev='Original acid actor, particles and seven-second lifetime verified. v44 real floor throw applied 12 damage per 0.5-second tick through original armor/health, then the original death/respawn graph. logs/acid-damage-avatarhook-v44a.txt. Alternate throw, player/ally rules and broader surfaces unverified.'
+        elif i['name']=='Splinter Grenade':status='Partial';ev='v47 restores the missing original spawner factory and child-projectile presentation initialization. One parent and all eight original children spread, detonate and clean up. A real throw depleted dummy armor/health, killed it and triggered its original 1.5-second respawn. logs/pinnacle-splinter-v47a.txt; logs/pinnacle-splinter-damage-v47a.txt. No replacement trajectories or damage math.'
+        elif i['name']=='Flash Grenade':status='Partial';ev='v46/v47 restore its overridden projectile initialization. Detonation stays in the range; original Effect.Flashed and GameplayCue.Effects.Flashed apply and expire. Whiteout observed on screen, followed by a clear view. logs/pinnacle-flash-effects-v46b.txt; logs/pinnacle-flash-v47a.txt. Audio, occlusion, angle/distance curves and alternate throw remain unaccepted.'
+        elif i['name']=='Hidden Grasp':status='In progress';ev='Original placement state reached; placement and enemy trigger not accepted.'
+        add(s['name'],i['name'],status,ev,'Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry.')
+live_ids={(s['category'],s['id']) for s in live_settings['entries']}
+for s in live_settings['entries']:
+    status='Unverified';ev=f"Instantiated original {s['type'] or 'widget'} in the active v44 settings screen; presence is not behavior acceptance."
+    if s['category']=='Stats' and s['id']=='FPS':
+        status='Partial';ev='UI toggled Hide → Graph → Text; live FPS text appeared. Text survived screen reopening and a full v45c restart. Restored the original Hide preference. logs/settings-persistence-after-v45c.txt; logs/settings-persistence-restored-v45c.txt.'
+    elif s['category']=='Audio' and s['id']=='Audio Output Configuration':
+        status='Partial';ev='Saved preference was valid but active configuration unset. Reconnected original setter; active tag and Platform Default label now agree, including a clean restart. Other choices/mixing unverified.'
+    add('Settings / '+s['category'],s.get('label') or s['id'],status,ev,'Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests.' if s['type']!='Header' else 'Header layout, localization, scaling and keyboard navigation.')
+for s in settings:
+    if (s['category'],s['id']) not in live_ids:add('Conditional settings / '+s['category'],s['id'],s['status'],'Registered in preserved source; not instantiated in this keyboard/mouse screen.','Verify on supported device/context; visibility conditions, functionality and persistence.')
+latest_failures={
+ 'Movement, camera and collisions':'Latest user playtest: startup movement/interactions lag and the screen blanks while moving. Opt-in readiness now extends the original loading-screen predicate and holds input through setup. Bounded later observations are prepared. Offline tests only; no live blackout fix accepted.',
+ 'Recoil, spread and aiming':'Latest user playtest: gun recoil physics/feel is absent. Separate v49 candidate restores an original ViewState firing impulse skipped on authority, preserving original recoil data/math. Compiled and isolated-copy checked only; original recoil/aim behavior remains unaccepted.',
+ 'Sound and mixing':'Latest user playtest: audio is wrong and gunfire is inaudible. Separate v49 candidate restores original weapon sound start/update/stop delivery and pre-travel loop cleanup. Original events, attenuation and first/third-person choices remain. Compiled offline only; no audible firing or complete mixing accepted.',
+ 'Damage feedback and death':'Latest user playtest: humans and objects do not react properly to hits. Health/armor depletion and respawn are not full hit/death presentation acceptance.'
+}
+for row in rows:
+    if row['group']=='Core' and row['item'] in latest_failures:
+        row['status']='Failed'
+        row['evidence']=latest_failures[row['item']]+' Historical bounded evidence: '+row['evidence']
+data={'updated':'2026-11-03','acceptance':'Incomplete. Latest user-reported movement, recoil, audio and hit-reaction failures override historical bounded passes. Offline-only work; no current live certification.','counts':{'firearms':len(guns),'sponsors':len(sponsors),'equipment':sum(len(s['items']) for s in sponsors),'staticSettingEntries':len(settings),'liveSettingEntries':len(live_settings['entries']),'checklistRows':len(rows)},'rows':rows,'settingsSourceEntries':settings}
+(root/'restoration-inventory.json').write_text(json.dumps(data,indent=2),encoding='utf-8')
+e=html.escape
+table=''.join('<tr>'+''.join('<td>'+e(str(r[k]))+'</td>' for k in ('group','item','status','evidence','acceptance'))+'</tr>' for r in rows)
+page='''<!doctype html><html lang="en"><meta charset="utf-8"><title>Spectre Merged restoration inventory</title><style>body{font:16px system-ui;background:#10171b;color:#edf2f4;margin:32px}h1{font-size:30px}p{max-width:1000px;line-height:1.5}input{padding:12px;width:450px;max-width:85%;margin:12px 0;background:#233039;color:white;border:1px solid #667981}table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:12px;border:1px solid #34434c;text-align:left;vertical-align:top}th{background:#233039;position:sticky;top:0}td:nth-child(1){width:12%}td:nth-child(2){width:17%}td:nth-child(3){width:9%;color:#e9cb76}td:nth-child(4){width:27%}tr:nth-child(even){background:#162128}</style><h1>Spectre Merged — restoration inventory</h1><p>November 3, 2026 · <strong>Restoration incomplete.</strong> This is an acceptance checklist, not a claim that every original feature works. Partial means bounded historical evidence with remaining checks. Unverified means no sufficient gameplay acceptance evidence.</p>'''
+page+='<p><strong>Latest playtest failures:</strong> movement/camera blackouts, missing recoil feel, inaudible gunfire and incomplete hit reactions. Failed rows override earlier limited passes. <a style="color:#8bd5eb" href="restoration-plan.html">Current comprehensive plan</a>. Immediate target: original Practice plus a voice-controlled inactive clone; full match is later.</p>'
+page+=f'<p>{len(guns)} firearms · {len(sponsors)} sponsors · {sum(len(s["items"]) for s in sponsors)} equipment items · {len(live_settings["entries"])} live settings entries across seven tabs, including headers and dynamic keybindings/stat controls. {len(settings)} static source declarations were also audited for conditional entries. Behavior testing remains incomplete.</p>'
+page+='<input id="filter" aria-label="Filter inventory" placeholder="Filter by weapon, equipment, setting or status…"><table><thead><tr><th>Area</th><th>Item</th><th>Status</th><th>Evidence / current gap</th><th>Acceptance needed</th></tr></thead><tbody>'+table+'</tbody></table><script>document.querySelector("#filter").addEventListener("input",e=>{const q=e.target.value.toLowerCase();for(const r of document.querySelectorAll("tbody tr"))r.hidden=!r.textContent.toLowerCase().includes(q)})</script></html>'
+(root/'restoration-inventory.html').write_text(page,encoding='utf-8')
+print(json.dumps(data['counts']))

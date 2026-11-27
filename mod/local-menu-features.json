@@ -1,0 +1,18 @@
+{
+  "CasualModeEnabled": false,
+  "RankedModeEnabled": false,
+  "CustomModeEnabled": false,
+  "TutorialEnabled": false,
+  "ShootingRangeEnabled": true,
+  "ShootingRangeAllowedWithoutCompletingTutorial": true,
+  "DisableAutoRequeue": true,
+  "DisableBattlepassTab": true,
+  "DisableCareerTab": true,
+  "DisableCrewTab": true,
+  "DisableStoreTab": true,
+  "DisableLockerTab": false,
+  "DisableWeaponsTab": false,
+  "DisableSponsorTab": false,
+  "RegionSelectorEnabled": false,
+  "UseHathoraUdpPingFlow": false
+}

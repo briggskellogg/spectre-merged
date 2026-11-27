@@ -1,0 +1,404 @@
+math NO_TAIL_INFO = 0
+math VERSION = 3   
+
+quickbmsver "0.12"
+callfunction QUICKBMS_4GB_CHECK 1
+
+set MEMORY_FILE100 compressed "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"
+
+set AES_KEY binary "0x46AE92E7EDF23D936FC2D07F8548685260C5EAEF553E727216619C151859246B"
+
+math TOC_FILE = 0
+math ALTERNATIVE_MODE = 0
+math AES_KEY_IS_SET = 0
+math BASE_PATH_INCLUDED = 1
+math DIR_FLAG = 1
+math NAME_FROM_ARRAY = 0
+math SKIP_COUNT = 0
+
+get ARCHIVE_NAME basename
+get ARCHIVE_PATH FILEPATH
+
+math CHUNK_OFFSET_ABSOLUTE = -1 # default, enabled
+
+# 1 = HIT
+math WORKAROUND = 0
+
+if NO_TAIL_INFO != 0
+    get OFFSET asize
+    math ALTERNATIVE_MODE = 1
+else
+	goto -0xcc  # version 11 (4.26-4.27)
+	savepos MAGIC_OFF
+	get MAGIC long
+
+    get VERSION long
+    endian guess VERSION
+    get OFFSET longlong
+    get SIZE longlong
+    getdstring HASH 20
+	xmath SIZE "MAGIC_OFF - OFFSET - 1"
+	
+	get FSIZE asize
+	savepos CUR_POS
+	if CUR_POS = FSIZE
+		string COMP1 = ""
+	else
+		get CHECK byte
+		if CHECK > 1
+			goto -1 0 SEEK_CUR
+		endif
+		getdstring COMP1 32
+		getdstring COMP2 32
+		string COMP1 l COMP1
+		string COMP2 l COMP2
+	endif
+
+    if VERSION >= 3
+        goto MAGIC_OFF
+        goto -1 0 SEEK_CUR
+        get ENCRYPTED byte
+        if ENCRYPTED != 0
+            callfunction SET_AES_KEY 1
+            log MEMORY_FILE5 OFFSET SIZE
+            encryption "" ""
+        else
+			log MEMORY_FILE5 OFFSET SIZE
+        endif
+		math TOC_FILE5 = -5
+    endif
+
+    goto 0
+    callfunction GET_BASE_PATH 1
+endif
+
+get FILES long TOC_FILE5
+getdstring DUMMY 12 TOC_FILE5
+get HASHES_OFFSET longlong TOC_FILE5
+math HASHES_OFFSET - OFFSET
+get HASHES_SIZE longlong TOC_FILE5
+getdstring DUMMY 24 TOC_FILE5
+get NAMES_OFFSET longlong TOC_FILE5
+math NAMES_OFFSET - OFFSET
+get NAMES_SIZE longlong TOC_FILE5
+getdstring DUMMY 24 TOC_FILE5
+savepos BASE_INDEX_OFF TOC_FILE5
+goto NAMES_OFFSET TOC_FILE5
+
+math CHUNK_SIZE = 0x10000   # just in case...
+for i = 0 < FILES
+	callfunction GET_NAME_AND_OFFSET 1
+	if NAME = ""
+		continue NEXT0
+	endif
+	
+	savepos TMP_OFF TOC_FILE
+	
+	get OFFSET longlong TOC_FILE
+	get ZSIZE longlong TOC_FILE
+	get SIZE longlong TOC_FILE
+	get ZIP long TOC_FILE
+    getdstring HASH 20 TOC_FILE
+	
+    math CHUNKS = 0
+    math ENCRYPTED = 0
+    if VERSION >= 3
+        if ZIP != 0
+            get CHUNKS long TOC_FILE
+            for x = 0 < CHUNKS
+                get CHUNK_OFFSET longlong TOC_FILE
+                get CHUNK_END_OFFSET longlong TOC_FILE
+                putarray 0 x CHUNK_OFFSET
+                putarray 1 x CHUNK_END_OFFSET
+            next x
+        endif
+        get ENCRYPTED byte TOC_FILE
+        get CHUNK_SIZE long TOC_FILE
+    endif
+	
+    #if ALTERNATIVE_MODE != 0
+        savepos TMP_OFF TOC_FILE
+        math OFFSET + TMP_OFF
+    #endif
+
+    #comtype copy    
+	callfunction COMPRESSION_TYPE 1
+
+    if CHUNKS > 0
+        log NAME 0 0
+        append
+        math TMP_SIZE = SIZE
+		if CHUNK_OFFSET_ABSOLUTE < 0 && OFFSET != 0
+			getarray CHUNK_OFFSET 0 0
+			if CHUNK_OFFSET u< OFFSET
+				math CHUNK_OFFSET_ABSOLUTE = 0
+			else
+				math CHUNK_OFFSET_ABSOLUTE = 1
+			endif
+		endif
+        for x = 0 < CHUNKS
+            getarray CHUNK_OFFSET 0 x
+            getarray CHUNK_END_OFFSET 1 x
+            math CHUNK_ZSIZE = CHUNK_END_OFFSET
+            math CHUNK_ZSIZE - CHUNK_OFFSET
+            math CHUNK_XSIZE = CHUNK_ZSIZE
+            if ENCRYPTED != 0
+                callfunction SET_AES_KEY 1
+                math CHUNK_XSIZE x 16
+            endif
+            if TMP_SIZE u< CHUNK_SIZE
+                math CHUNK_SIZE = TMP_SIZE
+            endif
+            math CHUNK_OFFSET = OFFSET
+
+			if ZIP == 0
+				log NAME CHUNK_OFFSET CHUNK_SIZE 0 CHUNK_XSIZE	
+			else
+				clog NAME CHUNK_OFFSET CHUNK_ZSIZE CHUNK_SIZE 0 CHUNK_XSIZE
+			endif			
+			
+            math TMP_SIZE - CHUNK_SIZE
+			math OFFSET + CHUNK_XSIZE
+        next x
+        append
+		
+    else
+        # the file offset points to an entry containing
+        # the "same" OFFSET ZSIZE SIZE ZIP HASH ZERO fields,
+        # just an additional backup... so let's skip them
+        savepos BASE_OFF TOC_FILE
+        math BASE_OFF - TMP_OFF
+        math OFFSET + BASE_OFF
+        math XSIZE = ZSIZE
+        if ENCRYPTED != 0
+            callfunction SET_AES_KEY 1
+            math XSIZE x 16
+        endif	
+		if ZIP == 0
+			math BLOCK = 0x40000000
+			xmath FSIZE "OFFSET + ZSIZE" 
+			log NAME 0 0
+			append
+			for OFFSET = OFFSET < FSIZE
+				xmath DIFF "FSIZE - OFFSET"
+				if DIFF < BLOCK
+					math XSIZE = DIFF
+					if ENCRYPTED != 0
+						math XSIZE x 16
+					endif
+					log NAME OFFSET DIFF 0 XSIZE
+				else
+					log NAME OFFSET BLOCK
+				endif
+				math OFFSET + BLOCK
+			next
+			append
+		else
+			clog NAME OFFSET ZSIZE SIZE 0 XSIZE
+		endif
+    endif
+    encryption "" ""
+
+    if ALTERNATIVE_MODE != 0
+		if CHUNKS == 0
+			math OFFSET + XSIZE
+		endif
+		goto OFFSET
+
+		get TMP1 longlong
+		get CHECK byte
+		if TMP1 == 0 && CHECK != 0
+			goto OFFSET
+			continue NEXT1
+		else
+			goto OFFSET
+		endif
+		xmath CHECK "0x800 - (OFFSET % 0x800)"
+		if CHECK <= 16
+			padding 0x800
+		endif	
+		
+		savepos OFFSET
+		get TMP1 longlong
+		get TMP2 longlong
+		if TMP2 == 0
+			padding 0x800
+		else
+			goto OFFSET
+		endif
+		
+		label NEXT1
+    endif
+	
+	label NEXT0
+next i
+
+print "\nEntries ignored: %SKIP_COUNT%"
+for i = 0 < SKIP_COUNT
+	getarray NAME 7 i
+	print "Ignored entry: %NAME%"
+next i
+
+startfunction SET_AES_KEY_ASK
+    math AES_KEY_IS_SET = 1
+    print "The archive is encrypted, you need to provide the key"
+	if AES_KEY == ""
+		set KEY unknown "???"
+	else
+		set KEY binary AES_KEY
+	endif
+	
+    if KEY == ""
+        math AES_KEY_IS_SET = -1
+        set AES_KEY string "No key provided, encryption disabled"
+    elif KEY strncmp "0x"
+        string KEY << 2
+        string AES_KEY h KEY
+    else
+        set AES_KEY binary KEY
+    endif
+    print "KEY: %AES_KEY%"
+endfunction
+
+startfunction SET_AES_KEY
+    if AES_KEY_IS_SET == 0
+        callfunction SET_AES_KEY_ASK 1
+    endif
+    if AES_KEY_IS_SET > 0
+        encryption calldll "MEMORY_FILE100 decryptAll tcc RET AES_KEY #INPUT# #OUTPUT# #INPUT_SIZE#"
+    endif
+endfunction
+
+startfunction GET_BASE_PATH
+    get NAMESZ long TOC_FILE5
+	getdstring BASE_PATH NAMESZ TOC_FILE5
+	if NAMESZ != 0x0A && NAMESZ < 0xFF
+		string BASE_PATH | "../../../"
+		math BASE_PATH_INCLUDED = 0
+	endif
+endfunction
+
+startfunction CHECK_UNICODE
+	if NAMESZ >= 0
+		getdstring RESULT NAMESZ TOC_FILE5
+	else
+		math NAMESZ n NAMESZ
+		math NAMESZ * 2
+		getdstring RESULT NAMESZ TOC_FILE5
+		set RESULT unicode RESULT
+	endif
+endfunction
+
+startfunction GET_NAME_AND_OFFSET
+	if NAME_FROM_ARRAY = 1
+		if CURR_NAME < DIR_FILES
+			getarray NAME 5 CURR_NAME
+			getarray OFFSET 6 CURR_NAME
+			goto OFFSET
+			math CURR_NAME + 1
+			if CURR_NAME = DIR_FILES
+				math NAME_FROM_ARRAY = 0
+			endif
+		endif
+	else	
+		if DIR_FLAG = 1
+			get DIR_COUNT long TOC_FILE5
+			math DIR_FLAG = 0
+		endif
+		
+		if DIR_COUNT = 0
+			math DIR_FLAG = 1
+			callfunction GET_NAME_AND_OFFSET 1
+		else
+			math DIR_COUNT - 1
+			get NAMESZ signed_long TOC_FILE5
+			callfunction CHECK_UNICODE 1
+			string DIR_NAME = RESULT
+			get DIR_FILES long TOC_FILE5
+			if DIR_FILES = 0
+				callfunction GET_NAME_AND_OFFSET 1
+			else 
+				for y = 0 < DIR_FILES
+					get NAMESZ signed_long TOC_FILE5
+					callfunction CHECK_UNICODE 1
+					string NAME = RESULT
+					string NAME p "%s%s" DIR_NAME NAME
+					if BASE_PATH_INCLUDED == 0
+						string NAME p "%s%s" BASE_PATH NAME
+					endif
+					putarray 5 y NAME
+					
+					get OFFSET long TOC_FILE5
+					savepos TMP_INDEX_OFF TOC_FILE5
+					if OFFSET != 0x80000000 && OFFSET != 0x7FFFFFFF 
+						xmath INDEX_OFF "BASE_INDEX_OFF + OFFSET"
+						goto INDEX_OFF TOC_FILE5
+						get FLAGS long TOC_FILE5
+						xmath HAS_SIZE "FLAGS & 0x3F"	
+						xmath IS_64 "FLAGS >> 28"
+						if HAS_SIZE = 0x3F
+							get CHUNK_SIZE long TOC_FILE5
+						endif
+						if IS_64 = 0xE
+							get OFFSET long TOC_FILE5
+						else
+							get OFFSET longlong TOC_FILE5							
+						endif
+					else 
+						putarray 7 SKIP_COUNT NAME
+						math SKIP_COUNT + 1
+						string NAME = ""
+						putarray 5 y NAME
+					endif
+					putarray 6 y OFFSET
+					goto TMP_INDEX_OFF TOC_FILE5
+				next y
+				math NAME_FROM_ARRAY = 1
+				math CURR_NAME = 0
+				callfunction GET_NAME_AND_OFFSET 1
+			endif
+		endif
+	endif
+endfunction
+
+startfunction COMPRESSION_TYPE
+	if COMP1 = ""
+		comtype zlib
+	endif
+	
+	if ZIP = 1 && COMP1 = "zlib"
+		comtype zlib
+	elif ZIP = 1 && COMP1 = "zstd"
+		comtype zstd
+	elif ZIP = 1 && COMP1 = "oodle"
+		comtype oodle
+	elif ZIP = 1 && COMP1 = "lz4"
+		comtype lz4
+	elif ZIP = 1 && COMP1 = "gzip"
+		comtype gzip
+	elif ZIP = 2 && COMP2 = "zlib"
+		comtype zlib
+	elif ZIP = 2 && COMP2 = "zstd"
+		comtype zstd
+	elif ZIP = 2 && COMP2 = "oodle"
+		comtype oodle
+	elif ZIP = 2 && COMP2 = "lz4"
+		comtype lz4
+	elif ZIP = 2 && COMP2 = "gzip"
+		comtype gzip
+	elif ZIP = 3 || ZIP = 4 || ZIP = 0x10 # 3 - Faith of Danschant, 4 - Days Gone, 10 - Ashen
+		comtype oodle
+		if WORKAROUND == 2
+			comtype lz4
+		endif
+	endif
+endfunction
+
+startfunction QUICKBMS_4GB_CHECK
+    math TMP64 = 0x10000000
+    math TMP64 * 16
+    if TMP64 == 0
+        print "You must use quickbms_4gb_files.exe with this script!"
+        cleanexit
+    endif
+endfunction

@@ -1,0 +1,682 @@
+// Local-only bridge for the verified 173322 client. No network functionality.
+#include <windows.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+#include <stdarg.h>
+#include <dbghelp.h>
+#include "NativeRecoveryGates.h"
+#include "LocalPresentationGate.h"
+#include "LocalNativeCopy.h"
+#ifndef SPECTRE_PRESENTATION_BUILD
+#define SPECTRE_PRESENTATION_BUILD 49
+#endif
+#define SPECTRE_TEXT_INNER(x) #x
+#define SPECTRE_TEXT(x) SPECTRE_TEXT_INNER(x)
+static const char* root="C:/Users/FLP02/Documents/MineScape/SpectreMerge/";
+static uintptr_t base;
+static HINSTANCE module;
+static HWND gameWindow;
+static DWORD windowThread;
+static WNDPROC previousWindowProc;
+static bool timerInstalled=false, busy=false, lookupVerified=false;
+static char previous[128]={};
+static LPTOP_LEVEL_EXCEPTION_FILTER priorFilter;
+using TickComponentFn=void(__fastcall*)(uintptr_t,float,int,uintptr_t);
+static TickComponentFn originalManagerTick;
+static uintptr_t hookedManager=0;
+static unsigned inputStages=0;
+static recovery::NativeRecoveryGates recoveryGates;
+static LocalPresentationGate presentationGate;
+static uintptr_t localPresentationManager=0;
+static unsigned localPresentationManagerIndex=0;
+static unsigned historyPasses=0;
+static LocalNativeCopy localTickCopy,localInterpolateCopy;
+static uintptr_t nativeLocalManager=0;
+static unsigned nativeLocalManagerIndex=0;
+static uintptr_t* nativeLocalOriginalTable=nullptr;
+static uintptr_t* nativeLocalTable=nullptr;
+static uintptr_t localStateTable[65]={};
+struct LocalStateBinding{uintptr_t object;unsigned index;};
+static LocalStateBinding localStates[4096]={};
+static unsigned localStateCount=0;
+static uintptr_t localWeaponPlayerState=0;
+static unsigned localWeaponPlayerStateIndex=0;
+static void installTargetHitAbility(uintptr_t ability,uintptr_t weapon);
+static void removeTargetHitAbilities();
+static void removeProjectilePresentation();
+static void removeOriginalOverlapIdentity();
+static void removeOriginalPostProcess();
+struct FString { wchar_t* data; int count,capacity; };
+static void log(const char* format,...) {
+    char path[MAX_PATH];snprintf(path,sizeof(path),"%slogs/range-bridge.log",root);
+    FILE* f=fopen(path,"a");if(!f)return;
+    fprintf(f,"[%lu/%llu] ",GetCurrentThreadId(),GetTickCount64());
+    va_list args;va_start(args,format);vfprintf(f,format,args);va_end(args);
+    fputc('\n',f);fclose(f);
+}
+static LONG WINAPI Crash(EXCEPTION_POINTERS* ep){
+    log("Unhandled exception=%lx address=%p",ep->ExceptionRecord->ExceptionCode,ep->ExceptionRecord->ExceptionAddress);
+    char path[MAX_PATH];snprintf(path,sizeof(path),"%slogs/local-range-crash.dmp",root);
+    HANDLE file=CreateFileA(path,GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(file!=INVALID_HANDLE_VALUE){MINIDUMP_EXCEPTION_INFORMATION info={GetCurrentThreadId(),ep,FALSE};MiniDumpWriteDump(GetCurrentProcess(),GetCurrentProcessId(),file,MiniDumpNormal,&info,nullptr,nullptr);CloseHandle(file);}
+    return priorFilter?priorFilter(ep):EXCEPTION_CONTINUE_SEARCH;
+}
+static uint64_t rol(uint64_t v,unsigned n){return (v<<n)|(v>>(64-n));}
+static uint64_t ror(uint64_t v,unsigned n){return (v>>n)|(v<<(64-n));}
+static unsigned objectCount(){uint32_t v=(*reinterpret_cast<uint32_t*>(base+0x8d81560)+0x813a3688u)^0xa841b301u;return(v>>29)|(v<<3);}
+static uintptr_t objectAt(unsigned i){auto chunks=*reinterpret_cast<uintptr_t**>(base+0x8d81550);return rol(*reinterpret_cast<uint64_t*>(chunks[i>>16]+(i&65535)*24+16)+0x268ce681da535bc8ull,12)^0x0dce57e0bdef9364ull;}
+static bool liveObject(uintptr_t object,unsigned index){
+ return object&&index<objectCount()&&objectAt(index)==object&&*reinterpret_cast<unsigned*>(object+8)==index;
+}
+#include "LocalWeaponPresentation.h"
+#include "LocalShotPresentation.h"
+static unsigned registerOriginalWeapon(uintptr_t weapon,uintptr_t playerState){
+ // Recover the absent ASpectreWeapon registration override. The parent item
+ // method targets the avatar ASC; the original weapon activation path targets
+ // the weapon ASC. Specs and instances are constructed/owned by native GAS.
+ if(!originalWeaponTable(weapon)||
+    (*reinterpret_cast<unsigned*>(weapon+0x28)&0x10)||
+    *reinterpret_cast<unsigned char*>(weapon+0x114)!=3)return 0;
+ uintptr_t avatar=*reinterpret_cast<uintptr_t*>(weapon+0x368);
+ if(!avatar||*reinterpret_cast<uintptr_t*>(avatar+0x100)!=playerState)return 0;
+ uintptr_t state=*reinterpret_cast<uintptr_t*>(weapon+0x360);
+ uintptr_t asc=*reinterpret_cast<uintptr_t*>(weapon+0xae0);
+ if(!state||!asc||!*reinterpret_cast<unsigned char*>(state+0x31))return 0;
+ if(!installOriginalWeaponPresentation(weapon))return 0;
+ const unsigned classes[]={0x690,0x698,0x1390};
+ const unsigned handles[]={0x328,0x380,0x7f8};
+ unsigned granted=0;
+ for(unsigned i=0;i<3;i++){
+  uintptr_t field=*reinterpret_cast<uintptr_t*>(state+handles[i]);
+  uintptr_t abilityClass=*reinterpret_cast<uintptr_t*>(weapon+classes[i]);
+  if(!field||!abilityClass||*reinterpret_cast<int*>(field)!=-1)continue;
+  alignas(16) unsigned char spec[0xe0]={};int handle=-1;
+  reinterpret_cast<uintptr_t(__fastcall*)(void*,uintptr_t,int,int,uintptr_t)>(base+0x249d970)(spec,abilityClass,1,-1,weapon);
+  reinterpret_cast<uintptr_t(__fastcall*)(uintptr_t,int*,void*)>(base+0x248d650)(asc,&handle,spec);
+  reinterpret_cast<void(__fastcall*)(void*)>(base+0x2461210)(spec);
+  if(handle!=-1){
+   auto writable=reinterpret_cast<int*(__fastcall*)(uintptr_t)>(base+0x30dee10)(state+handles[i]);
+   *writable=handle;granted++;
+  }
+  log("Original weapon=%llx ability index=%u grant=%d",(unsigned long long)weapon,i,handle);
+ }
+ uintptr_t specs=*reinterpret_cast<uintptr_t*>(asc+0x4a8);
+ int specCount=*reinterpret_cast<int*>(asc+0x4b0);
+ if(specs&&specCount>0&&specCount<100){
+  for(int i=0;i<specCount;i++){
+   uintptr_t spec=specs+i*0xe0,instances=*reinterpret_cast<uintptr_t*>(spec+0x78);
+   int n=*reinterpret_cast<int*>(spec+0x80);
+   if(instances&&n>0&&n<16)for(int j=0;j<n;j++)
+    installTargetHitAbility(*reinterpret_cast<uintptr_t*>(instances+j*8),weapon);
+  }
+ }
+ return granted;
+}
+static bool verifyWeaponRegistration(){
+ const unsigned char give[]={0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x6c,0x24,0x18};
+ return !memcmp(reinterpret_cast<void*>(base+0x248d650),give,sizeof(give))&&
+        *reinterpret_cast<uintptr_t*>(base+0x76ab4e8+0x908)==base+0x1a11940;
+}
+static void removeNativeLocal(){
+ removeOriginalPostProcess();
+ removeOriginalShotPresentation();
+ removeOriginalWeaponPresentation();
+ removeProjectilePresentation();
+ removeOriginalOverlapIdentity();
+ removeTargetHitAbilities();
+ localWeaponPlayerState=0;
+ if(!nativeLocalManager)return;
+ for(unsigned i=0;i<localStateCount;i++){
+  auto& s=localStates[i];
+  if(liveObject(s.object,s.index)&&*reinterpret_cast<uintptr_t**>(s.object+0x108)==localStateTable+1)
+   *reinterpret_cast<uintptr_t*>(s.object+0x108)=base+0x76a47b8;
+ }
+ if(liveObject(nativeLocalManager,nativeLocalManagerIndex)&&*reinterpret_cast<uintptr_t**>(nativeLocalManager)==nativeLocalTable+1)
+  *reinterpret_cast<uintptr_t**>(nativeLocalManager)=nativeLocalOriginalTable;
+ nativeLocalManager=0;localStateCount=0;
+ HeapFree(GetProcessHeap(),0,nativeLocalTable);nativeLocalTable=nullptr;
+ localTickCopy.release();localInterpolateCopy.release();
+ log("Removed local instance presentation; original executable unchanged");
+}
+static void refreshNativeLocal(){
+ if(!nativeLocalManager)return;
+ if(!liveObject(nativeLocalManager,nativeLocalManagerIndex)){removeNativeLocal();localPresentationManager=0;return;}
+ if(*reinterpret_cast<unsigned char*>(nativeLocalManager+0xb94))return;
+ if(localWeaponPlayerState&&!liveObject(localWeaponPlayerState,localWeaponPlayerStateIndex))localWeaponPlayerState=0;
+ // Only live original state-machine interface tables with local authority.
+ // New weapon/disc state machines keep their native simulation authority.
+ const unsigned count=objectCount();
+ for(unsigned i=0;i<count;i++){
+  bool registering=false;
+  __try{
+   uintptr_t object=objectAt(i);
+   if(object&&*reinterpret_cast<unsigned*>(object+8)==i){installOriginalShotCueManager(object);installOriginalShotCue(object);}
+   if(object&&*reinterpret_cast<unsigned*>(object+8)==i&&localWeaponPlayerState&&
+      originalWeaponTable(object)){
+    registering=true;registerOriginalWeapon(object,localWeaponPlayerState);registering=false;
+   }
+   if(!object||*reinterpret_cast<unsigned*>(object+8)!=i||
+      *reinterpret_cast<uintptr_t*>(object+0x108)!=base+0x76a47b8||
+      !*reinterpret_cast<unsigned char*>(object+0x31))continue;
+   unsigned slot=localStateCount;
+   for(unsigned j=0;j<localStateCount;j++)if(!liveObject(localStates[j].object,localStates[j].index)){slot=j;break;}
+   if(slot>=4096)continue;
+   localStates[slot]={object,i};if(slot==localStateCount)localStateCount++;
+   *reinterpret_cast<uintptr_t**>(object+0x108)=localStateTable+1;
+  }__except(EXCEPTION_EXECUTE_HANDLER){
+   if(registering){localWeaponPlayerState=0;log("Disabled weapon initialization after exception");}
+  }
+ }
+}
+static bool installNativeLocal(uintptr_t manager){
+ if(nativeLocalManager)return nativeLocalManager==manager;
+ auto vt=*reinterpret_cast<uintptr_t**>(manager);
+ auto stateVT=reinterpret_cast<uintptr_t*>(base+0x76a47b8);
+ if(vt[109]!=base+LocalTickSpec.rva||stateVT[8]!=base+LocalInterpolateSpec.rva)return false;
+ if(!localTickCopy.create(base,LocalTickSpec)){log("Local tick copy verification failed");return false;}
+ if(!localInterpolateCopy.create(base,LocalInterpolateSpec)){localTickCopy.release();log("Local state copy verification failed");return false;}
+ nativeLocalTable=static_cast<uintptr_t*>(HeapAlloc(GetProcessHeap(),0,257*sizeof(uintptr_t)));
+ if(!nativeLocalTable){localTickCopy.release();localInterpolateCopy.release();return false;}
+ memcpy(nativeLocalTable,vt-1,257*sizeof(uintptr_t));nativeLocalTable[110]=localTickCopy.address();
+ memcpy(localStateTable,stateVT-1,sizeof(localStateTable));localStateTable[9]=localInterpolateCopy.address();
+ nativeLocalOriginalTable=vt;nativeLocalManager=manager;nativeLocalManagerIndex=*reinterpret_cast<unsigned*>(manager+8);
+ *reinterpret_cast<uintptr_t**>(manager)=nativeLocalTable+1;
+ refreshNativeLocal();
+ log("Local original-function copies installed states=%u tick=%llx interpolation=%llx",localStateCount,(unsigned long long)localTickCopy.address(),(unsigned long long)localInterpolateCopy.address());
+ return true;
+}
+static bool nameAt(uintptr_t fname,char* output,int capacity){
+    FString s={};
+    reinterpret_cast<void(__fastcall*)(void*,FString*)>(base+0x396aea0)(reinterpret_cast<void*>(fname),&s);
+    if(!s.data||s.count<1||s.count>4096)return false;
+    int n=WideCharToMultiByte(CP_UTF8,0,s.data,s.count-1,output,capacity-1,nullptr,nullptr);
+    reinterpret_cast<void(__fastcall*)(void*)>(base+0x29662b0)(s.data);
+    if(n==0){output[0]=0;return false;}output[n]=0;return true;
+}
+static bool safeName(uintptr_t object,char* output,int capacity){
+    __try{return nameAt(object+12,output,capacity);}__except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+static void notifyLocalProjectile(uintptr_t actor);
+static void clearLocalProjectileContext();
+#include "LocalOverlapIdentity.h"
+#include "LocalPostProcessPresentation.h"
+#include "LocalProjectilePresentation.h"
+struct Found{uintptr_t pc,statics,lookup,travel,world,getPawn,isFirstPerson,updateMeshes,updateView,restart,runScript,expose,manager,contexts[8];unsigned contextCount;};
+static Found cachedRangeFound={};
+static LocalStateBinding cachedRangeObjects[21]={};
+static unsigned cachedRangeObjectCount=0;
+static bool cachedRangeLookupValid(){
+ if(!nativeLocalManager||cachedRangeFound.manager!=nativeLocalManager||!cachedRangeFound.world||!cachedRangeFound.contextCount)return false;
+ for(unsigned i=0;i<cachedRangeObjectCount;i++)if(!liveObject(cachedRangeObjects[i].object,cachedRangeObjects[i].index))return false;
+ return cachedRangeObjectCount!=0;
+}
+static void cacheRangeLookup(const Found& f){
+ cachedRangeFound=f;cachedRangeObjectCount=0;
+ const uintptr_t entries[]={f.pc,f.statics,f.lookup,f.travel,f.world,f.getPawn,f.isFirstPerson,f.updateMeshes,f.updateView,f.restart,f.runScript,f.expose,f.manager};
+ for(auto o:entries)if(o)cachedRangeObjects[cachedRangeObjectCount++]={o,*reinterpret_cast<unsigned*>(o+8)};
+ for(unsigned i=0;i<f.contextCount;i++)cachedRangeObjects[cachedRangeObjectCount++]={f.contexts[i],*reinterpret_cast<unsigned*>(f.contexts[i]+8)};
+}
+static void properties(uintptr_t cls,FILE* file){
+    uintptr_t field=*reinterpret_cast<uintptr_t*>(cls+0x58)^0xe1c92a4f461f78feull;
+    char parent[512]={};safeName(cls,parent,sizeof(parent));
+    for(int i=0;field&&i<512;i++){
+        char name[512]={};if(!nameAt(field+0x28,name,sizeof(name)))break;
+        fprintf(file,"%s\t%s\t%llx\t%d\t%d\t",parent,name,(unsigned long long)field,*reinterpret_cast<int*>(field+0x4c),*reinterpret_cast<int*>(field+0x3c));
+        for(unsigned j=0;j<160;j++)fprintf(file,"%02x",reinterpret_cast<unsigned char*>(field)[j]);fputc('\n',file);
+        field=*reinterpret_cast<uintptr_t*>(field+0x20);
+    }
+}
+static Found scan(bool dump){
+    // Launcher status checks run during play. Reuse identity-checked range
+    // objects instead of converting every UObject name on the game thread.
+    // Explicit dumps, menu startup, travel and invalidation still scan normally.
+    if(!dump&&cachedRangeLookupValid())return cachedRangeFound;
+    Found found={};unsigned count=objectCount();if(count>2000000)return found;
+    FILE* f=nullptr;FILE* pf=nullptr;if(dump){char path[MAX_PATH];snprintf(path,sizeof(path),"%slogs/range-objects.tsv",root);f=fopen(path,"w");snprintf(path,sizeof(path),"%slogs/range-properties.tsv",root);pf=fopen(path,"w");}
+    for(unsigned i=0;i<count;i++){
+        __try{
+            uintptr_t o=objectAt(i);if(!o||*reinterpret_cast<unsigned*>(o+8)!=i)continue;
+            char name[2048];if(!safeName(o,name,sizeof(name)))continue;
+            uintptr_t outer=*reinterpret_cast<uintptr_t*>(o+32);
+            if(f)fprintf(f,"%u\t%llx\t%llx\t%llx\t%s\n",i,(unsigned long long)o,(unsigned long long)*reinterpret_cast<uintptr_t*>(o+24),(unsigned long long)outer,name);
+            if(strncmp(name,"BP_SpectrePlayerControllerForMenu_C_",36)==0)found.pc=o;
+            if(strcmp(name,"Default__GameplayStatics")==0)found.statics=o;
+            if(strcmp(name,"ClientTravelInternal")==0)found.travel=o;
+            if(strcmp(name,"K2_GetPawn")==0)found.getPawn=o;
+            if(strcmp(name,"IsFirstPerson")==0)found.isFirstPerson=o;
+            if(strcmp(name,"OnUpdatePawnMeshes")==0)found.updateMeshes=o;
+            if(strcmp(name,"OnRep_CurrentViewTarget")==0)found.updateView=o;
+            if(strcmp(name,"ClientRestart")==0)found.restart=o;
+            if(strncmp(name,"FixedTickManagerComponent_",26)==0){char c[128]={};if(safeName(*reinterpret_cast<uintptr_t*>(o+24),c,sizeof(c))&&strcmp(c,"FixedTickManagerComponent")==0)found.manager=o;}
+            if(strncmp(name,"JavascriptContext_",18)==0&&found.contextCount<8)found.contexts[found.contextCount++]=o;
+            if(strcmp(name,"^AASDIXzE+cyDb0J5s4ehyZuq0")==0)found.runScript=o;
+            if(strcmp(name,"^AAMDWy0BkfOp4WE1K-QVFAOs2")==0)found.expose=o;
+            if(strcmp(name,"ShootingRange_P")==0){char c[256];if(safeName(*reinterpret_cast<uintptr_t*>(o+24),c,sizeof(c))&&strcmp(c,"World")==0)found.world=o;}
+            if(pf&&(strcmp(name,"SpectrePlayerPawn")==0||strcmp(name,"SpectrePlayerController")==0||strcmp(name,"PlayerController")==0||strcmp(name,"Pawn")==0||strcmp(name,"PrimitiveComponent")==0||strcmp(name,"SceneComponent")==0||strcmp(name,"Actor")==0||strcmp(name,"K2_GetPawn")==0||strcmp(name,"IsFirstPerson")==0||strcmp(name,"OnUpdatePawnMeshes")==0||strcmp(name,"OnRep_CurrentViewTarget")==0))properties(o,pf);
+            if(strcmp(name,"GetPlayerController")==0){char parent[256];if(safeName(outer,parent,sizeof(parent))&&strcmp(parent,"GameplayStatics")==0)found.lookup=o;}
+        }__except(EXCEPTION_EXECUTE_HANDLER){}
+    }
+    if(f)fclose(f);if(pf)fclose(pf);
+    log("Objects=%u pc=%llx statics=%llx lookup=%llx travel=%llx",count,(unsigned long long)found.pc,(unsigned long long)found.statics,(unsigned long long)found.lookup,(unsigned long long)found.travel);
+    cacheRangeLookup(found);
+    return found;
+}
+static bool invoke(uintptr_t object,uintptr_t function,void* params,unsigned expectedSize){
+    if(!object||!function)return false;
+    unsigned size=*reinterpret_cast<unsigned short*>(function+0xec);
+    if(size!=expectedSize){log("Parameter size mismatch %u/%u",size,expectedSize);return false;}
+    uint64_t wrapped=ror(function^0x47c3c2da1859da13ull,22)+0x600f3d5c7368ca10ull;
+    __try{
+        reinterpret_cast<void(__fastcall*)(uintptr_t,uint64_t*,void*)>(base+0x3bbb2b0)(object,&wrapped,params);
+        return true;
+    }__except(EXCEPTION_EXECUTE_HANDLER){log("ProcessEvent exception=%lx",GetExceptionCode());return false;}
+}
+// Event-only handoff to the range's missing explosion-actor factory. Contexts
+// are captured during setup and identity-checked; no polling or simulation edits.
+static LocalStateBinding projectileContexts[8]={},projectileExpose={},projectileRunScript={};
+static unsigned projectileContextCount=0;
+static void clearLocalProjectileContext(){projectileContextCount=0;projectileExpose={};projectileRunScript={};}
+static bool configureLocalProjectileContext(const Found& f){
+ clearLocalProjectileContext();
+ if(!f.expose||!f.runScript||!f.contextCount||f.contextCount>8||
+    *reinterpret_cast<unsigned short*>(f.expose+0xec)!=24||*reinterpret_cast<unsigned short*>(f.runScript+0xec)!=40)return false;
+ projectileExpose={f.expose,*reinterpret_cast<unsigned*>(f.expose+8)};
+ projectileRunScript={f.runScript,*reinterpret_cast<unsigned*>(f.runScript+8)};
+ for(unsigned i=0;i<f.contextCount;i++)projectileContexts[projectileContextCount++]={f.contexts[i],*reinterpret_cast<unsigned*>(f.contexts[i]+8)};
+ return true;
+}
+static void notifyLocalProjectile(uintptr_t actor){
+ char className[128]={};
+ if(!safeName(*reinterpret_cast<uintptr_t*>(actor+24),className,sizeof(className))||
+    (strcmp(className,"GAP_AreaControl_VisionBlocker_C")&&strcmp(className,"GAP_AreaControl_Secondary_C")&&strcmp(className,"GAP_Soldier_Splinter_C"))||
+    !liveObject(projectileExpose.object,projectileExpose.index)||!liveObject(projectileRunScript.object,projectileRunScript.index))return;
+ for(unsigned i=0;i<projectileContextCount;i++){
+  const auto& ctx=projectileContexts[i];if(!liveObject(ctx.object,ctx.index))continue;
+  wchar_t name[]=L"LocalRangeSpawnedProjectile";
+  struct Expose{FString name;uintptr_t object;} ep={{name,(int)_countof(name),(int)_countof(name)},actor};
+  if(!invoke(ctx.object,projectileExpose.object,&ep,24))continue;
+  wchar_t source[]=L"(function(){if(typeof GWorld==='undefined'||!global.localGrenadeFactory)return 'Inactive';return global.localGrenadeFactory.bind(LocalRangeSpawnedProjectile);})();";
+  struct Script{FString source;unsigned char options[8];FString result;} p={{source,(int)_countof(source),(int)_countof(source)},{0},{}};
+  const bool ok=invoke(ctx.object,projectileRunScript.object,&p,40);
+  if(p.result.data){if(p.result.count>0&&p.result.count<256)log("Local projectile event binding call=%d result=%ls",ok,p.result.data);reinterpret_cast<void(__fastcall*)(void*)>(base+0x29662b0)(p.result.data);}
+  ep.object=0;invoke(ctx.object,projectileExpose.object,&ep,24);
+ }
+}
+#include "LocalTargetHits.h"
+static void recycleLocalHistory(){
+    if(!localPresentationManager)return;
+    uintptr_t m=localPresentationManager;
+    if(localPresentationManagerIndex>=objectCount()||objectAt(localPresentationManagerIndex)!=m||*reinterpret_cast<unsigned*>(m+8)!=localPresentationManagerIndex){localPresentationManager=0;return;}
+    if(*reinterpret_cast<unsigned char*>(m+0xb94))return;
+    auto groups=*reinterpret_cast<uintptr_t**>(m+0xaf8);
+    int count=*reinterpret_cast<int*>(m+0xb00),frame=*reinterpret_cast<int*>(m+0x1e0);
+    if(!groups||count<1||count>4096)return;
+    unsigned removed=0,maxRetained=0;
+    for(int i=0;i<count;i++){
+        *reinterpret_cast<unsigned char*>(groups[i]+0xb8)=1;
+        *reinterpret_cast<unsigned char*>(groups[i]+0xb9)=0;
+        if(frame<512)continue;
+        uintptr_t holder=*reinterpret_cast<uintptr_t*>(groups[i]+0x128);
+        if(!holder||!*reinterpret_cast<unsigned char*>(holder+0x220c)||!*reinterpret_cast<unsigned char*>(holder+0x220d))continue;
+        int n=*reinterpret_cast<int*>(holder+0x1e8),presentation=*reinterpret_cast<int*>(holder+0x1a4c);
+        auto frames=*reinterpret_cast<uintptr_t**>(holder+0x1e0);
+        if(!frames||n<257||n>500000)continue;
+        int cutoff=frame-256;if(presentation-2<cutoff)cutoff=presentation-2;
+        int trim=0;
+        while(trim<n-256&&*reinterpret_cast<int*>(frames[trim])<cutoff)trim++;
+        if(trim){
+            // Original build-173322 history removal returns frames to its own pool.
+            // Keep four seconds and both interpolation endpoints. No physics changes.
+            reinterpret_cast<void(__fastcall*)(uintptr_t,int,int)>(base+0x229ce00)(holder,0,trim);
+            removed+=trim;
+        }
+        if(static_cast<unsigned>(n-trim)>maxRetained)maxRetained=n-trim;
+    }
+    if((historyPasses++%80)==0)log("Local history recycled=%u maxRetained=%u frame=%d",removed,maxRetained,frame);
+}
+static void collectLocalInput(uintptr_t manager,float delta){
+    // The shipping client omits this input-collection phase for authoritative worlds.
+    // Reproduce its existing phase-2 loop (0x2272004) for our standalone world.
+    if(!*reinterpret_cast<unsigned char*>(manager+0xb80)||
+       !*reinterpret_cast<unsigned char*>(manager+0x2e3))return;
+    auto groups=*reinterpret_cast<uintptr_t**>(manager+0xaf8);
+    int count=*reinterpret_cast<int*>(manager+0xb00);
+    if(!groups||count<1||count>4096)return;
+    if(!(delta>0.f&&delta<.25f))delta=*reinterpret_cast<float*>(manager+0x1c8);
+    int frame=*reinterpret_cast<int*>(manager+0x1e0);
+    float remaining=*reinterpret_cast<float*>(manager+0x1d8);
+    void* args[]={&delta,&frame,&remaining};
+    unsigned char phase=*reinterpret_cast<unsigned char*>(manager+0x200);
+    *reinterpret_cast<unsigned char*>(manager+0x200)=2;
+    int processed=0;
+    for(int i=0;i<count;i++){
+        uintptr_t group=groups[i];
+        if(!group||!(*reinterpret_cast<unsigned*>(group+0x190)&1))continue;
+        uintptr_t input=*reinterpret_cast<uintptr_t*>(group+0x130);
+        if(input&&*reinterpret_cast<unsigned char*>(input+0xf8)){
+            uintptr_t iface=input+0xb8;
+            auto vt=*reinterpret_cast<uintptr_t**>(iface);
+            reinterpret_cast<void(__fastcall*)(uintptr_t,float,int,float)>(vt[4])(iface,delta,frame,remaining);
+            processed++;
+        }
+        reinterpret_cast<void(__fastcall*)(uintptr_t,uintptr_t,void*,void*)>(base+0x2277270)(group,0,args,args);
+    }
+    *reinterpret_cast<unsigned char*>(manager+0x200)=phase;
+    if(inputStages++<3)log("Local input phase frame=%d groups=%d inputs=%d delta=%f",frame,count,processed,delta);
+}
+static void __fastcall LocalManagerTick(uintptr_t manager,float delta,int tickType,uintptr_t tickFunction){
+    __try{collectLocalInput(manager,delta);}
+    __except(EXCEPTION_EXECUTE_HANDLER){if(inputStages++<10)log("Local input phase exception=%lx",GetExceptionCode());}
+    originalManagerTick(manager,delta,tickType,tickFunction);
+}
+static void installLocalInput(uintptr_t manager){
+    if(manager==hookedManager)return;
+    auto vt=*reinterpret_cast<uintptr_t**>(manager);
+    if(vt[109]!=base+0x2270890){log("Local input tick identity mismatch");return;}
+    // Only this instance's table changes. Preserve RTTI and every original entry.
+    auto allocation=static_cast<uintptr_t*>(HeapAlloc(GetProcessHeap(),0,257*sizeof(uintptr_t)));
+    if(!allocation)return;
+    memcpy(allocation,vt-1,257*sizeof(uintptr_t));
+    originalManagerTick=reinterpret_cast<TickComponentFn>(vt[109]);
+    allocation[110]=reinterpret_cast<uintptr_t>(LocalManagerTick);
+    InterlockedExchangePointer(reinterpret_cast<void* volatile*>(manager),allocation+1);
+    hookedManager=manager;inputStages=0;
+    log("Installed local input phase on manager=%llx",(unsigned long long)manager);
+}
+static void command(const char* text){
+    log("Command=%s",text);
+    // Routine menu polling must not rewrite multi-megabyte reflection dumps.
+    // Explicit status/recovery commands still capture those diagnostics.
+    Found f=scan(strstr(text,":script")==nullptr&&strstr(text,":weaponpresentationstatus")==nullptr);
+#ifdef SPECTRE_WEAPON_FX_CANDIDATE
+    if(strstr(text,":weaponpresentationstatus")){
+        unsigned bound=0,equippedBodies=0;
+        uintptr_t equippedOwners[2]={};
+        for(unsigned i=0;i<localWeaponBindingCount;i++){
+            const auto& w=localWeaponBindings[i];
+            if(!liveObject(w.object,w.index)||*reinterpret_cast<uintptr_t**>(w.object)!=localWeaponTable+1)continue;
+            bound++;
+            // Count real equipped weapons on distinct local avatar owners, not
+            // two inventory items that might both belong to the same body.
+            __try {
+                const uintptr_t owner=*reinterpret_cast<uintptr_t*>(w.object+0x370);
+                const uintptr_t avatar=*reinterpret_cast<uintptr_t*>(w.object+0x368);
+                if(owner&&avatar&&liveObject(owner,*reinterpret_cast<unsigned*>(owner+8))&&
+                   *reinterpret_cast<uintptr_t*>(owner+0x5c8)==w.object&&
+                   *reinterpret_cast<uintptr_t*>(owner+0xc50)==avatar&&
+                   *reinterpret_cast<uintptr_t*>(avatar+0x100)==localWeaponPlayerState&&
+                   owner!=equippedOwners[0]&&owner!=equippedOwners[1]&&equippedBodies<2)
+                    equippedOwners[equippedBodies++]=owner;
+            } __except(EXCEPTION_EXECUTE_HANDLER) { }
+        }
+        const bool ok=f.world&&f.manager&&nativeLocalManager==f.manager&&
+            liveObject(nativeLocalManager,nativeLocalManagerIndex)&&
+            liveObject(localWeaponPlayerState,localWeaponPlayerStateIndex)&&
+            localWeaponTickCopy.address()&&localWeaponEffectsCopy.address()&&
+            !localWeaponEffectsFailed&&equippedBodies==2;
+        const char* candidateVersion="v48";
+        bool firingConfigured=false;
+#ifdef SPECTRE_WEAPON_FIRE_CANDIDATE
+        candidateVersion="v" SPECTRE_TEXT(SPECTRE_PRESENTATION_BUILD);
+        firingConfigured=ok&&localWeaponFireCopy.address()&&localWeaponSoundCopy.address()&&localWeaponStopCopy.address();
+#endif
+        char path[MAX_PATH];snprintf(path,sizeof(path),"%sruntime/native-weapon-presentation-result.json",root);
+        FILE* result=fopen(path,"w");
+        if(result){fprintf(result,"{\"request\":\"%s\",\"configured\":%s,\"candidate\":\"%s\",\"firingConfigured\":%s,\"boundWeapons\":%u,\"equippedBodies\":%u,\"verificationFailed\":%s,\"gameplayVerified\":false}",text,ok?"true":"false",candidateVersion,firingConfigured?"true":"false",bound,equippedBodies,localWeaponEffectsFailed?"true":"false");fclose(result);}
+        return;
+    }
+#endif
+    if(strstr(text,":recoverystop")) { localPresentationManager=0; removeNativeLocal();log("Recovery gates removed=%d presentation=%d",recoveryGates.remove(),presentationGate.remove()); return; }
+    if(strstr(text,":recoverybase") || strstr(text,":recoveryscheduler") || strstr(text,":recoverylocal")) {
+        const bool candidate=strstr(text,":recoveryscheduler")!=nullptr;
+        const bool localCopy=strstr(text,":recoverylocal")!=nullptr;
+        const char* error="";
+        bool ok=false;
+        struct RecoveryLookup { uintptr_t world; int index,pad; uintptr_t result; } lookup={f.world,0,0,0};
+        uintptr_t input=0;
+        if(f.world && invoke(f.statics,f.lookup,&lookup,24) && lookup.result)
+            input=*reinterpret_cast<uintptr_t*>(lookup.result+0x888);
+        if(GetCurrentThreadId()!=windowThread) error="Not on the game window thread";
+        else if(!f.world || !f.manager) error="Original range world or manager missing";
+        else if(!input || *reinterpret_cast<uintptr_t*>(input+0x230)!=f.manager) error="Range controller and simulation manager do not match";
+        else if(hookedManager) error="Restart to remove the older input hook first";
+        else if(!*reinterpret_cast<unsigned char*>(f.manager+0xb80)) error="Restart to restore original authority first";
+        else if(*reinterpret_cast<float*>(f.manager+0x1c4)!=62.5f) error="Unexpected fixed simulation rate";
+        else if(*reinterpret_cast<unsigned char*>(f.manager+0xb94)) error="Cannot change scheduling during a tick";
+        else if((*reinterpret_cast<uintptr_t**>(f.manager))[109]!=base+0x2270890) error="Unexpected tick implementation";
+        else if(!(localCopy?installNativeLocal(f.manager):(candidate?recoveryGates.install(base,f.manager):recoveryGates.remove()))) error="Native scheduling instruction verification or installation failed";
+        else {
+            *reinterpret_cast<unsigned char*>(f.manager+0x2e3)=1;
+            reinterpret_cast<void(__fastcall*)(uintptr_t,bool)>(base+0x5cff5d0)(f.manager+0x38,true);
+            ok=true;
+        }
+        char path[MAX_PATH];snprintf(path,sizeof(path),"%sruntime/native-recovery-result.json",root);
+        FILE* result=fopen(path,"w");
+        if(result){fprintf(result,"{\"request\":\"%s\",\"configured\":%s,\"mode\":\"%s\",\"gameplayVerified\":false,\"error\":\"%s\"}",text,ok?"true":"false",localCopy?"NativeLocal":(candidate?"NativeRecovery":"Baseline"),error);fclose(result);}
+        log("Recovery configured=%d candidate=%d reason=%s",ok,candidate,error);
+        if(!ok)return;
+    }
+    if(strstr(text,":overlapidentity")){
+        bool ok=nativeLocalManager==f.manager&&configureOriginalOverlapIdentity(f.world);
+        log("Original overlap identity setup=%d",ok);
+        char path[MAX_PATH];snprintf(path,sizeof(path),"%sruntime/native-overlap-result.json",root);
+        FILE* result=fopen(path,"w");if(result){fprintf(result,"{\"request\":\"%s\",\"configured\":%s}",text,ok?"true":"false");fclose(result);}
+        return;
+    }
+    if(strstr(text,":offline")){
+        if(recoveryGates.installed()){log("Restart before using an older simulation experiment");return;}
+        // Build 173322's local authority already owns a complete state-holder list,
+        // but the client-only startup leaves the time-synchronization-ready bit clear.
+        // TickComponent (RVA 0x2270890) returns before simulation unless +0x2e3 is set.
+        // This changes instance state only, never executable code or network services.
+        if(!f.world||!f.manager){log("Offline simulation manager unavailable");return;}
+        const bool authority=*reinterpret_cast<unsigned char*>(f.manager+0xb80)!=0;
+        const float rate=*reinterpret_cast<float*>(f.manager+0x1c4);
+        if(!authority||rate!=62.5f){log("Offline simulation guard rejected authority=%d rate=%f",authority,rate);return;}
+        log("Offline simulation ready=%u frame=%d",*reinterpret_cast<unsigned char*>(f.manager+0x2e3),*reinterpret_cast<int*>(f.manager+0x1e0));
+        *reinterpret_cast<unsigned char*>(f.manager+0x2e3)=1;
+        reinterpret_cast<void(__fastcall*)(uintptr_t,bool)>(base+0x5cff5d0)(f.manager+0x38,true);
+        if(strstr(text,":offlineclient")){
+            // Use the client scheduler's collection and presentation phases while
+            // the standalone world's actors retain their existing authority.
+            *reinterpret_cast<unsigned char*>(f.manager+0xb80)=0;
+            log("Enabled local client collection/presentation scheduler");
+        }else installLocalInput(f.manager);
+    }
+    if(strstr(text,":script")){
+        uintptr_t scriptPC=0,scriptPawn=0;
+        if(f.world){struct Lookup{uintptr_t world;int index,pad;uintptr_t result;} lp={f.world,0,0,0};if(invoke(f.statics,f.lookup,&lp,24)){scriptPC=lp.result;if(scriptPC)invoke(scriptPC,f.getPawn,&scriptPawn,8);}}
+        char path[MAX_PATH];snprintf(path,sizeof(path),"%sruntime/local-probe.js",root);FILE* sf=fopen(path,"rb");if(!sf)return;
+        char source[65536]={};size_t len=fread(source,1,sizeof(source)-1,sf);fclose(sf);
+        wchar_t script[65536];int chars=MultiByteToWideChar(CP_UTF8,0,source,(int)len,script,65535);if(chars<=0)return;script[chars]=0;
+        snprintf(path,sizeof(path),"%slogs/local-script-result.txt",root);FILE* out=fopen(path,"w");
+        for(unsigned i=0;i<f.contextCount;i++){
+            if(f.world&&f.expose){
+                const wchar_t* names[]={L"LocalRangeWorld",L"LocalRangeController",L"LocalRangePawn"};uintptr_t objects[]={f.world,scriptPC,scriptPawn};
+                for(int j=0;j<3;j++){struct Expose{FString name;uintptr_t object;} ep={{const_cast<wchar_t*>(names[j]),(int)wcslen(names[j])+1,(int)wcslen(names[j])+1},objects[j]};invoke(f.contexts[i],f.expose,&ep,24);}
+            }
+            struct Params{FString script;unsigned char options[8];FString result;} params={{script,chars+1,chars+1},{0},{}};
+            bool ok=invoke(f.contexts[i],f.runScript,&params,40);
+            log("Script context=%llx call=%d resultChars=%d",(unsigned long long)f.contexts[i],ok,params.result.count);
+            if(out&&params.result.data&&params.result.count>0&&params.result.count<1000000){
+                int bytes=WideCharToMultiByte(CP_UTF8,0,params.result.data,params.result.count-1,nullptr,0,nullptr,nullptr);
+                char* utf8=static_cast<char*>(HeapAlloc(GetProcessHeap(),0,bytes+1));if(utf8){WideCharToMultiByte(CP_UTF8,0,params.result.data,params.result.count-1,utf8,bytes,nullptr,nullptr);utf8[bytes]=0;fprintf(out,"Context %llx:\n%s\n",(unsigned long long)f.contexts[i],utf8);HeapFree(GetProcessHeap(),0,utf8);}
+                reinterpret_cast<void(__fastcall*)(void*)>(base+0x29662b0)(params.result.data);
+            }
+        }
+        if(out){fprintf(out,"Completed %s\n",text);fclose(out);}return;
+    }
+    if((!f.pc&&!f.world)||!f.statics||!f.lookup||!f.travel){log("Required objects unavailable");return;}
+    struct Lookup{uintptr_t world;int index;int pad;uintptr_t result;} p={f.pc?f.pc:f.world,0,0,0};
+    if(!invoke(f.statics,f.lookup,&p,24)){lookupVerified=false;return;}
+    lookupVerified=p.result&&(f.pc?p.result==f.pc:true);f.pc=p.result;
+    log("Player lookup=%llx verified=%d",(unsigned long long)p.result,lookupVerified);
+    if(lookupVerified&&f.world){
+        uintptr_t pawn=0;invoke(f.pc,f.getPawn,&pawn,8);
+        char name[256]={};safeName(f.pc,name,sizeof(name));log("Controller=%s Pawn=%llx",name,(unsigned long long)pawn);
+        if(pawn){unsigned char first=0;invoke(pawn,f.isFirstPerson,&first,1);safeName(pawn,name,sizeof(name));log("Pawn=%s firstPerson=%u",name,first);}
+        auto pcvt=*reinterpret_cast<uintptr_t**>(f.pc);
+        uintptr_t view=reinterpret_cast<uintptr_t(__fastcall*)(uintptr_t)>(pcvt[0x6d8/8])(f.pc);
+        bool local=reinterpret_cast<bool(__fastcall*)(uintptr_t)>(pcvt[0x6e8/8])(f.pc);
+        log("Camera target=%llx local=%d currentTarget=%llx appliedTarget=%llx",(unsigned long long)view,local,(unsigned long long)*reinterpret_cast<uintptr_t*>(f.pc+0x980),(unsigned long long)*reinterpret_cast<uintptr_t*>(f.pc+0x970));
+        char path[MAX_PATH];snprintf(path,sizeof(path),"%sruntime/range-player.json",root);FILE* fstate=fopen(path,"w");if(fstate){fprintf(fstate,"{\"pc\":\"%llx\",\"pawn\":\"%llx\",\"world\":\"%llx\"}",(unsigned long long)f.pc,(unsigned long long)pawn,(unsigned long long)f.world);fclose(fstate);}
+        if((strstr(text,":view")||strstr(text,":offline")||strstr(text,":recovery"))&&pawn&&local){
+            *reinterpret_cast<uintptr_t*>(f.pc+0x980)=pawn;
+            log("Update view=%d",invoke(f.pc,f.updateView,nullptr,0));
+            unsigned char first=0;invoke(pawn,f.isFirstPerson,&first,1);log("First person after view update=%u",first);
+        }
+        if(strstr(text,":restart")&&pawn&&local){log("ClientRestart=%d",invoke(f.pc,f.restart,&pawn,8));}
+        if(strstr(text,":meshes")&&pawn&&local){unsigned char first=1;log("Update first-person meshes=%d",invoke(pawn,f.updateMeshes,&first,1));}
+        if((strstr(text,":legacyinput")||strstr(text,":bufferedinput"))&&pawn&&local){
+            uintptr_t input=*reinterpret_cast<uintptr_t*>(f.pc+0x888);
+            if(input&&*reinterpret_cast<uintptr_t*>(input+0x230)==f.manager){
+                *reinterpret_cast<unsigned char*>(input+0x1a8)=strstr(text,":bufferedinput")?1:0;
+                log("Local input buffering=%u",*reinterpret_cast<unsigned char*>(input+0x1a8));
+            }
+        }
+        if(strstr(text,":localpresentation")&&pawn&&local){
+            uintptr_t input=*reinterpret_cast<uintptr_t*>(f.pc+0x888);
+            const unsigned char removePrologue[]={0x45,0x85,0xc0,0x0f,0x88,0xee,0,0,0,0x55,0x56,0x41,0x57};
+            if(input&&f.manager&&*reinterpret_cast<uintptr_t*>(input+0x230)==f.manager&&
+               nativeLocalManager==f.manager&&
+               *reinterpret_cast<unsigned char*>(f.manager+0xb80)&&
+               !*reinterpret_cast<unsigned char*>(f.manager+0xb94)&&
+               !memcmp(reinterpret_cast<void*>(base+0x229ce00),removePrologue,sizeof(removePrologue))){
+                auto groups=*reinterpret_cast<uintptr_t**>(f.manager+0xaf8);
+                int count=*reinterpret_cast<int*>(f.manager+0xb00);
+                if(groups&&count>0&&count<4096&&localInterpolateCopy.address()){
+                    for(int i=0;i<count;i++){
+                        // Local fixed-tick presentation, distinct from extrapolating
+                        // a remote actor whose replicated clock never advances.
+                        *reinterpret_cast<unsigned char*>(groups[i]+0xb8)=1;
+                        *reinterpret_cast<unsigned char*>(groups[i]+0xb9)=0;
+                    }
+                    localPresentationManager=f.manager;
+                    localPresentationManagerIndex=*reinterpret_cast<unsigned*>(f.manager+8);
+                    historyPasses=0;
+                    log("Local presentation groups=%d",count);
+                }else log("Local presentation group or original instruction guard rejected");
+            }else log("Local presentation identity/timing guard rejected");
+        }
+        if((strstr(text,":grantweapon")||strstr(text,":restoreweapons"))&&pawn&&local&&nativeLocalManager==f.manager){
+            uintptr_t playerState=*reinterpret_cast<uintptr_t*>(pawn+0x2c8);
+            if(playerState&&verifyWeaponRegistration()){
+                if(strstr(text,":restoreweapons")){
+                    localWeaponPlayerState=playerState;
+                    localWeaponPlayerStateIndex=*reinterpret_cast<unsigned*>(playerState+8);
+                    if(!configureOriginalPostProcess(f.world))log("Original screen effect setup failed identity/relocation check");
+                    if(!configureLocalProjectileContext(f))log("Local projectile event context setup failed");
+                    if(!installProjectilePresentation())log("Original puck display setup failed identity/relocation check");
+                    refreshNativeLocal();
+                    log("Original weapon initialization enabled for local player=%llx",(unsigned long long)playerState);
+                }else log("Original weapon diagnostic grants=%u",registerOriginalWeapon(*reinterpret_cast<uintptr_t*>(pawn+0x5c8),playerState));
+            }else log("Weapon registration identity guard rejected");
+        }
+        if(strstr(text,":shottrace")&&pawn&&local&&nativeLocalManager==f.manager){
+            // Diagnostic calls the same origin/direction and collision routines
+            // as native fire. It never sends a hit event or applies damage.
+            uintptr_t weapon=*reinterpret_cast<uintptr_t*>(pawn+0x5c8);
+            if(originalWeaponTable(weapon)){
+                struct Vec{float x,y,z;};Vec rotation={},direction={},start={},end={};
+                reinterpret_cast<Vec*(__fastcall*)(uintptr_t,Vec*)>(base+0x3162cf0)(weapon,&rotation);
+                reinterpret_cast<Vec*(__fastcall*)(Vec*,Vec*)>(base+0x38ea2a0)(&rotation,&direction);
+                reinterpret_cast<Vec*(__fastcall*)(uintptr_t,Vec*,Vec*)>(base+0x316ea20)(weapon,&start,&direction);
+                end={start.x+direction.x*10000,start.y+direction.y*10000,start.z+direction.z*10000};
+                struct Array{uintptr_t data;int count,capacity;};Array hits={};
+                reinterpret_cast<void(__fastcall*)(uintptr_t,Array*,Vec*,Vec*,int,float,bool)>(base+0x343bc50)(weapon,&hits,&start,&end,
+                    *reinterpret_cast<int*>(weapon+0x1320),*reinterpret_cast<float*>(weapon+0x1324),(*reinterpret_cast<unsigned char*>(weapon+0x1318)&8)!=0);
+                log("Native trace rotation=%f,%f,%f start=%f,%f,%f end=%f,%f,%f hits=%d",rotation.x,rotation.y,rotation.z,start.x,start.y,start.z,end.x,end.y,end.z,hits.count);
+                if(hits.count>=0&&hits.count<128){
+                    for(int i=0;i<hits.count;i++){
+                        uintptr_t hit=hits.data+i*0x198;
+                        uintptr_t actor=reinterpret_cast<uintptr_t(__fastcall*)(uintptr_t)>(base+0x3bfbbd0)(hit+0x68);
+                        char actorName[256]={};if(actor)safeName(actor,actorName,sizeof(actorName));
+                        auto point=reinterpret_cast<Vec*>(hit+0x18);
+                        log("Native trace hit=%s point=%f,%f,%f blocking=%u",actorName,point->x,point->y,point->z,*reinterpret_cast<unsigned char*>(hit)&1);
+                        reinterpret_cast<void(__fastcall*)(uintptr_t)>(base+0x30e4e50)(hit+0x168);
+                    }
+                    if(hits.data)reinterpret_cast<void(__fastcall*)(uintptr_t)>(base+0x29662b0)(hits.data);
+                }
+            }
+        }
+        const bool fireInput=strstr(text,":firepress")||strstr(text,":firerelease");
+        const bool aimInput=strstr(text,":aimpress")||strstr(text,":aimrelease");
+        const bool crouchInput=strstr(text,":crouchpress")||strstr(text,":crouchrelease");
+        const bool jumpInput=strstr(text,":jumppress")||strstr(text,":jumprelease");
+        const bool sprintInput=strstr(text,":sprintpress")||strstr(text,":sprintrelease");
+        const bool zoomInput=strstr(text,":zoompress")||strstr(text,":zoomrelease");
+        if((fireInput||aimInput||crouchInput||jumpInput||sprintInput||zoomInput)&&pawn&&local){
+            // Diagnostic input uses the original binding callback and its FName.
+            // No OS input is generated and no gameplay state is fabricated.
+            uintptr_t input=*reinterpret_cast<uintptr_t*>(f.pc+0x888);
+            uintptr_t actions=*reinterpret_cast<uintptr_t*>(input+0x1e0);
+            int count=*reinterpret_cast<int*>(input+0x1e8);
+            if(actions&&count>0&&count<128){
+                for(int i=0;i<count;i++){
+                    char action[128]={};uintptr_t key=actions+i*12;
+                    const char* requested=aimInput?"AltFire":crouchInput?"UseCrouchHold":jumpInput?"Jump":sprintInput?"UseSprintHold":zoomInput?"OpticZoomToggle":"Fire";
+                    if(nameAt(key,action,sizeof(action))&&strcmp(action,requested)==0){
+                        bool pressed=strstr(text,":firepress")||strstr(text,":aimpress")||strstr(text,":crouchpress")||strstr(text,":jumppress")||strstr(text,":sprintpress")||strstr(text,":zoompress");
+                        uintptr_t callback=base+(pressed?0x2268390:0x2268470);
+                        reinterpret_cast<void(__fastcall*)(uintptr_t,uintptr_t)>(callback)(input,key);
+                        log("Queued original input callback: %s",action);break;
+                    }
+                }
+            }
+        }
+    }
+    if((strstr(text,":range")||strstr(text,":listen")||strstr(text,":explore")||strstr(text,":menu"))&&lookupVerified){
+        if(!stopCandidateWeaponAudioBeforeTravel()){log("Original weapon audio cleanup did not complete; refusing map travel");return;}
+        localPresentationManager=0;
+        removeNativeLocal();
+        if(!presentationGate.remove()){log("Could not restore presentation gate; refusing map travel");return;}
+        if(!recoveryGates.remove()){log("Could not restore recovery gates; refusing map travel");return;}
+        wchar_t path[128]=L"/Game/Maps/Production/ShootingRange/ShootingRange_P";
+        if(strstr(text,":menu"))wcscpy(path,L"/Game/Maps/FrontEnd/MainMenu");
+        if(strstr(text,":listen"))wcscat(path,L"?listen");
+        if(strstr(text,":explore"))wcscat(path,L"?game=/Script/Engine.GameModeBase");
+        alignas(8) unsigned char params[40]={};
+        FString url={path,(int)wcslen(path)+1,(int)wcslen(path)+1};
+        memcpy(params,&url,sizeof(url));params[16]=0; // TRAVEL_Absolute, non-seamless.
+        log("Requesting direct local %s travel",strstr(text,":menu")?"menu":"range");
+        bool ok=invoke(f.pc,f.travel,params,36);log("Travel call returned=%d",ok);
+    }
+}
+static VOID CALLBACK Timer(HWND,UINT,UINT_PTR,DWORD){
+    if(busy)return;busy=true;
+    char path[MAX_PATH];snprintf(path,sizeof(path),"%sruntime/native-command-v9.txt",root);
+    FILE* f=fopen(path,"r");char next[128]={};
+    if(f){fgets(next,sizeof(next),f);fclose(f);next[strcspn(next,"\r\n")]=0;}
+    if(next[0]&&strcmp(next,previous)!=0){strcpy(previous,next);__try{command(next);}__except(EXCEPTION_EXECUTE_HANDLER){log("Command exception=%lx",GetExceptionCode());}}
+    __try{refreshNativeLocal();recycleLocalHistory();}__except(EXCEPTION_EXECUTE_HANDLER){localPresentationManager=0;log("Stopped local history after exception=%lx",GetExceptionCode());}
+    busy=false;
+}
+static LRESULT CALLBACK GameWindowProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+    if(!timerInstalled){timerInstalled=SetTimer(hwnd,0x53504543,750,Timer)!=0;log("Window timer installed=%d",timerInstalled);}
+    return CallWindowProcW(previousWindowProc,hwnd,msg,wp,lp);
+}
+static BOOL CALLBACK FindWindow(HWND w,LPARAM){
+    DWORD pid=0;DWORD thread=GetWindowThreadProcessId(w,&pid);
+    if(pid==GetCurrentProcessId()&&IsWindowVisible(w)){
+        wchar_t title[256];GetWindowTextW(w,title,256);
+        if(wcsncmp(title,L"Spectre",7)==0){gameWindow=w;windowThread=thread;return FALSE;}
+    }return TRUE;
+}
+static DWORD WINAPI Worker(void*){
+    base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(base);
+    auto nt=reinterpret_cast<IMAGE_NT_HEADERS64*>(base+dos->e_lfanew);
+    if(nt->OptionalHeader.SizeOfImage!=0x96ae000)return 1;
+    for(int attempt=0;attempt<150&&!gameWindow;attempt++){EnumWindows(FindWindow,0);if(!gameWindow)Sleep(200);}
+    if(!gameWindow){log("Game window unavailable");return 2;}
+    previousWindowProc=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(gameWindow,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(GameWindowProc)));
+    SetWindowTextW(gameWindow,L"Spectre Merged");
+    priorFilter=SetUnhandledExceptionFilter(Crash);
+    log("Bridge initialized windowThread=%lu windowProc=%p error=%lu",windowThread,previousWindowProc,GetLastError());
+    return 0;
+}
+BOOL WINAPI DllMain(HINSTANCE instance,DWORD reason,void*){
+    if(reason==DLL_PROCESS_ATTACH){module=instance;DisableThreadLibraryCalls(instance);HANDLE t=CreateThread(nullptr,0,Worker,nullptr,0,nullptr);if(t)CloseHandle(t);}return TRUE;
+}

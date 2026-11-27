@@ -1,0 +1,2980 @@
+{
+  "updated": "2026-11-03",
+  "acceptance": "Incomplete. Latest user-reported movement, recoil, audio and hit-reaction failures override historical bounded passes. Offline-only work; no current live certification.",
+  "counts": {
+    "firearms": 19,
+    "sponsors": 9,
+    "equipment": 27,
+    "staticSettingEntries": 151,
+    "liveSettingEntries": 203,
+    "checklistRows": 294
+  },
+  "rows": [
+    {
+      "group": "Core",
+      "item": "Menu \u2192 Practice \u2192 menu \u2192 reentry",
+      "status": "Partial",
+      "evidence": "v45 original menu \u2192 Start \u2192 range \u2192 Leave Match \u2192 menu \u2192 Start \u2192 new range passed with two original bodies and fresh health bindings. Final v47b normal 4K launch also passed menu \u2192 range \u2192 menu with automatic UI restrictions.",
+      "acceptance": "Longer repeat sessions; no stale queue or input state; repeat after future adapter changes."
+    },
+    {
+      "group": "Core",
+      "item": "Locker and customization",
+      "status": "Partial",
+      "evidence": "v45 original outfit previews, saved appearance and both-body customization selection visibly work.",
+      "acceptance": "Every slot, save/restart persistence and unavailable items."
+    },
+    {
+      "group": "Core",
+      "item": "Unsupported modes and social/store UI",
+      "status": "Partial",
+      "evidence": "Original feature locks installed. Offline chat notice removed; pause labels the session LOCAL and hides Copy Match ID. Practice now restricts unavailable contracts/endorsement/battlepass panels after original lobby updates. The launcher waits for the actual Play screen; v47b fresh normal launch and return from Practice automatically restricted all three panels; Locker/Play navigation was also checked. Original Options still exposes Support and Patch Notes, which remain unaudited.",
+      "acceptance": "No dead-end actions or misleading online promises; all keyboard/gamepad navigation paths."
+    },
+    {
+      "group": "Core",
+      "item": "Startup and shutdown stability",
+      "status": "Partial",
+      "evidence": "v45c and final v47b clean normal launches reached the menu and Practice with saved display/audio preferences. v47b returned to the menu and exited through the original Exit Game confirmation; recorded game, loader and launcher processes all ended. logs/exit-final-v47b.json. v45b crashed after an early welcome-screen diagnostic; exact cause unproven. The diagnostic now refuses welcome-screen execution.",
+      "acceptance": "Repeated clean launches, settings changes and exits; isolate any recurrent crash. logs/crash-v45b-summary.json."
+    },
+    {
+      "group": "Core",
+      "item": "Movement, camera and collisions",
+      "status": "Failed",
+      "evidence": "Latest user playtest: startup movement/interactions lag and the screen blanks while moving. Opt-in readiness now extends the original loading-screen predicate and holds input through setup. Bounded later observations are prepared. Offline tests only; no live blackout fix accepted. Historical bounded evidence: v42a: 125-second external observation, 316.4 m, no >200-unit jumps. User reports rare blackout.",
+      "acceptance": "Long physical input, stairs/slopes, crouch, landing, swap, equipment and reentry without a visible blackout."
+    },
+    {
+      "group": "Core",
+      "item": "Jump fatigue / stamina behavior",
+      "status": "Unverified",
+      "evidence": "No replacement stamina system added.",
+      "acceptance": "Identify original authored rules and measure repeated jumps and recovery against those values."
+    },
+    {
+      "group": "Core",
+      "item": "Recoil, spread and aiming",
+      "status": "Failed",
+      "evidence": "Latest user playtest: gun recoil physics/feel is absent. Separate v49 candidate restores an original ViewState firing impulse skipped on authority, preserving original recoil data/math. Compiled and isolated-copy checked only; original recoil/aim behavior remains unaccepted. Historical bounded evidence: Original weapon simulation and recoil exercised.",
+      "acceptance": "All guns standing/crouched/moving/ADS; recovery, spread and sensitivity match original data."
+    },
+    {
+      "group": "Core",
+      "item": "Reload, equip and interruption animations",
+      "status": "Partial",
+      "evidence": "v40 paced tests passed selected interruptions; user reports intermittent failures.",
+      "acceptance": "All guns, empty/tactical reload, swap/ADS/equipment interruptions; sound and magazine synchronization."
+    },
+    {
+      "group": "Core",
+      "item": "Puck collision and redeployment",
+      "status": "Partial",
+      "evidence": "Original collision/nav/timers; both bodies exercised.",
+      "acceptance": "All terrain, invalid placement, recall, cancellation, cooldown and alternating throws."
+    },
+    {
+      "group": "Core",
+      "item": "Body switch rules and screen effects",
+      "status": "Partial",
+      "evidence": "v40 queue/cancel and v41/v42 three-switch effects passed.",
+      "acceptance": "Distance/cooldown/recall restrictions; animation and sound; invalid-target and death cases."
+    },
+    {
+      "group": "Core",
+      "item": "Dummy bullet damage",
+      "status": "Partial",
+      "evidence": "v44 all 19 firearms consumed ammunition and damaged the dummy through original shop/input/trace/GAS paths, across both bodies. Carbon torso/leg/head damage 26/22/74. Automatic original 1.5-second respawn passed. logs/catalog-damage-summary-v44a.json; logs/hit-locations-v44a.txt.",
+      "acceptance": "Distance, penetration and original death presentation; broader hit locations for every gun. No synthetic health writes."
+    },
+    {
+      "group": "Core",
+      "item": "Penetration, hit location and falloff",
+      "status": "Partial",
+      "evidence": "Original trace retained. Carbon torso/leg/head damage 26/22/74 confirmed; concrete impact particles verified. Penetration and falloff remain unaccepted.",
+      "acceptance": "Known materials, thickness, distance and other weapon hit locations; compare original trace damage to actual health/armor loss."
+    },
+    {
+      "group": "Core",
+      "item": "Damage feedback and death",
+      "status": "Failed",
+      "evidence": "Latest user playtest: humans and objects do not react properly to hits. Health/armor depletion and respawn are not full hit/death presentation acceptance. Historical bounded evidence: v45 fresh entry and reentry passed real lethal bullets \u2192 original 1.5-second respawn at 100 health/50 armor. Acid damage also passed using the same persistent avatar Health callback. No per-pellet script calls. Native death-state/animation propagation remains incomplete.",
+      "acceptance": "Hit sounds, blood/impact effects, damage numbers, hit reactions and native death state/animation."
+    },
+    {
+      "group": "Core",
+      "item": "Player damage, armor, healing and invulnerability",
+      "status": "Partial",
+      "evidence": "Original range unlimited-armor clamp identified.",
+      "acceptance": "Default practice protections, optional damage, healing, overheal, ally/enemy restrictions."
+    },
+    {
+      "group": "Core",
+      "item": "Buying and refunds",
+      "status": "Partial",
+      "evidence": "Original 19-gun catalog, prices, pairs and refunds restored.",
+      "acceptance": "Every pair/slot, ammo, armor, sponsor consumables, refunds, affordability and reentry."
+    },
+    {
+      "group": "Core",
+      "item": "Range controls and drills",
+      "status": "Partial",
+      "evidence": "Five-target reset, silhouette, 15 m selector passed.",
+      "acceptance": "All distances, drill modes, target resets, reload controls and humanoid respawn."
+    },
+    {
+      "group": "Core",
+      "item": "Responsiveness and pacing",
+      "status": "Partial",
+      "evidence": "v43 caches validated range lookups; v45 removes per-pellet script handoffs and caps hit logs. v45 reentry/movement observation: 899 intervals, median 16 ms, p99 18 ms, max 54 ms, one >33 ms. Stutter remains possible. Earlier 1 ms probe coincided with exits; no valid baseline comparison.",
+      "acceptance": "Longer frame-time observation plus physical input-to-display measurement; isolate the remaining hitch and delayed equip reports."
+    },
+    {
+      "group": "Core",
+      "item": "Sound and mixing",
+      "status": "Failed",
+      "evidence": "Latest user playtest: audio is wrong and gunfire is inaudible. Separate v49 candidate restores original weapon sound start/update/stop delivery and pre-travel loop cleanup. Original events, attenuation and first/third-person choices remain. Compiled offline only; no audible firing or complete mixing accepted. Historical bounded evidence: v44 found saved audio-output configuration valid but active configuration unset. Original setter now applies the saved preference; engine state and visible Platform Default label verified. Sound cues still need an audibility audit.",
+      "acceptance": "Every weapon/equipment, positional distance/occlusion, sliders, device selection and persistence."
+    },
+    {
+      "group": "Core",
+      "item": "HUD, menus and settings",
+      "status": "Partial",
+      "evidence": "All seven tabs visually opened. 203 entries belong to the active settings screen (including headers); four cached/template entries excluded from the earlier 207 count. FPS Hide \u2192 Graph \u2192 Text changed the live HUD, survived screen reopening and a full restart; restored to Hide and confirmed again in v47b. Normal launch uses saved borderless 3840\u00d72160; audio saved/active configuration agrees.",
+      "acceptance": "Every control, focus, scaling, rebinding, apply/cancel/reset, restart persistence and menu/range consistency."
+    },
+    {
+      "group": "Future",
+      "item": "One map with three players and their clones per side",
+      "status": "Deferred",
+      "evidence": "Confirmed roster: six players and six clones, twelve physical bodies total. Latest steering prioritizes the original two-body practice range.",
+      "acceptance": "Original defusal mechanics, team spawns/barriers, economy, objective, rounds, sounds and announcers; twelve original avatars with correct ownership."
+    },
+    {
+      "group": "Practice extension",
+      "item": "ElevenLabs voice-controlled inactive clone",
+      "status": "In progress",
+      "evidence": "Confirmed scope: human owns the possessed body; one agent controls the other. Offline command router and client-tool wrappers pass swap/death/loading/disconnect/stale-command/deadline tests. No voice session or game executor connected. agent/integration-contract.json; logs/offline-practice-candidate-tests.txt.",
+      "acceptance": "Original per-avatar input executor, pre-swap cancellation, confirmed possession handoff, collision-aware navigation and live voice tests. Never feed agent commands through the human controller input helper."
+    },
+    {
+      "group": "Firearms",
+      "item": "Trident",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_ar_burst; price 800. Historical fire/reload/popup-target checks. v44 real torso shots: 3 rounds consumed; 24 total health/armor depleted (may be capped by target death). logs/catalog-damage-body1-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "M17 Bouncer",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_shotgun_heavy; price 500. Historical fire/reload/popup-target checks. v44 real torso shots: 1 rounds consumed; 150 total health/armor depleted (may be capped by target death). logs/catalog-damage-body2-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "Buzzsaw RT40",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_smg_rapidfire; price 800. Historical fire/reload/popup-target checks. v44 real torso shots: 2 rounds consumed; 50 total health/armor depleted (may be capped by target death). logs/catalog-damage-body2-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "Tempest",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_ar_semiauto; price 1300. Historical fire/reload/popup-target checks. v44 real torso shots: 1 rounds consumed; 60 total health/armor depleted (may be capped by target death). logs/catalog-damage-body2-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "Blackout",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_ar_suppressed; price 2400. Historical fire/reload/popup-target checks. v44 real torso shots: 2 rounds consumed; 70 total health/armor depleted (may be capped by target death). logs/catalog-damage-body2-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "M25 Hornet",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_smg_tactical; price 500. Historical fire/reload/popup-target checks. v44 real torso shots: 2 rounds consumed; 58 total health/armor depleted (may be capped by target death). logs/catalog-damage-body2-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "M49 Fury",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_mg_highcal; price 1100. Historical fire/reload/popup-target checks. v44 real torso shots: 2 rounds consumed; 76 total health/armor depleted (may be capped by target death). logs/catalog-damage-body2-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "Berserker RB3",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_mg_rapidfire; price 1700. Historical fire/reload/popup-target checks. v44 real torso shots: 2 rounds consumed; 90 total health/armor depleted (may be capped by target death). logs/catalog-damage-body2-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "M67 Reaver",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_ar_heavy; price 2400. Historical fire/reload/popup-target checks. v44 real torso shots: 2 rounds consumed; 24 total health/armor depleted (may be capped by target death). logs/catalog-damage-body2-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "M18 Drummer",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_shotgun_auto; price 1100. Historical fire/reload/popup-target checks. v44 real torso shots: 1 rounds consumed; 150 total health/armor depleted (may be capped by target death). logs/catalog-damage-body1-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "Crusader",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_ar_tactical; price 2200. Historical fire/reload/popup-target checks. v44 real torso shots: 2 rounds consumed; 78 total health/armor depleted (may be capped by target death). logs/catalog-damage-body1-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "Harpe",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_sniper_semiauto; price 700. Historical fire/reload/popup-target checks. v44 real torso shots: 1 rounds consumed; 72 total health/armor depleted (may be capped by target death). logs/catalog-damage-body1-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "Whisper",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_smg_suppressed; price 900. Historical fire/reload/popup-target checks. v44 real torso shots: 2 rounds consumed; 56 total health/armor depleted (may be capped by target death). logs/catalog-damage-body1-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "Cyclone",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_ar_standard; price 1200. Historical fire/reload/popup-target checks. v44 real torso shots: 2 rounds consumed; 70 total health/armor depleted (may be capped by target death). logs/catalog-damage-body1-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "Prototype-OP",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_sniper_boltaction; price 5000. Historical fire/reload/popup-target checks. v44 real torso shots: 1 rounds consumed; 62 total health/armor depleted (may be capped by target death). logs/catalog-damage-prototype-v44a.txt. First short-delay attempt did not fire; later original ready-state retest passed.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "Shiv",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_pistol_suppressed; price 200. Historical fire/reload/popup-target checks. v44 real torso shots: 1 rounds consumed; 33 total health/armor depleted (may be capped by target death). logs/catalog-damage-body1-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "M2 Carbon",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_pistol_semiauto; price 0. Historical fire/reload/popup-target checks. v44 real torso shots: 1 rounds consumed; 26 total health/armor depleted (may be capped by target death). logs/catalog-damage-body2-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "M10 Brat",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_pistol_auto; price 200. Historical fire/reload/popup-target checks. v44 real torso shots: 2 rounds consumed; 22 total health/armor depleted (may be capped by target death). logs/catalog-damage-body2-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Firearms",
+      "item": "Duster RX6",
+      "status": "Partial",
+      "evidence": "Original catalog: weapon_pistol_highcal; price 500. Historical fire/reload/popup-target checks. v44 real torso shots: 1 rounds consumed; 55 total health/armor depleted (may be capped by target death). logs/catalog-damage-body1-v44a.txt.",
+      "acceptance": "Recoil, ADS/zoom, reload/interruption, ammo rules, hit-location/falloff/penetration, all sounds/effects and broader both-body coverage."
+    },
+    {
+      "group": "Ghostlink Collective",
+      "item": "Partition",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Ghostlink Collective",
+      "item": "Dupe",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Ghostlink Collective",
+      "item": "Dead Zone",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Bloom Technologies",
+      "item": "Hex Barrier",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Bloom Technologies",
+      "item": "Twin Mend",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Bloom Technologies",
+      "item": "Swarm Grenade",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Pinnacle International",
+      "item": "Splinter Grenade",
+      "status": "Partial",
+      "evidence": "v47 restores the missing original spawner factory and child-projectile presentation initialization. One parent and all eight original children spread, detonate and clean up. A real throw depleted dummy armor/health, killed it and triggered its original 1.5-second respawn. logs/pinnacle-splinter-v47a.txt; logs/pinnacle-splinter-damage-v47a.txt. No replacement trajectories or damage math.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Pinnacle International",
+      "item": "Adrena-Link",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Pinnacle International",
+      "item": "Flash Grenade",
+      "status": "Partial",
+      "evidence": "v46/v47 restore its overridden projectile initialization. Detonation stays in the range; original Effect.Flashed and GameplayCue.Effects.Flashed apply and expire. Whiteout observed on screen, followed by a clear view. logs/pinnacle-flash-effects-v46b.txt; logs/pinnacle-flash-v47a.txt. Audio, occlusion, angle/distance curves and alternate throw remain unaccepted.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Umbra Reconnaissance",
+      "item": "Recon Wing",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Umbra Reconnaissance",
+      "item": "Pulsefinder",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Umbra Reconnaissance",
+      "item": "Glare Burst",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Vector Dynamics",
+      "item": "Dual Amp",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Vector Dynamics",
+      "item": "Vector Wall",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Vector Dynamics",
+      "item": "Nano Sphere",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Morrgen United",
+      "item": "Smoke Shift",
+      "status": "Partial",
+      "evidence": "Normal smoke visibility and 14-second lifetime verified; alternate puck interaction incomplete.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Morrgen United",
+      "item": "Meltdown",
+      "status": "Partial",
+      "evidence": "Original acid actor, particles and seven-second lifetime verified. v44 real floor throw applied 12 damage per 0.5-second tick through original armor/health, then the original death/respawn graph. logs/acid-damage-avatarhook-v44a.txt. Alternate throw, player/ally rules and broader surfaces unverified.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Morrgen United",
+      "item": "Hidden Grasp",
+      "status": "In progress",
+      "evidence": "Original placement state reached; placement and enemy trigger not accepted.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Ryker Industries",
+      "item": "Wave Scan",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Ryker Industries",
+      "item": "Hull Mine",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Ryker Industries",
+      "item": "Arc Sentry",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Muu Robotics",
+      "item": "Patches",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Muu Robotics",
+      "item": "Dazzler",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Muu Robotics",
+      "item": "Hyper Dome",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Monark Tactical",
+      "item": "Forcefield",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Monark Tactical",
+      "item": "Prepared Wall",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Monark Tactical",
+      "item": "Siphon Wave",
+      "status": "Unverified",
+      "evidence": "Original equipment class loaded; presence is not gameplay acceptance.",
+      "acceptance": "Equip/throw/place, cancel, charge/refill, own/ally/enemy rules, collision, damage/status effect, visuals/audio, duration, cleanup, both bodies and reentry."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Accessibility Modifiers",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "General",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Language",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / General",
+      "item": "General",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Weapon Handling // Aim Down Sights",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Minimap",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Other",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Streaming & Privacy",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Miscellaneous",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Reset Data",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Aim Down Sights // Center Dot",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Hipfire // General",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Hipfire // Inner Lines",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Hipfire // Outer Lines",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Sniper // General",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "General",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Quality",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "NVIDIA Reflex Low Latency",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "NVIDIA DLSS",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "General",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Voice Chat Device Settings",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Team Voice Chat Settings",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Party Voice Chat Settings",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Duality",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Movement",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Weapons",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Equipment",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Voice Chat",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "General",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Stats",
+      "item": "Performance",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Stats",
+      "item": "Input Latency",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Stats",
+      "item": "Network",
+      "status": "Unverified",
+      "evidence": "Instantiated original Header in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Header layout, localization, scaling and keyboard navigation."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Duality Swap",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Equip Duality Puck",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Forward",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Backward",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Right",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Left",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Jump",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Vault/Mantle",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Crouch (Hold)",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Crouch (Toggle)",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Walk (Hold)",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Walk (Toggle)",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Sprint (Hold)",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Sprint (Toggle)",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Aim Down Sights (Hold)",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Aim Down Sights (Toggle)",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Fire Weapon",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Cycle to Previous Weapon",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Cycle to Next Weapon",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Primary Weapon",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Sidearm",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Melee",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "ZEUS",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Last Used Weapon",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Toggle Optical Zoom",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Reload",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Drop ZEUS",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Inspect Weapon",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Primary Equipment",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Secondary Equipment",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Tertiary Equipment",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Push To Talk (Team)",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Push To Talk (Party)",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Scoreboard",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Ping",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Interact",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Spray",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Fullscreen Map",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Buy Menu",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Help Menu",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Chat Command",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Chat Whisper",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Chat",
+      "status": "Unverified",
+      "evidence": "Instantiated original Keybinding in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Keybindings",
+      "item": "Keybindings",
+      "status": "Unverified",
+      "evidence": "Instantiated original KeybindingsListing in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Apply Settings?",
+      "status": "Unverified",
+      "evidence": "Instantiated original Confirm in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Language",
+      "status": "Unverified",
+      "evidence": "Instantiated original List in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Subtitle Size",
+      "status": "Unverified",
+      "evidence": "Instantiated original List in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Subtitle Names",
+      "status": "Unverified",
+      "evidence": "Instantiated original List in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Display Mode",
+      "status": "Unverified",
+      "evidence": "Instantiated original List in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Resolution",
+      "status": "Unverified",
+      "evidence": "Instantiated original List in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Audio Output Configuration",
+      "status": "Partial",
+      "evidence": "Saved preference was valid but active configuration unset. Reconnected original setter; active tag and Platform Default label now agree, including a clean restart. Other choices/mixing unverified.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Microphone Input Device",
+      "status": "Unverified",
+      "evidence": "Instantiated original List in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Output Device",
+      "status": "Unverified",
+      "evidence": "Instantiated original List in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Credits",
+      "status": "Unverified",
+      "evidence": "Instantiated original Button in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "EULA",
+      "status": "Unverified",
+      "evidence": "Instantiated original Button in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Reset All Settings Data",
+      "status": "Unverified",
+      "evidence": "Instantiated original Button in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Colorblind Filter Strength",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Subtitle Background Opacity",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Mouse Sensitivity",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "ADS Mouse Sensitivity Multiplier",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "ADS Tracer Intensity",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Minimap Size",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Minimap Scale",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "High Contrast Background Opacity",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "ADS Opacity",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "ADS Thickness",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "ADS Outline Opacity",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "ADS Outline Thickness",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Outline Thickness",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Center Dot Opacity",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Center Dot Thickness",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Center Dot Outline Opacity",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Center Dot Outline Thickness",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Inner Line Opacity",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Inner Line Length",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Inner Line Thickness",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Inner Line Offset",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Outer Line Opacity",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Outer Line Length",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Outer Line Thickness",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Outer Line Offset",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Sniper Dot Opacity",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Sniper Dot Thickness",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Sniper Dot Outline Opacity",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Sniper Dot Outline Thickness",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Brightness",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Contrast",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Maximum Frame Rate",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Render Scaling",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Master Volume",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "SFX Volume",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Music Volume",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Announcer Voice Over Volume",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "In-Game Voice Over Volume",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Microphone Input Volume",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Output Volume",
+      "status": "Unverified",
+      "evidence": "Instantiated original Slider in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Colorblind Filter",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "ADS Recoil View Behavior",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "ADS Tracer Display",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Network Buffering",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Ultra Wide Mode",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Textures",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Effects",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Post-Processing",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Anti-aliasing",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Reflex Enabled",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Super Resolution Mode",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Gameplay VO Chatter",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Voice Chat Channel",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Stats",
+      "item": "FPS",
+      "status": "Partial",
+      "evidence": "UI toggled Hide \u2192 Graph \u2192 Text; live FPS text appeared. Text survived screen reopening and a full v45c restart. Restored the original Hide preference. logs/settings-persistence-after-v45c.txt; logs/settings-persistence-restored-v45c.txt.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Stats",
+      "item": "Client Frame Time",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Stats",
+      "item": "CPU (Game) Time",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Stats",
+      "item": "CPU (Render) Time",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Stats",
+      "item": "GPU Render Time",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Stats",
+      "item": "Game to Render Latency",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Stats",
+      "item": "Pending Input Packets",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Stats",
+      "item": "Throttled Actors",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Stats",
+      "item": "Ping",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Stats",
+      "item": "Input Packet Loss",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Stats",
+      "item": "State Packet Loss",
+      "status": "Unverified",
+      "evidence": "Instantiated original Ticker in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Subtitles Preset",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Motion Sickness Prevention",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Tap vs. Hold Behaviors",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Blood Effects",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Swap Camera Effect",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Damage Camera Effect",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Team Line of Sight Lasers",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Subtitles",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Invert Y Axis",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "4K/8K Polling Mouse Support",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Optic Hit Confirm",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Left-Handed Viewmodel",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Minimap Rotation",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Center Minimap on Player",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Minimap Shape",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Minimap Background",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Snap Minimap to Scoreboard",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Export Network Timings",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Only Allow Party Invites from Friends",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Crossplay",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Streamer Mode",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Hide Lobby Code",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Anonymous Mode",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Anonymize Player Names",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Disable Incoming Voice Chat",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / General",
+      "item": "Disable Incoming Text Chat",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "ADS Outline",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Outlines",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Center Dot",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Copy ADS Center Dot Settings",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Center Dot Outline",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Show Firing Accuracy",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Show Movement Accuracy",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Show Firing Accuracy",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Show Movement Accuracy",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Center Dot Outline",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "Frame Rate Limit",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "V-Sync",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Graphics",
+      "item": "DLSS Enabled",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Text Chat Sound Effects",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Team Voice Chat",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Team Voice Chat Activation",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Party Voice Chat",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Party Voice Chat Activation",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Party Voice During Custom Match",
+      "status": "Unverified",
+      "evidence": "Instantiated original Toggle in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Team Voice Chat Key",
+      "status": "Unverified",
+      "evidence": "Instantiated original KeybindingHint in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Audio",
+      "item": "Party Voice Chat Key",
+      "status": "Unverified",
+      "evidence": "Instantiated original KeybindingHint in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Accessibility",
+      "item": "Enemy Outline Color",
+      "status": "Unverified",
+      "evidence": "Instantiated original TextList in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "ADS Color",
+      "status": "Unverified",
+      "evidence": "Instantiated original TextList in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Color",
+      "status": "Unverified",
+      "evidence": "Instantiated original TextList in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Settings / Crosshair",
+      "item": "Color",
+      "status": "Unverified",
+      "evidence": "Instantiated original TextList in the active v44 settings screen; presence is not behavior acceptance.",
+      "acceptance": "Edit; apply/cancel; save/restart; reset; input focus; UI/range consistency. Restore user preference after tests."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Gamepad",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Button Layout",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Gamepad Glyph",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Controller Vibration",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Look Speed",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Custom Look Speed",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Yaw Speed",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Look Accel Bonus Speed",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Vertical Look Scale",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Tuning",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "ADS Aim Sensitivity",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Controller Walk Run Threshold",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Invert Y Axis",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "End Walk Upon Firing",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Look DeadZone",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Move DeadZone",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Aim Assist",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Look Acceleration",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Response Curve",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Response Curve Arc",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Response Curve Slope",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / Gamepad",
+      "item": "Response Curve Blend",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / General",
+      "item": "Crosshair",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    },
+    {
+      "group": "Conditional settings / General",
+      "item": "Crosshair Style",
+      "status": "Unverified",
+      "evidence": "Registered in preserved source; not instantiated in this keyboard/mouse screen.",
+      "acceptance": "Verify on supported device/context; visibility conditions, functionality and persistence."
+    }
+  ],
+  "settingsSourceEntries": [
+    {
+      "category": "Accessibility",
+      "id": "Accessibility Modifiers",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "LaunchSubtitles",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "General",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "Colorblind Filter",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "Colorblind Filter Strength",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "Blood Effects",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "Comfort Swap",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "Damage Camera Effect",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "Team Line of Sight Lasers",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "OutlineColor",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "Language",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "Subtitle",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "SubtitleOpacity",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "SubtitleTextSize",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "SubtitleNameDisplay",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "Launch Motion Sickness Prevention",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Accessibility",
+      "id": "Launch Tap Hold",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AccessibilitySettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "General",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Master Volume",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "SFX Volume",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Music Volume",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "VO Volume",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "In Game Voice Over Volume",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Audio Output Configuration",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Text Chat Sound Effects",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Verbose VO",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Voice Chat Device Settings",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Voice Microphone Device",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Voice Microphone Volume",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Voice Output Device",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Voice Output Volume",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Console Voice Chat",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Team Voice Chat",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Team Voice Chat Activation",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Team Voice Chat Key: ",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Party Voice Chat",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Party Voice Chat Activation",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Party Voice Chat Key: ",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Audio",
+      "id": "Party Voice Chat During Games",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/AudioSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "ADSGeneral",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "ADSColor",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "ADSOpacity",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "ADSThickness",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "ADSOutline",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "ADSOutlineOpacity",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "ADSOutlineThickness",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "HipfireGeneral",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Outlines",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Thickness",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "CenterDotUseADSSettings",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "CenterDotOutline",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "CenterDotOutlineOpacity",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "CenterDotOutlineThickness",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Inner Lines",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Inner Line Opacity",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Inner Line Length",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Inner Line Thickness",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Inner Line Offset",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Inner Show Firing Accuracy",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Inner Show Movement Accuracy",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Outer Lines",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Outer Line Opacity",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Outer Line Length",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Outer Line Thickness",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Outer Line Offset",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Outer Show Firing Accuracy",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "Outer Show Movement Accuracy",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "SniperGeneral",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "SniperColor",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "SniperDotOpacity",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "SniperDotThickness",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "SniperDotOutline",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "SniperDotOutlineOpacity",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Crosshair",
+      "id": "SniperDotOutlineThickness",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/CrosshairSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Gamepad",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Button Layout",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Gamepad Glyph",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Controller Vibration",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Look Speed",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Custom Look Speed",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Yaw Speed",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Look Accel Bonus Speed",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Vertical Look Scale",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Tuning",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "ADS Aim Sensitivity",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Controller Walk Run Threshold",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Invert Y Axis",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "End Walk Upon Firing",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Look DeadZone",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Move DeadZone",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Aim Assist",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Look Acceleration",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Response Curve",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Response Curve Arc",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Response Curve Slope",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "Gamepad",
+      "id": "Response Curve Blend",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GamepadSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "General",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Mouse Sensitivity",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "ADS Mouse Sensitivity Multiplier",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Invert Y Axis",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "UseRawInputBuffer",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "AimDownSights",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Sync ADS",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "ADS Tracer Ratio",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "ADS Tracer Intensity",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "ADS Optic Intensity",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Left-Handed Viewmodel",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Minimap",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Minimap Rotation",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Center Minimap on Player",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Minimap Size",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Minimap Scale",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Minimap Shape",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Minimap Background",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Minimap Opacity",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Snap Minimap to Scoreboard",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Crosshair",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Crosshair Style",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Other",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "NetworkBuffering",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Export Network Timings",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "OnlyAllowInvitesFromFriends",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Enable CrossPlay",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Streaming & Privacy",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Streamer Mode Enabled",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Hide Lobby Code",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Anonymous Mode",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Anonymize Player Names",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Disable Incoming Voice Chat",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Disable Incoming Text Chat",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Settings Miscellaneous Section",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Settings Show Credits",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Settings Show EULA",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "Settings Reset Data Section",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "General",
+      "id": "ResetSettingsData",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GeneralSettingsConfig.ts"
+    },
+    {
+      "category": "Graphics",
+      "id": "General",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GraphicsSettingsConfig.ts"
+    },
+    {
+      "category": "Graphics",
+      "id": "Display Mode",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GraphicsSettingsConfig.ts"
+    },
+    {
+      "category": "Graphics",
+      "id": "Resolution",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GraphicsSettingsConfig.ts"
+    },
+    {
+      "category": "Graphics",
+      "id": "Apply Settings?",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GraphicsSettingsConfig.ts"
+    },
+    {
+      "category": "Graphics",
+      "id": "Ultra Wide Mode",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GraphicsSettingsConfig.ts"
+    },
+    {
+      "category": "Graphics",
+      "id": "Brightness",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GraphicsSettingsConfig.ts"
+    },
+    {
+      "category": "Graphics",
+      "id": "Contrast",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GraphicsSettingsConfig.ts"
+    },
+    {
+      "category": "Graphics",
+      "id": "FrameRateLimitToggle",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GraphicsSettingsConfig.ts"
+    },
+    {
+      "category": "Graphics",
+      "id": "Quality",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GraphicsSettingsConfig.ts"
+    },
+    {
+      "category": "Graphics",
+      "id": "Antialiasing",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GraphicsSettingsConfig.ts"
+    },
+    {
+      "category": "Graphics",
+      "id": "Reflex",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GraphicsSettingsConfig.ts"
+    },
+    {
+      "category": "Graphics",
+      "id": "ReflexEnabled",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GraphicsSettingsConfig.ts"
+    },
+    {
+      "category": "Graphics",
+      "id": "DLSS",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GraphicsSettingsConfig.ts"
+    },
+    {
+      "category": "Graphics",
+      "id": "DLSSEnabled",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GraphicsSettingsConfig.ts"
+    },
+    {
+      "category": "Graphics",
+      "id": "DLSSQuality",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/GraphicsSettingsConfig.ts"
+    },
+    {
+      "category": "Keybindings",
+      "id": "Keybindings",
+      "status": "Unverified",
+      "source": "../../../../../../Spectre/ScriptSource/UI/Menus/Settings/Configs/KeybindingsSettingsConfig.ts"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+downloads/
+runtime/
+logs/
+upstream/
+bin/
+obj/
+__pycache__/

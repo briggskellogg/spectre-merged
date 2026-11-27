@@ -1,0 +1,30 @@
+{
+  "status": "Offline ownership core and client-tool wrappers only. No original-input executor, live voice session or microphone connection is installed.",
+  "provider": "ElevenLabs",
+  "sources": [
+    "https://elevenlabs.io/docs/eleven-agents/customization/tools/client-tools",
+    "https://elevenlabs.io/docs/eleven-agents/customization/events/client-to-server-events"
+  ],
+  "architecture": "One voice agent; the human owns the original possessed avatar, and the agent owns the other living avatar. Body identity comes only from the game host.",
+  "tools": [
+    {"name":"get_clone_state","waitForResponse":true,"parameters":{},"purpose":"Read current session, ownership epoch, human/agent body, readiness and actually implemented capabilities."},
+    {"name":"command_clone","waitForResponse":true,"required":["id","sessionId","epoch","action"],"optional":["payload","durationMs"],"purpose":"Execute one bounded supported original action on the inactive clone. Get fresh state after a swap or rejection. Never choose an avatar ID."},
+    {"name":"stop_clone","waitForResponse":true,"parameters":{},"purpose":"Cancel the current action and release agent inputs while leaving voice connected."}
+  ],
+  "hostRequirements": [
+    "Call beginSession with a fresh identity after every range/world incarnation; setConnected only from the real voice lifecycle.",
+    "Supply immutable, monotonically revised snapshots from actual original game ownership. Do not accept these snapshots from a model or remote client.",
+    "Set handoffPending before original possession changes and release agent inputs; wait for original possession confirmation before assigning the other body.",
+    "Stop on death, menu/load, disconnect, unknown avatar state or any failure to release inputs.",
+    "The executor must recheck lease.isCurrent immediately before EVERY original input write, including deferred callbacks, and honor AbortSignal and expiry.",
+    "release must synchronously clear only agent-owned held inputs and return true. No OS keyboard injection, global input reset, teleport movement or fabricated damage.",
+    "Capabilities must list only implemented original actions. Navigation requires real collision-aware movement; a named destination is not permission to teleport.",
+    "Report completed, failed or cancelled outcomes truthfully. A tool acceptance or issued movement request is not proof of arrival or success.",
+    "Do not put API secrets in game scripts or the client. Configure authentication and microphone access during a later user-authorized voice setup.",
+    "Use contextual updates for compact ownership/readiness changes; do not stream unrelated screen, account or desktop information.",
+    "The 4096-command session cap fails closed and requires a fresh host session; it avoids unbounded replay-ID memory growth."
+  ],
+  "testCoverage": ["human/agent exclusivity", "swap cancellation and late results", "death/loading", "stale snapshots and commands", "disconnect/world changes", "deadline expiry", "invalid inputs", "missing capability", "failed release", "duplicate command", "voice stop and next command readiness"],
+  "inputRoutingBlocker": "Existing UMTInputBlueprintFunctionLibrary tests target the player's controller and therefore its active possessed body. They are not an inactive-clone input executor. The two original avatars share a player identity; independent clone input must be recovered or extended at the original per-avatar input boundary, without stealing the human controller or changing avatar ownership.",
+  "notYetImplemented": ["original-input executor for the inactive avatar", "collision-aware command navigation", "live original possession event binding", "ElevenLabs session/authentication/microphone", "voice latency and user playtest"]
+}

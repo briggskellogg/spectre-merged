@@ -1,0 +1,1 @@
+(function(){if(typeof GWorld==='undefined')return 'Aux';try{const s=ASpectreMatchGameSession.GetDefaultObject();s.NumSecondsToWaitForFirstPlayer=86400;return JSON.stringify({firstPlayerTimeout:s.NumSecondsToWaitForFirstPlayer});}catch(e){return String(e);}})();

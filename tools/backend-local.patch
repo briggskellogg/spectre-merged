@@ -1,0 +1,58 @@
+diff --git a/BackendServer/Program.cs b/BackendServer/Program.cs
+index e1da0c0..68cd89c 100644
+--- a/BackendServer/Program.cs
++++ b/BackendServer/Program.cs
+@@ -10,7 +10,8 @@ using Serilog;
+ using Serilog.Sinks.SystemConsole.Themes;
+ using System.Net.WebSockets;
+ 
+-string AppDataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
++string LogDirectory = Environment.GetEnvironmentVariable("SPECTRE_LOG_DIR")
++    ?? Path.Combine(AppContext.BaseDirectory, "logs");
+ 
+ Log.Logger = new LoggerConfiguration()
+     .MinimumLevel.Debug()
+@@ -19,7 +20,7 @@ Log.Logger = new LoggerConfiguration()
+     outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj}{NewLine}{Exception}"
+     )
+     .WriteTo.File(
+-        path: Path.Combine(AppDataDirectory, "/logs/pragmabackend-log.txt"),
++        path: Path.Combine(LogDirectory, "pragmabackend-log.txt"),
+         rollingInterval: RollingInterval.Day,
+         shared: true,
+         flushToDiskInterval: TimeSpan.FromSeconds(1),
+@@ -84,4 +85,4 @@ finally
+ {
+     Log.Information("Shutting down...");
+     Log.CloseAndFlush();
+-}
+\ No newline at end of file
++}
+diff --git a/Model/Persistence/PostgresDatabase.cs b/Model/Persistence/PostgresDatabase.cs
+index 61181c6..e02a3ba 100644
+--- a/Model/Persistence/PostgresDatabase.cs
++++ b/Model/Persistence/PostgresDatabase.cs
+@@ -21,7 +21,7 @@ public class PostgresDatabase : IAsyncDisposable, IDisposable
+         int port = int.Parse(config["DB_PORT"] ?? "5432");
+         string user = config["DB_USERNAME"] ?? throw new InvalidDataException("No username for db provided");
+         string password = config["DB_PASSWORD"] ?? throw new InvalidDataException("No password for db provided");
+-        _ = config["DB_DATABASE"] ?? throw new InvalidDataException("No db name provided");
++        string database = config["DB_DATABASE"] ?? throw new InvalidDataException("No db name provided");
+         this.config = config;
+         PreloadCommandTextCache();
+ 
+@@ -31,6 +31,7 @@ public class PostgresDatabase : IAsyncDisposable, IDisposable
+             Port = port,
+             Username = user,
+             Password = password,
++            Database = database,
+             Pooling = true,
+             IncludeErrorDetail = config["SENSITIVE_LOGGING"] == "true"
+         };
+@@ -238,4 +239,4 @@ public class PostgresDatabase : IAsyncDisposable, IDisposable
+     {
+         return config;
+     }
+-}
+\ No newline at end of file
++}
