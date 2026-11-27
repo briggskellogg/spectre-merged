@@ -48,6 +48,18 @@
   const listen=(name,owner,make)=>{try{const d=owner[name];const h=d.Add(make);handles.push(()=>d.Remove(h));}catch(e){note(t.errors,name+': '+e);}};
   listen('DidDamage',ps,(owned,victim,info)=>{let s;try{s=JSON.stringify(info);}catch(e){s=String(e);}note(t.events,{at:at(),type:'DidDamage',victim:String(victim).slice(0,60),info:String(s).slice(0,400)});});
   listen('EventReceived',ps,(tag,payload)=>{let name;try{name=String(tag.TagName);}catch(e){name=String(tag);}note(t.events,{at:at(),type:'Event',tag:name.slice(0,80)});});
+  // How far the game's own damage handling gets on the target: each of these is
+  // an original delegate the game's script itself listens to.
+  if(dummy){
+   const seen=name=>()=>note(t.events,{at:at(),type:name});
+   try{
+    const health=dummy.HealthComponent;
+    listen('OnHandlePointDamage',health,seen('Target.OnHandlePointDamage'));
+    listen('OnHandleOutOfHealth',health,seen('Target.OnHandleOutOfHealth'));
+   }catch(e){note(t.errors,'HealthComponent: '+e);}
+   listen('OnTakeAnyDamage',dummy,seen('Target.OnTakeAnyDamage'));
+   listen('OnPawnDeath',dummy,seen('Target.OnPawnDeath'));
+  }
   const ctrl=()=>{const r=pc.K2_GetPawn().GetControlRotation();return [norm(r.Pitch),norm(r.Yaw)];};
   const start=ctrl();let base=null,last='';
   const moved=(a,b,limit)=>Math.abs(a[0]-b[0])>limit||Math.abs(norm(a[1]-b[1]))>limit;
