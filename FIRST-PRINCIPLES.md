@@ -76,6 +76,37 @@ Known limits of v51: the loading screen is not forced to stay up. The setup inst
 
 **Next.** A live run of v51 (start, enter Practice, move, fire, leave, re-enter), then the recoil and audio harness from step 3, using the census to choose which gates to read first.
 
+## The goal, restated by the user (November 26, 2026)
+
+In their words: "pay mind to the physics, menus, sounds, everything. Ultimate goal is a 3v3 setting where you can have 3 pucks, 1 red (omega), 1 blue (beta), and one yellow (alpha) and you can switch between 2 (because if you are using 1 character you cant use their puck) and its ready to go to have me on a map by myself commanding these guys around and tossing pucks and all it needs is an elevenagent or something baked in. You worry just about the recreation and getting it ready for something to be plugged in."
+
+So the end state is one player on a map with three characters, Alpha (yellow), Beta (blue) and Omega (red): they play one, hold the other two's pucks, and can switch into either. The work in scope is the faithful recreation and a plain command socket for an agent that drives the characters not being played. The agent itself is out of scope. This promotes the three-character idea that section 11 of the vision brief had filed as an optional branch.
+
+One design lead for it, read from the script and not yet tried: the number of bodies per player is a game-mode parameter (`MaxAvatarsPerPlayer`, `InitialAvatarsPerPlayer`, `SpawnAvatarsForPlayer(player, count)`), the player state keeps its bodies in an array, and switching asks for the "next uncontrolled" body. A third body may therefore be obtainable through the game's own rules instead of the retired prototype's separate controllers. What the original does not have is a choice of which teammate a puck is for; that part is new design.
+
+## Second working session (November 26, late): what was learned and what went wrong
+
+**Live runs of v51.** Setup ran in-game in 343 to 359 ms on three sessions. Three sessions ended with the game process gone and no record of why (no Windows crash event, no dump): once about four seconds after returning to the menu, twice during or just after my diagnostic probes. The project's earlier notes record the same kind of silent exit coinciding with diagnostic scripts. Nothing recorded how the process ended, so the cause is not known.
+
+**My errors, recorded so they are not repeated.** The player uses any game window that is open. Twice my probes acted on their live play: one pressed and held their trigger and dropped their aim; a later one snapped their view and ran a 15-second scripted walk while only the trigger was guarded. I also told them hit feedback was missing because a server call was being dropped before measuring; the range turned out not to use that call (`IsGameClientAuthoritative()` is false there). Rules adopted: no diagnostic ever runs in a session the player can touch; my own runs use `tools/run-hands-off-session.ps1` (off-screen, unfocused, titled as an automated test, self-closing); builds I have not seen run are staged, not put on the desktop shortcut; nothing is stated as a cause until it is measured.
+
+**Measured or read from code.**
+
+- Aim-down-sights: one aim-in from the player's own session was captured. The field of view blended from 103 to 95.5 over about 200 ms, while 77% of the sight's travel on screen happened in a single frame, about 60 ms after the zoom finished. The aim logic is a script state machine (`UWeaponADS_SM`) that advances the weapon's view-state aim progress every input sub-step. The pawn exposes two fractions: an eased one read from the view-state component (+0x1b4, used by `GetADSFrac`) and the state holder's progress (+0x110 of the holder at view-state +0xe8, or of its copy at +0x38, chosen by the holder's authority flags and its group's flag; routine 0x34580a0). Which of these the sight alignment follows, and whether the copy is stale on this configuration, is the open question the next unattended run answers.
+- Hits: no native code calls the weapon's damage function for guns (every call site was enumerated; only the script-callable wrapper reaches it). The bridge calls it directly for the range dummy class. During one recording the dummy was killed and the shooter's "did damage" delegate never fired, which is what the game's hit-marker sounds listen to. The outgoing and incoming damage functions on the avatar state only keep round statistics. Where the game's damage handling stops on the target is not yet known.
+- Recoil: the only clean data is still the v50 pistol recording (0.37 degree view kick per spaced shot, direction matching the authored first shot). The setting labelled "Sync ADS" in the menu is what the code calls recoil behaviour; the player's value 2 is its default, "Center".
+- Engine behaviour confirmed in the image: `AActor::GetFunctionCallspace` (0x55e02e0) absorbs a server function called on an actor whose role is below authority in a standalone world. The pawn class has exactly one server function, `ServerSetWalking`, so the walk toggle's server call is dropped on this configuration. The controller has 26.
+- Names: reflected names are hashed in the image, with the original name's length kept in the first 17 bits of the encoded form. The November 3 live dumps hold 546 function objects; `tools/build-symbol-map.py` decodes them (entry point at +0x108 XOR 0xb7af68eb3ba6ff9c) into `runtime/offline-restoration/symbol-map.json`. Length plus parameter size identifies script-visible functions (confirmed for `IsAlive` against a runtime error message). 97 of the 546 entry points are jumps through a table that only exists at run time.
+
+**Built, staged, not run in the game.**
+
+- v52: flight recorder (`tools/LocalBlackBox.h`, decoded by `tools/read-blackbox.py`): heartbeats, what the bridge was doing, recent exceptions, per-frame pacing with a hitch list; survives a killed process. The launcher now records the game's exit code in `logs/session-ends.txt`.
+- v53: v52 plus three diagnostics that run only on command: `symbols` (name to code table for every function, following the run-time jump table), `aimstate` (the view-state holder's flags and both aim-progress values for each body), `servercalls` (log-only census of server calls the engine absorbs from the local controller and bodies).
+- Probes record the three aim fractions, the sight offset, the three weapon-aim offsets, the target's own damage delegates and a movement profile. `tools/tests/feel-probe-dry-run.cjs` checks the probe's logic offline, including that nothing is sent and the view is not touched when a player is present.
+- The desktop shortcut still opens v51. This departs on purpose from "always the newest completed build" until a newer build has been seen to run.
+
+**Next, when the player allows the game to be opened.** One unattended run of v53 (`run-hands-off-session.ps1 -BuildVersion 53`), about six minutes, then fixes chosen from what it shows, each verified the same way before promotion.
+
 ## Open decisions
 
 - Whether a build must pass an automated start, fire and leave check before it becomes the shortcut's target. Your standing rule is "newest completed build"; this would tighten what "completed" means.

@@ -271,6 +271,8 @@ Local match completion is the target before online service expansion. Multiplaye
 
 ## 11. Preserve the earlier colored-puck concept as an optional branch
 
+> **Update, November 26, 2026.** The user has since named this concept as the project's ultimate goal: one player on a map with three characters, Alpha (yellow), Beta (blue) and Omega (red), holding the other two's pucks and switching between them, with a socket for an agent to drive the characters not being played. The agent itself is out of scope. Their exact words and what follows from them are recorded in FIRST-PRINCIPLES.md. The text below is kept as written on November 15.
+
 An earlier Spectre Merged idea involved directly cycling among three allied characters identified as yellow, red, and blue. Each character would carry pucks corresponding to the other two teammates and could throw a selected puck to reposition the corresponding teammate.
 
 That concept remains part of the creative history and a possible future mode. It is separate from the current original two-body restoration and voice-clone milestone.
