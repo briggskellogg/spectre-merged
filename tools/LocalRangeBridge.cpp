@@ -466,6 +466,8 @@ static void command(const char* text){
     // Unattended diagnostics that need no object scan.
     if(strstr(text,":frametrace")){blackBoxDumpFrames(root);log("Frame trace written");return;}
     if(strstr(text,":stacksample")){startStackSampler();log("Stack sampler started");return;}
+    if(const char* dump=strstr(text,":dumpcode ")){dumpNativeCode(dump+10);return;}
+    if(strstr(text,":cuecensus")){commandOk=startCueCensus();return;}
     if(const char* pacing=strstr(text,":pacing ")){commandOk=setLocalFramePacing(strstr(pacing,"client")!=nullptr);return;}
     if(const char* period=strstr(text,":timerperiod ")){
         const int ms=atoi(period+13);

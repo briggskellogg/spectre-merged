@@ -16,6 +16,8 @@
 //   ads      hold aim for the firing window (or for adsHoldMs); adsToggles: N aim in/out cycles
 //   sampleMs sampling interval (default 16; 1 records every rendered frame)
 //   aimDummy point at the range dummy once the stillness check has passed
+//   aimBone  with aimDummy: aim at this socket of the dummy's mesh (e.g. 'head') instead of its chest
+//   watchSounds  note every interface sound the game's script plays (hit markers, kill sounds)
 //   face     {pitch, yaw} to look along before a movement script
 //   script   extra timed inputs: [{at, action, event}] or [{at, axis, value}]
 //   expectViewChange  the inputs themselves change the view (swapping bodies):
@@ -28,7 +30,7 @@
   if(LibJavascript.GetNetMode(GWorld)!==0||LibGameplay.GetCurrentLevelName(GWorld,true)!=='ShootingRange_P'||global.Merged)
    throw Error('Original standalone Practice required');
   if(global.feelProbe&&global.feelProbe.running)throw Error('A feel probe is already running');
-  const cfg=Object.assign({record:'aim',fire:'none',shots:3,gapMs:1500,holdMs:1500,ads:false,adsHoldMs:0,adsToggles:0,aimDummy:false,face:null,script:[],durationMs:8000,sampleMs:16},global.feelProbeConfig||{});
+  const cfg=Object.assign({record:'aim',fire:'none',shots:3,gapMs:1500,holdMs:1500,ads:false,adsHoldMs:0,adsToggles:0,aimDummy:false,aimBone:null,watchSounds:false,face:null,script:[],durationMs:8000,sampleMs:16},global.feelProbeConfig||{});
   if(cfg.durationMs>20000)throw Error('Probe duration is limited to 20 seconds');
   if(!(cfg.sampleMs>=1&&cfg.sampleMs<=100))throw Error('sampleMs must be between 1 and 100');
   for(const step of cfg.script)if(!(step.at>=600))throw Error('Scripted inputs must start at 600 ms or later');
@@ -56,8 +58,27 @@
   // Delivery of the original damage and gameplay-event delegates, read-only.
   const handles=[];
   const listen=(name,owner,make)=>{try{const d=owner[name];const h=d.Add(make);handles.push(()=>d.Remove(h));}catch(e){note(t.errors,name+': '+e);}};
-  listen('DidDamage',ps,(owned,victim,info)=>{let s;try{s=JSON.stringify(info);}catch(e){s=String(e);}note(t.events,{at:at(),type:'DidDamage',victim:String(victim).slice(0,60),info:String(s).slice(0,400)});});
+  // The event's label is deliberately not a name the game reflects: the game's script engine
+  // rewrites such names wherever they appear in script text, string literals included (measured
+  // November 27: a label spelled like the delegate came back as its "^A..." form).
+  listen('DidDamage',ps,(owned,victim,info)=>{let s;try{s=JSON.stringify(info);}catch(e){s=String(e);}note(t.events,{at:at(),type:'hit-told',victim:String(victim).slice(0,60),info:String(s).slice(0,400)});});
   listen('EventReceived',ps,(tag,payload)=>{let name;try{name=String(tag.TagName);}catch(e){name=String(tag);}note(t.events,{at:at(),type:'Event',tag:name.slice(0,80)});});
+  // Interface sounds the game's own script plays while the probe runs. The call is
+  // passed through unchanged; the probe only notes which sound event it was.
+  if(cfg.watchSounds&&typeof LibAudio!=='undefined'&&typeof LibAudio.PlayUISound==='function'){
+   const original=LibAudio.PlayUISound;
+   // A call with no sound event plays nothing; it is noted as 'none', not as a sound.
+   // What the game's call hands back is kept beside it (a number or flag as it is, anything else as text).
+   const watched=function(event){
+    let entry=null;
+    try{entry={at:at(),type:'UISound',event:event?String(event).slice(1,64):'none'};note(t.events,entry);}catch(e){}
+    const result=original.apply(this,arguments);
+    try{if(entry&&result!==undefined)entry.returned=(typeof result==='number'||typeof result==='boolean')?result:String(result).slice(0,48);}catch(e){}
+    return result;
+   };
+   LibAudio.PlayUISound=watched;
+   handles.push(()=>{if(LibAudio.PlayUISound===watched)LibAudio.PlayUISound=original;});
+  }
   // How far the game's own damage handling gets on the target: each of these is
   // an original delegate the game's script itself listens to.
   if(dummy){
@@ -136,6 +157,11 @@
    let look=null;
    if(cfg.aimDummy&&dummy){
     const target=dummy.K2_GetActorLocation(),eye=pc.PlayerCameraManager.K2_GetActorLocation();target.Z+=35;
+    if(cfg.aimBone){
+     // The socket's position is a borrowed engine value: copy the numbers out.
+     try{const s=JSON.parse(JSON.stringify(dummy.Mesh.GetSocketLocation(cfg.aimBone)));target.X=s.X;target.Y=s.Y;target.Z=s.Z+(cfg.aimBone==='head'?5:0);t.aimedAt=cfg.aimBone;}
+     catch(e){note(t.errors,'aimBone: '+e);}
+    }
     const dx=target.X-eye.X,dy=target.Y-eye.Y,dz=target.Z-eye.Z;
     look=FRotator.makeRotator(Math.atan2(dz,Math.hypot(dx,dy))*180/Math.PI,Math.atan2(dy,dx)*180/Math.PI,0);
     t.dummyDistance=Math.round(Math.hypot(dx,dy));

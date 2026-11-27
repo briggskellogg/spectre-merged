@@ -4,11 +4,17 @@
 # target, then up to two strings the step's result must contain. The steps,
 # their order and their success conditions match the step-by-step launcher path
 # kept in start-merged.ps1 for earlier builds.
-function Get-RangeSetupSteps {
+#
+# A build is only the bridge DLL; this list is read from the working folder at
+# every launch. A step added after a build was verified is therefore limited to
+# the builds that passed an unattended run with it, so that an earlier build
+# keeps exactly the list it passed with. Without a version the list is the one
+# builds v51 to v58 use.
+function Get-RangeSetupSteps([int]$BuildVersion = 0) {
     $q = [char]34
     function T([string]$Key, [string]$Value = 'true') { "$q$Key$q" + ':' + $Value }
     $installed = T 'installed'
-    return @(
+    $steps = @(
         @('S','0','mod/candidate/arm-practice-readiness.js',(((T 'installed'),(T 'pending'),(T 'blocked')) -join ',')),
         @('S','0','mod/recovery-status.js',(T 'cleanBaseline')),
         @('C','0','recoverylocal'),
@@ -38,9 +44,23 @@ function Get-RangeSetupSteps {
         @('S','0','mod/candidate/synchronize-practice-audio-state.js',(T 'synchronized')),
         @('S','1','mod/candidate/finish-practice-readiness.js',(T 'ready'))
     )
+    if ($BuildVersion -lt 59) { return $steps }
+    # From v59: the shooter is told about hits and kills. The script stands in for
+    # the two notifications the dedicated server sent; the game's own handlers pick
+    # the sounds. Unattended run 'hits1' of November 27, 2026 passed with the script
+    # installed by the test itself; what the run that installs it through this step
+    # showed is written in FIRST-PRINCIPLES.md, sixth session.
+    $with = New-Object System.Collections.ArrayList
+    foreach ($step in $steps) {
+        [void]$with.Add($step)
+        if ($step[2] -eq 'mod/restore-local-dummy-lifecycle.js') {
+            [void]$with.Add(@('S','0','mod/restore-local-damage-feedback.js',$installed,(T 'hooked')))
+        }
+    }
+    return $with.ToArray()
 }
 
-function Write-RangeSetupManifest([string]$Path) {
-    $lines = foreach ($step in (Get-RangeSetupSteps)) { $step -join "`t" }
+function Write-RangeSetupManifest([string]$Path, [int]$BuildVersion = 0) {
+    $lines = foreach ($step in (Get-RangeSetupSteps $BuildVersion)) { $step -join "`t" }
     [IO.File]::WriteAllText($Path, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
 }

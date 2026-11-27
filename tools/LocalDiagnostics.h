@@ -17,6 +17,19 @@
 //             presentation (RVA 0x34580a0) returns the holder's own value when
 //             +0x31 or +0x32 is set or its group has +0xb9, and otherwise the
 //             value in the copy at +0x38.
+// `cuecensus` Logs the next 48 cue requests that come from applied effects and the
+//             next 96 cues handed to their presentation (see the note at the code).
+// `dumpcode`  `dumpcode <rva>[:<bytes>][,<rva>[:<bytes>]...]` (hexadecimal). Writes
+//             logs/code-<rva>.txt for each: the bytes of the function that starts
+//             at that image offset. 533 of the client's reflected functions, and
+//             many others (ClientNotifyDidDamage's handler among them), are only
+//             a jump through the runtime table to a body the client places
+//             outside its image at start-up, so the saved image cannot show them.
+//             This follows such jumps and copies the body from where it lives.
+//             An entry may also be `@<object name prefix>+<slot>`: the function in
+//             that slot of the function table of the first live object so named
+//             (for handlers whose class table cannot be told apart in the saved image).
+//             Read it with tools/read-code-dump.py. Nothing is written to the game.
 static const uint64_t NativeEntryKey=0xb7af68eb3ba6ff9cull;
 static bool insideImage(uintptr_t address){
  const auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(base);
@@ -75,6 +88,134 @@ static void dumpNativeSymbols(){
  }
  fclose(out);
  log("Native symbol table written functions=%u runtimeJumps=%u targetsOutsideImage=%u",written,jumps,outside);
+}
+static void dumpNativeCodeAt(unsigned long long rva,unsigned long long length){
+ const auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(base);
+ const auto nt=reinterpret_cast<IMAGE_NT_HEADERS64*>(base+dos->e_lfanew);
+ if(!rva||rva>=nt->OptionalHeader.SizeOfImage){log("Code dump refused: %llx is not inside the image",rva);return;}
+ if(!length)length=0x300;
+ if(length>0x4000)length=0x4000;
+ uintptr_t target=base+static_cast<uintptr_t>(rva);unsigned hops=0;
+ for(;hops<4;hops++){const uintptr_t next=followRuntimeJump(target);if(!next||next==target)break;target=next;}
+ char path[MAX_PATH];snprintf(path,sizeof(path),"%slogs/code-%llx.txt",root,rva);
+ FILE* out=fopen(path,"w");if(!out){log("Code dump %llx: the output file could not be opened",rva);return;}
+ fprintf(out,"entry=%llx target=%llx base=%llx size=%lx hops=%u\n",rva,static_cast<unsigned long long>(target),
+  static_cast<unsigned long long>(base),nt->OptionalHeader.SizeOfImage,hops);
+ unsigned copied=0;
+ // Byte by byte under a guard, so a body that ends at an unreadable page still yields what precedes it.
+ for(;copied<length;copied++){
+  unsigned char value=0;
+  __try{value=*reinterpret_cast<const unsigned char*>(target+copied);}__except(EXCEPTION_EXECUTE_HANDLER){break;}
+  fprintf(out,"%02x",value);
+ }
+ fprintf(out,"\n");fclose(out);
+ log("Code dump entry=%llx target=%s%llx hops=%u bytes=%u",rva,insideImage(target)?"game+":"",
+  static_cast<unsigned long long>(insideImage(target)?target-base:target),hops,copied);
+}
+static uintptr_t firstObjectNamed(const char* prefix,size_t length){
+ for(unsigned i=0,n=objectCount();i<n;i++){
+  __try{
+   const uintptr_t o=objectAt(i);if(!o||*reinterpret_cast<unsigned*>(o+8)!=i)continue;
+   char name[160]={};
+   if(safeName(o,name,sizeof(name))&&!strncmp(name,prefix,length))return o;
+  }__except(EXCEPTION_EXECUTE_HANDLER){}
+ }
+ return 0;
+}
+static unsigned long long tableSlotRva(const char* prefix,size_t length,unsigned long long slot){
+ if(!length||length>120||slot>0x2000||(slot&7))return 0;
+ const uintptr_t object=firstObjectNamed(prefix,length);
+ if(!object){log("Code dump: no live object named %.*s...",static_cast<int>(length),prefix);return 0;}
+ uintptr_t entry=0;
+ __try{entry=*reinterpret_cast<uintptr_t*>(*reinterpret_cast<uintptr_t*>(object)+static_cast<uintptr_t>(slot));}__except(EXCEPTION_EXECUTE_HANDLER){entry=0;}
+ if(!insideImage(entry)){log("Code dump: %.*s slot %llx does not point into the image",static_cast<int>(length),prefix,slot);return 0;}
+ log("Code dump: %.*s slot %llx is game+%llx",static_cast<int>(length),prefix,slot,static_cast<unsigned long long>(entry-base));
+ return entry-base;
+}
+static void dumpNativeCode(const char* list){
+ unsigned done=0;
+ while(list&&*list&&done<24){
+  char* end=nullptr;
+  unsigned long long rva=0;
+  if(*list=='@'){
+   const char* plus=strchr(list,'+');
+   if(!plus)break;
+   const unsigned long long slot=strtoull(plus+1,&end,16);
+   if(end==plus+1)break;
+   rva=tableSlotRva(list+1,static_cast<size_t>(plus-list-1),slot);
+  }else rva=strtoull(list,&end,16);
+  if(end==list)break;
+  unsigned long long length=0;
+  if(*end==':'){const char* from=end+1;length=strtoull(from,&end,16);if(end==from)break;}
+  if(rva){dumpNativeCodeAt(rva,length);done++;}
+  if(*end!=',')break;
+  list=end+1;
+ }
+ log("Code dumps written=%u",done);
+}
+// Diagnostic, on command only (`cuecensus`): what the game asks its cue manager to
+// show when an effect is applied, and what the manager is then asked to play.
+// The manager's routine for cues that come from an applied effect (table slot
+// 0x280, image+0x24a4940: effect definition at spec+0, its cue list at
+// definition+0x478 with the count at +0x480, 0x60 bytes per cue, tags at +0x40
+// with the count at +0x48, 12 bytes per tag) queues them for the replication
+// proxy, which a standalone client does not have; slot 0x2d0 (image+0x24a0a20)
+// is where a cue is actually handed to its presentation. Both are logged for a
+// bounded number of calls and passed on unchanged.
+static unsigned localCueRequestsToLog=0,localCueHandlesToLog=0;
+static void __fastcall localCueFromEffectCensus(uintptr_t manager,uintptr_t asc,uintptr_t spec,uintptr_t prediction){
+ if(localCueRequestsToLog){
+  __try{
+   const uintptr_t definition=spec?*reinterpret_cast<uintptr_t*>(spec):0;
+   const int cues=definition?*reinterpret_cast<int*>(definition+0x480):0;
+   if(cues>0){
+    localCueRequestsToLog--;
+    char effect[160]={},avatar[160]={},tags[420]={};
+    safeName(definition,effect,sizeof(effect));
+    const uintptr_t info=asc?*reinterpret_cast<uintptr_t*>(asc+0x390):0;
+    const uintptr_t actor=info?reinterpret_cast<uintptr_t(__fastcall*)(uintptr_t)>(base+0x3bfbbd0)(info+0x10):0;
+    if(actor)safeName(actor,avatar,sizeof(avatar));
+    const uintptr_t first=*reinterpret_cast<uintptr_t*>(definition+0x478);
+    size_t used=0;
+    for(int i=0;first&&i<cues&&i<6;i++){
+     const uintptr_t cue=first+0x60*static_cast<uintptr_t>(i);
+     const uintptr_t data=*reinterpret_cast<uintptr_t*>(cue+0x40);
+     const int count=*reinterpret_cast<int*>(cue+0x48);
+     for(int j=0;data&&j<count&&j<6&&used+130<sizeof(tags);j++){
+      char tag[120]={};
+      if(nameAt(data+12*static_cast<uintptr_t>(j),tag,sizeof(tag)))used+=static_cast<size_t>(snprintf(tags+used,sizeof(tags)-used,"%s%s",used?",":"",tag));
+     }
+    }
+    log("Cue census request effect=%s for=%s cues=%d tags=%s",effect,avatar[0]?avatar:"(no avatar)",cues,tags);
+   }
+  }__except(EXCEPTION_EXECUTE_HANDLER){log("Cue census request read failed=%lx",GetExceptionCode());}
+ }
+ reinterpret_cast<void(__fastcall*)(uintptr_t,uintptr_t,uintptr_t,uintptr_t)>(base+0x24a4940)(manager,asc,spec,prediction);
+}
+static void __fastcall localCueHandleCensus(uintptr_t manager,uintptr_t actor,uintptr_t tag,int type,uintptr_t parameters,bool flag){
+ if(localCueHandlesToLog){
+  __try{
+   localCueHandlesToLog--;
+   char name[160]={},text[120]={};
+   if(actor)safeName(actor,name,sizeof(name));
+   if(tag)nameAt(tag,text,sizeof(text));
+   log("Cue census handled tag=%s on=%s event=%d",text,name[0]?name:"(none)",type);
+  }__except(EXCEPTION_EXECUTE_HANDLER){log("Cue census handle read failed=%lx",GetExceptionCode());}
+ }
+ reinterpret_cast<void(__fastcall*)(uintptr_t,uintptr_t,uintptr_t,int,uintptr_t,bool)>(base+0x24a0a20)(manager,actor,tag,type,parameters,flag);
+}
+static bool startCueCensus(){
+ if(!localCueManager||!liveObject(localCueManager,localCueManagerIndex)||*reinterpret_cast<uintptr_t**>(localCueManager)!=localCueManagerTable+1){
+  log("Cue census not started: the cue manager is not connected");return false;
+ }
+ if(localCueManagerOriginal[0x280/8]!=base+0x24a4940||localCueManagerOriginal[0x2d0/8]!=base+0x24a0a20){
+  log("Cue census not started: unexpected cue manager table");return false;
+ }
+ localCueRequestsToLog=48;localCueHandlesToLog=96;
+ localCueManagerTable[1+0x280/8]=reinterpret_cast<uintptr_t>(localCueFromEffectCensus);
+ localCueManagerTable[1+0x2d0/8]=reinterpret_cast<uintptr_t>(localCueHandleCensus);
+ log("Cue census started: next 48 effect cue requests and 96 handled cues are logged");
+ return true;
 }
 static void logViewState(uintptr_t pawn){
  __try{

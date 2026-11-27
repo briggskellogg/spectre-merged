@@ -45,8 +45,10 @@ for e in d['events']:
 for key, times in kinds.items():
     print('event', key, len(times), times[:10])
 for e in d['events']:
-    if e['type'] == 'DidDamage':
-        print('  DidDamage', e['at'], e['victim'], e['info'][:300])
+    # A damage notification: labelled 'hit-told' since November 27; earlier recordings carry
+    # the delegate's own name, which the game's script engine had rewritten to its "^A..." form.
+    if 'victim' in e and 'info' in e:
+        print('  told of a hit', e['at'], e['victim'], e['info'][:300])
 
 
 def changes(key, limit=70):

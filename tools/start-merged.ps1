@@ -60,12 +60,31 @@ try {
         } finally {$mailboxLock.Dispose()}
     }
     function Read-RangeLifecycle([string]$Request) {
-        # Written atomically by the bridge. Reading it never touches the game.
-        try {
-            $life = Get-Content -LiteralPath (Join-Path $runtime 'range-lifecycle.json') -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-        } catch { return $null }
-        if ($life.session -ne ($Request -split ':')[0]) { return $null }
-        return $life
+        # Written by the bridge; reading it never touches the game. The bridge writes
+        # range-lifecycle.json.tmp and then replaces range-lifecycle.json with it. Windows
+        # refuses that replace while anything has the old file open, whatever sharing the
+        # reader asked for, and builds up to v59 do not try again. Measured November 27,
+        # 2026: in an unattended run the file stayed at "range", the .tmp said "leaving",
+        # and the menu never came back. So both files are read, and the later state that
+        # belongs to this request counts.
+        $session = ($Request -split ':')[0]
+        $order = @{ loading = 1; range = 2; leaving = 3; left = 4; failed = 5 }
+        $latest = $null
+        $script:lifecycleFromPending = $false
+        foreach ($name in 'range-lifecycle.json', 'range-lifecycle.json.tmp') {
+            $life = $null
+            try {
+                # Delete sharing, so that this reader is never the reason the bridge cannot move its .tmp.
+                $stream = [IO.FileStream]::new((Join-Path $runtime $name), [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+                try { $life = [IO.StreamReader]::new($stream).ReadToEnd() | ConvertFrom-Json -ErrorAction Stop } finally { $stream.Dispose() }
+            } catch { continue }
+            if (!$life -or $life.session -ne $session) { continue }
+            if (!$latest -or [int]$order["$($life.state)"] -gt [int]$order["$($latest.state)"]) {
+                $latest = $life
+                $script:lifecycleFromPending = $name -like '*.tmp'
+            }
+        }
+        return $latest
     }
     function Complete-MenuReturn {
         $null=Send-LocalCommand 'recoverystop'
@@ -167,8 +186,10 @@ try {
     Write-Output 'Loading the local practice range...'
     if ($lifecycle) {
         if (!$CandidateReadiness -or !$CandidateWeaponPresentation -or $RecoveryMode -ne 'NativeLocal') { throw 'The in-game range setup requires the complete NativeLocal build.' }
-        Write-RangeSetupManifest (Join-Path $runtime 'range-setup-manifest.txt')
+        Write-RangeSetupManifest (Join-Path $runtime 'range-setup-manifest.txt') ([int]$selectedBuild.version)
         Remove-Item -LiteralPath (Join-Path $runtime 'range-lifecycle.json') -ErrorAction SilentlyContinue
+        # A pending copy left by an earlier replace that failed belongs to an earlier request.
+        Remove-Item -LiteralPath (Join-Path $runtime 'range-lifecycle.json.tmp') -ErrorAction SilentlyContinue
         $request = Send-LocalCommand 'rangebatch'
         $deadline = [datetime]::UtcNow.AddSeconds(120)
         do {
@@ -194,6 +215,7 @@ try {
             if($game.HasExited){return}
             $life = Read-RangeLifecycle $request
         } while (!$life -or $life.state -notin @('leaving','left','failed'))
+        if ($script:lifecycleFromPending) { Write-Output "Leaving the range: the game's state file was not replaced (something had it open); continuing from its pending copy." }
         $session.state='returning-menu'
         Write-PracticeSession $session $runtime
         $deadline = [datetime]::UtcNow.AddSeconds(90)

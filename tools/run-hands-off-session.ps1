@@ -13,7 +13,13 @@
 # copies the flight recorder at every stage boundary, and reports how the
 # process ended. Progress is written to logs/hands-off-<Tag>.txt as it happens.
 #
-# Stages: idle, pace, stack, scene, symbols, census, aim, recoil, reload, move, dummy, leave, reenter.
+# Stages: idle, pace, stack, scene, symbols, census, aim, recoil, reload, recoilmax, move, dummy, hitfacts, gate, hits, hitsetup, dumps, leave, reenter.
+# 'gate' then 'hits' go to the dummy through the puck gate and record what the shooter is told when shots land,
+# without and with mod/restore-local-damage-feedback.js. 'dumps', and the cue log inside 'hits', need build v59 or later.
+# 'hitsetup' (after 'gate') checks the same thing as the range setup of builds from v59 leaves it: it installs
+# nothing, fires six body shots at a fresh dummy and prints PASS or FAIL. It may be used once per range entry.
+# 'leave' may be used again after 'reenter'. -HoldHandoff makes the first leave with the bridge's state file
+# held open, so that the bridge's replace of it is refused and the launcher has to continue from the pending copy.
 # 'stack' needs build v55 or later (stack sampler).
 # 'baseline' then 'client' (v56 or later) record the same aim and movement inputs under the
 # frame pacing the range starts with and with the fixed-tick frame limiter switched off.
@@ -21,7 +27,7 @@
 param([string]$Tag = 'auto',
       [string[]]$Stages = @('idle','frames','aim','recoil','reload','move','dummy','leave','reenter'),
       [int]$IdleSeconds = 20, [int]$BuildVersion = 0, [switch]$KeepOpen, [switch]$Visible, [switch]$DirectRange,
-      [switch]$Audible, [switch]$Force)
+      [switch]$Audible, [switch]$Force, [switch]$HoldHandoff)
 $ErrorActionPreference = 'Stop'
 # Started with -File, a comma-separated list arrives as one string, not an array.
 $Stages = @($Stages | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -67,6 +73,9 @@ $launcher = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -R
 $script:game = $null
 $script:watchdog = $null
 $script:snapshots = 0
+$script:feedbackRuns = 0
+$script:gateRuns = 0
+$script:leaves = 0
 function Get-Game {
     if (!$script:game) {
         $script:game = Get-Process -Name 'SpectreClient-Win64-Shipping' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $gameExe } | Select-Object -First 1
@@ -189,17 +198,77 @@ function Probe([string]$Name, [string]$Config, [int]$DurationMs, [scriptblock]$D
     if ($During) { try { & $During } catch { Say "probe $Name mid-probe step failed: $_" } }
     $remaining = $DurationMs + 700 - ([datetime]::UtcNow - $began).TotalMilliseconds
     if ($remaining -gt 0) { Start-Sleep -Milliseconds $remaining }
-    $from = 0; $page = 0
+    $from = 0; $page = 0; $total = 0; $stop = ''
     do {
         $text = $null
         try { $text = Invoke-GameScript ("if(typeof GWorld!=='undefined')global.feelProbeFrom=$from;`n" + $collectSource) } catch { Say "probe ${Name}: collect failed from row ${from}: $_"; break }
         if (!$text) { Say "probe ${Name}: no result from row $from"; break }
         Save $(if ($page) { "$Name.p$page" } else { $Name }) $text
+        # Why the probe ended is in its first file only. Read it before the next test replaces $Matches.
+        if (!$page -and $text -match '"stopReason":"([^"]*)"') { $stop = $Matches[1] }
         if ($text -notmatch '^\{"collected":true,"total":(\d+),"next":(\d+)') { break }
         $total = [int]$Matches[1]; $from = [int]$Matches[2]; $page++
     } while ($from -lt $total -and $page -lt 12)
+    # A probe that a hand on the controls (or anything else) cut short still saves a file; say so here.
+    Say "probe ${Name}: $total rows, ended by: $(if ($stop) { $stop } else { 'nothing recorded' })$(if ($stop -and $stop -ne 'duration') { ' - NOT A FULL RECORDING' })"
 }
-$frameSource = Get-Content -LiteralPath (Join-Path $root 'mod/probe/frame-rate-start.js') -Raw
+function Get-BridgeLineCount {
+    $file = Join-Path $logs 'range-bridge.log'
+    if (!(Test-Path -LiteralPath $file)) { return 0 }
+    try { return @(Get-Content -LiteralPath $file).Count } catch { return 0 }
+}
+function Get-BridgeLines([int]$After, [string]$Pattern, [int]$Max = 60) {
+    # What the bridge logged since a point, for the transcript (the bridge's own log is cumulative).
+    $file = Join-Path $logs 'range-bridge.log'
+    if (!(Test-Path -LiteralPath $file)) { return @() }
+    try { return @(Get-Content -LiteralPath $file | Select-Object -Skip $After | Where-Object { $_ -match $Pattern } | Select-Object -First $Max | ForEach-Object { $_ -replace '^\[[0-9/]+\]\s*', '' }) } catch { return @() }
+}
+function Get-HitSummary([string]$Name) {
+    # One line from a saved probe: what the shooter was told, and what happened to the dummy.
+    $file = Join-Path $logs "feel-$Tag-$Name.json"
+    if (!(Test-Path -LiteralPath $file)) { return "${Name}: no recording" }
+    try {
+        $data = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+        $events = @($data.events)
+        $told = @($events | Where-Object { $_.type -eq 'hit-told' }).Count
+        $sounds = @($events | Where-Object { $_.type -eq 'UISound' } | ForEach-Object { $_.event -replace ' - .*$', '' })
+        $hp = [array]::IndexOf(@($data.columns), 'hp'); $armor = [array]::IndexOf(@($data.columns), 'armor'); $clip = [array]::IndexOf(@($data.columns), 'clip')
+        $rows = @($data.rows)
+        # A long recording continues in feel-<Tag>-<Name>.p1.json and so on (rows only; events are all in the first file).
+        for ($page = 1; $page -lt 12; $page++) {
+            $more = Join-Path $logs "feel-$Tag-$Name.p$page.json"
+            if (!(Test-Path -LiteralPath $more)) { break }
+            $rows += @((Get-Content -LiteralPath $more -Raw | ConvertFrom-Json).rows)
+        }
+        $first = $rows[0]; $last = $rows[$rows.Count - 1]
+        $low = ($rows | ForEach-Object { $_[$hp] } | Where-Object { $null -ne $_ } | Measure-Object -Minimum).Minimum
+        return ('{0}: rounds {1} -> {2}; dummy health {3} -> {4} (lowest {5}), armour {6} -> {7}; damage notifications {8}; interface sounds {9}{10}; stop: {11}' -f
+            $Name, $first[$clip], $last[$clip], $first[$hp], $last[$hp], $low, $first[$armor], $last[$armor], $told, $sounds.Count,
+            $(if ($sounds.Count) { ' (' + ($sounds -join ', ') + ')' } else { '' }), $data.stopReason)
+    } catch { return "${Name}: summary failed: $_" }
+}
+function Get-ProbeSounds([string]$Name) {
+    # The interface sound events a saved probe recorded, in order, as one line.
+    $file = Join-Path $logs "feel-$Tag-$Name.json"
+    if (!(Test-Path -LiteralPath $file)) { return '' }
+    try { return (@((Get-Content -LiteralPath $file -Raw | ConvertFrom-Json).events | Where-Object { $_.type -eq 'UISound' } | ForEach-Object { $_.event -replace ' - .*$', '' }) -join ', ') } catch { return "unreadable: $_" }
+}
+function Get-Counter([string]$Json, [string]$Name) {
+    if ($Json -match ('"' + $Name + '":(\d+)')) { return [int]$Matches[1] }
+    return -1
+}
+function Get-HandoffState([string]$Path) {
+    # The state named in one of the bridge's two hand-off files. Opened so that neither the bridge nor the
+    # launcher is kept from it.
+    if (!(Test-Path -LiteralPath $Path)) { return 'no file' }
+    try {
+        $stream = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try { $text = [IO.StreamReader]::new($stream).ReadToEnd() } finally { $stream.Dispose() }
+        if ($text -match '"state":"([^"]*)"') { return $Matches[1] }
+        return 'no state in it'
+    } catch { return 'unreadable' }
+}
+$frameSource =Get-Content -LiteralPath (Join-Path $root 'mod/probe/frame-rate-start.js') -Raw
 $script:lastFrames = ''
 function FrameProbe([string]$Name, [string]$Command = '', [int]$DurationMs = 3000) {
     # Engine frame-rate settings and three seconds of measured frame pacing, optionally after one console command.
@@ -398,6 +467,14 @@ try {
             'reload' {
                 Probe 'reload' "{script:[{at:700,action:'Reload',event:0},{at:800,action:'Reload',event:1}],durationMs:5000}" 5000
             }
+            'recoilmax' {
+                # Ten shots as fast as the starting pistol goes without the view starting to re-centre in
+                # between, for setting each shot's kick beside the authored list. 188 ms apart: the pistol
+                # can fire again after 170.5 ms (352 rounds a minute), and after a single shot the view
+                # starts back about 200 ms later (recordings of November 27). Needs a full magazine, so
+                # it belongs after 'reload'.
+                Probe 'rapid-max' "{fire:'tap',shots:10,gapMs:188,durationMs:5200,sampleMs:1}" 5200
+            }
             'move' {
                 # Forward, stop, back, strafe, jump, crouch and slow-walk along a fixed heading with the original inputs.
                 Probe 'move-forward' "{record:'move',face:{yaw:0},script:[{at:700,axis:'MoveForward',value:1},{at:2200,axis:'MoveForward',value:0},{at:2900,axis:'MoveForward',value:-1},{at:4300,axis:'MoveForward',value:0}],durationMs:5200,sampleMs:1}" 5200
@@ -419,23 +496,160 @@ try {
                 # Enough hits to finish the dummy, to see how far the game's own death handling gets.
                 Probe 'dummy-kill' "{aimDummy:true,fire:'tap',shots:9,gapMs:400,durationMs:7500}" 7500
             }
+            'hitfacts' {
+                # What the client offers for telling a shooter about a hit, read from the running game.
+                try { Save 'hit-facts' (Invoke-GameFile 'mod/probe/hit-facts.js') } catch { Say "hit facts: $_" }
+            }
+            'gate' {
+                # To the dummy the way the range is built: walk to the gate, throw the puck through it,
+                # swap to the body it places, walk on. Original inputs only. A second crossing in the
+                # same run (after 'reenter') keeps its own recordings: gate-2, after-gate-2.
+                $script:gateRuns++
+                $crossing = if ($script:gateRuns -gt 1) { "-$($script:gateRuns)" } else { '' }
+                $begin = $null
+                try { $begin = Invoke-GameFile 'mod/probe/through-gate.js' } catch { $begin = "script error: $_" }
+                Say "gate: $begin"
+                $state = ''
+                $deadline = [datetime]::UtcNow.AddSeconds(85)
+                do { Start-Sleep -Seconds 2; try { $state = Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';return JSON.stringify(global.probeGate||{});})();" } catch { $state = '' } } while ($state -notmatch '"done":true' -and (Test-GameAlive) -and [datetime]::UtcNow -lt $deadline)
+                if ($state) { Save "gate$crossing" $state }
+                $why = if ($state -match '"why":"([^"]*)"') { $Matches[1] } else { 'no result' }
+                $distance = if ($state -match '"distance":(-?\d+)') { $Matches[1] } else { '?' }
+                $meets = if ($state -match '"firstMeets":"([^"]*)"') { $Matches[1] } else { '?' }
+                $swapped = $state -match '"swapped":true'
+                Say "gate result: $why; body swapped: $swapped; $distance cm from the dummy; a shot at its chest first meets: $meets"
+                try { Save "after-gate$crossing" (Invoke-GameFile 'mod/probe/shot-pipeline-info.js') } catch { Say "after gate: $_" }
+            }
+            'hits' {
+                # What the shooter is told when shots land on the dummy: first as the build is, then
+                # with the damage-feedback adapter installed for this session only (it is not part of
+                # any build's range setup). Starting pistol, one fresh dummy at 100 health and 50 armour:
+                #   before     2 body shots                      (armour hit, armour hit; nothing told)
+                #   body       2 body shots                      (armour broken, then no armour)
+                #   kill       3 body shots                      (no armour, the kill, one into the dead dummy)
+                #   head       3 head shots at the next dummy    (headshot, armour broken + headshot, headshot kill)
+                #   armor      1 body shot at the next dummy     (a plain armour hit)
+                #   synthetic  no shots: the game's own notification sent directly, once per case, and
+                #              its kill handler once, after the adapter is removed (mod/probe/notify-check.js)
+                # The adapter's counters say how far each damage application got; "hooked" alone proves nothing.
+                Start-Sleep -Seconds 1
+                $bridgeMark = Get-BridgeLineCount
+                # From here the bridge logs which cues applied effects ask for and which are played (v59 or later).
+                Send-BridgeCommand 'cuecensus'
+                Probe 'hits-before' "{aimDummy:true,watchSounds:true,fire:'tap',shots:2,gapMs:1200,durationMs:4400}" 4400
+                Say (Get-HitSummary 'hits-before')
+                $installed = ''
+                try { $installed = Invoke-GameFile 'mod/restore-local-damage-feedback.js' } catch { $installed = "script error: $_" }
+                Say "damage feedback adapter: $installed"
+                Probe 'hits-body' "{aimDummy:true,watchSounds:true,fire:'tap',shots:2,gapMs:1200,durationMs:4400}" 4400
+                Say (Get-HitSummary 'hits-body')
+                # The third shot lands on the dummy after it died and before the range replaces it (1.5 s).
+                Probe 'hits-kill' "{aimDummy:true,watchSounds:true,fire:'tap',shots:3,gapMs:1000,durationMs:5200}" 5200
+                Say (Get-HitSummary 'hits-kill')
+                # The range's own respawn takes 1.5 s; the next probe looks the new dummy up when it starts.
+                Start-Sleep -Seconds 3
+                Probe 'hits-head' "{aimDummy:true,aimBone:'head',watchSounds:true,fire:'tap',shots:3,gapMs:1300,durationMs:6000}" 6000
+                Say (Get-HitSummary 'hits-head')
+                Start-Sleep -Seconds 3
+                Probe 'hits-armor' "{aimDummy:true,watchSounds:true,fire:'tap',shots:1,gapMs:1200,durationMs:3200}" 3200
+                Say (Get-HitSummary 'hits-armor')
+                $report = ''
+                try { $report = Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const s=global.localDamageFeedback;return JSON.stringify(s?s.report():{installed:false});}catch(e){return JSON.stringify({error:String(e)});}})();" } catch { $report = "script error: $_" }
+                if ($report) { Save 'hit-adapter' $report }
+                Say "damage feedback adapter after the shots: $(if ($report.Length -gt 520) { $report.Substring(0, 520) } else { $report })"
+                # The game's calls reached the adapter only if these rose; a hooked adapter with zero executions observed nothing.
+                $seen = if ($report -match '"components":(\d+),"adds":(\d+),"unmatched":(\d+),"executions":(\d+)') { "library calls seen $($Matches[1]) and $($Matches[2]), unmatched $($Matches[3]), damage applications $($Matches[4])" } else { 'no counters in the report' }
+                Say "damage feedback adapter verdict: $seen"
+                foreach ($line in (Get-BridgeLines $bridgeMark 'Cue census|Original dummy damage|Original shot collision actor=BP_Spectre_Bot' 90)) { Say "  bridge: $line" }
+                # Taken out again before anything else runs, as the range's own leave step will do once it is part of the setup.
+                try { Say "damage feedback adapter removed: $(Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const s=global.localDamageFeedback;if(s){s.dispose();global.localDamageFeedback=null;}return JSON.stringify({disposed:!!s});}catch(e){return JSON.stringify({error:String(e)});}})();")" } catch { Say "damage feedback adapter removal: $_" }
+                # The receiving end on its own: the game's notification sent directly for each case, then its kill
+                # handler. Expected sound events, in order: armour; armour break and armour; no armour; headshot;
+                # nothing for the kill shot; then the kill sounds.
+                Start-Sleep -Seconds 1
+                Probe 'hits-synthetic' "{watchSounds:true,fire:'none',durationMs:7000}" 7000 {
+                    $sent = $null
+                    try { $sent = Invoke-GameFile 'mod/probe/notify-check.js' } catch { $sent = "script error: $_" }
+                    Say "direct notifications: $sent"
+                }
+                Say (Get-HitSummary 'hits-synthetic')
+                try { Say "direct notifications result: $(Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';return JSON.stringify(global.probeNotify||{});})();")" } catch { Say "direct notifications result: $_" }
+            }
+            'hitsetup' {
+                # The damage feedback adapter exactly as the range setup left it (builds from v59): nothing
+                # is installed or changed here. Six body shots with the starting pistol at a fresh dummy
+                # (100 health, 50 armour): armour, armour, armour broken, no armour, no armour, the kill.
+                $script:feedbackRuns++
+                $name = "feedback-$($script:feedbackRuns)"
+                $adapterState = "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const s=global.localDamageFeedback;return JSON.stringify(s?s.report():{installed:false});}catch(e){return JSON.stringify({error:String(e)});}})();"
+                $before = ''
+                try { $before = Invoke-GameScript $adapterState } catch { $before = "script error: $_" }
+                Say "damage feedback as the range setup left it: $(if ($before.Length -gt 320) { $before.Substring(0, 320) } else { $before })"
+                Start-Sleep -Seconds 1
+                Probe $name "{aimDummy:true,watchSounds:true,fire:'tap',shots:6,gapMs:900,durationMs:7200}" 7200
+                Say (Get-HitSummary $name)
+                $after = ''
+                try { $after = Invoke-GameScript $adapterState } catch { $after = "script error: $_" }
+                if ($after) { Save "$name-adapter" $after }
+                $expected = 'S_HitMarker_Armor, S_HitMarker_Armor, S_Break_Armor, S_HitMarker_Armor, S_HitMarker_Body, S_HitMarker_Body, S_HUD_Kill_2ndBody, S_HUD_Kill_Trial_Epic_Kill1'
+                $heard = Get-ProbeSounds $name
+                $delta = @{}
+                foreach ($counter in 'executions','sent','kills','unmatched','notApplied','notAvatar','otherShooters','unsolicited','leftToGame') { $delta[$counter] = (Get-Counter $after $counter) - (Get-Counter $before $counter) }
+                $counted = $before -match '"hooked":true' -and $after -match '"hooked":true' -and $after -match '"errors":\[\]' -and
+                    $delta.executions -eq 6 -and $delta.sent -eq 6 -and $delta.kills -eq 1 -and $delta.unmatched -eq 0 -and $delta.notApplied -eq 0 -and
+                    $delta.notAvatar -eq 0 -and $delta.otherShooters -eq 0 -and $delta.unsolicited -eq 0 -and $delta.leftToGame -eq 0
+                Say ("damage feedback from the range setup ($name): " + $(if ($heard -eq $expected -and $counted) { 'PASS - six hits told, the expected eight sounds in order, counters exact, no errors' } else { "FAIL - sounds [$heard]; counters $(($delta.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name) +$($_.Value)" }) -join ', '); adapter $(if ($after.Length -gt 320) { $after.Substring(0, 320) } else { $after })" }))
+            }
+            'dumps' {
+                # Function bodies the saved image cannot show: the handlers for "you did damage"
+                # (function-table slot 0x818 of the player state, the slot its entry code at
+                # image+0x36dca3c calls), "you got a kill" (0x820) and the death broadcast (0x808),
+                # read from a live player state's own table. Read-only; needs build v59 or later; a
+                # command line holds 94 characters, hence two. Read with tools/read-code-dump.py.
+                $since = [datetime]::Now
+                $bridgeMark = Get-BridgeLineCount
+                Send-BridgeCommand 'dumpcode @BP_SpectrePlayerState_C_+818:600,@BP_SpectrePlayerState_C_+820:600'
+                Send-BridgeCommand 'dumpcode @BP_SpectrePlayerState_C_+808:800'
+                Start-Sleep -Seconds 2
+                $dumps = @(Get-ChildItem -LiteralPath $logs -Filter 'code-*.txt' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $since.AddSeconds(-2) })
+                Say "code dumps: $($dumps.Count) written$(if ($dumps.Count) { ' (' + (($dumps | ForEach-Object { $_.Name }) -join ', ') + ')' })"
+                foreach ($line in (Get-BridgeLines $bridgeMark 'Code dump' 20)) { Say "  bridge: $line" }
+            }
             'leave' {
-                # The same hook the original Leave Match confirmation reaches.
+                # The same hook the original Leave Match confirmation reaches. The menu has come back when the
+                # launcher has printed its ready line once more than there have been leaves in this run.
+                $script:leaves++
                 $leave = ''
-                try { $leave = Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';try{LocalRangeController.LeaveMatch();return JSON.stringify({left:true});}catch(e){return JSON.stringify({left:false,error:String(e)});}})();" } catch { $leave = "script error: $_" }
-                Say "leave: $leave"
-                # While the launcher completes the return, record what the lobby reports (changes only).
-                $returned = $false; $lastLobby = ''; $lobbyLines = 0
-                $leaveDeadline = [datetime]::UtcNow.AddSeconds(60)
-                do {
-                    Start-Sleep -Milliseconds 1500
-                    if ((Get-LogCount 'Main menu ready') -ge 2) { $returned = $true; break }
-                    $launcher.Refresh()
-                    $now = ''
-                    try { $now = Invoke-GameScript $lobbyState 6 } catch { }
-                    if ($now -and $now -ne $lastLobby -and $lobbyLines -lt 12) { $lastLobby = $now; $lobbyLines++; Say "lobby after leaving: $now" }
-                    if ($launcher.HasExited -and $lobbyLines -ge 1 -and [datetime]::UtcNow -gt $leaveDeadline.AddSeconds(-25)) { break }
-                } while ((Test-GameAlive) -and [datetime]::UtcNow -lt $leaveDeadline)
+                # With -HoldHandoff the first leave is made while the bridge's state file is held open the way a
+                # reader holds it. Windows then refuses the bridge's replace of that file (it happened by
+                # chance in run 'ver59' on November 27, 2026, and the menu never came back), so this leave only
+                # completes if the launcher goes on from the pending copy.
+                $stateFile = Join-Path $runtime 'range-lifecycle.json'
+                $pendingNotes = Get-LogCount 'continuing from its pending copy'
+                $held = $null
+                if ($HoldHandoff -and $script:leaves -eq 1) {
+                    try { $held = [IO.FileStream]::new($stateFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite); Say 'hand-off: the state file is held open on purpose during this leave' } catch { Say "hand-off: the state file could not be held open: $_" }
+                }
+                $returned = $false
+                try {
+                    # Also says what became of the damage feedback adapter, which the leave handler is to remove.
+                    try { $leave = Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const had=!!global.localDamageFeedback;LocalRangeController.LeaveMatch();return JSON.stringify({left:true,damageFeedback:had?(global.localDamageFeedback?'STILL INSTALLED':'removed by the leave handler'):'was not installed'});}catch(e){return JSON.stringify({left:false,error:String(e)});}})();" } catch { $leave = "script error: $_" }
+                    Say "leave: $leave"
+                    # While the launcher completes the return, record what the lobby reports (changes only).
+                    $lastLobby = ''; $lobbyLines = 0
+                    $leaveDeadline = [datetime]::UtcNow.AddSeconds(60)
+                    do {
+                        Start-Sleep -Milliseconds 1500
+                        if ((Get-LogCount 'Main menu ready') -ge ($script:leaves + 1)) { $returned = $true; break }
+                        $launcher.Refresh()
+                        $now = ''
+                        try { $now = Invoke-GameScript $lobbyState 6 } catch { }
+                        if ($now -and $now -ne $lastLobby -and $lobbyLines -lt 12) { $lastLobby = $now; $lobbyLines++; Say "lobby after leaving: $now" }
+                        if ($launcher.HasExited -and $lobbyLines -ge 1 -and [datetime]::UtcNow -gt $leaveDeadline.AddSeconds(-25)) { break }
+                    } while ((Test-GameAlive) -and [datetime]::UtcNow -lt $leaveDeadline)
+                    Say "hand-off: state file says '$(Get-HandoffState $stateFile)', pending copy says '$(Get-HandoffState "$stateFile.tmp")'$(if ($held) { ' (state file still held open)' })"
+                } finally { if ($held) { $held.Dispose() } }
+                Say ("hand-off: the launcher " + $(if ((Get-LogCount 'continuing from its pending copy') -gt $pendingNotes) { 'says it continued from the pending copy' } else { 'read the state file itself (no pending-copy line for this leave)' }))
                 Say ("menu return: " + $(if ($returned) { 'launcher reports the main menu ready again' } elseif (Test-GameAlive) { 'launcher did not report the menu ready (see its log)' } else { 'THE GAME ENDED while returning to the menu' }))
                 if ($returned) { Set-Silence 'menu again' }
                 # Watch the menu for half a minute: a session on November 26 ended about four seconds after this point.
