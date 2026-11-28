@@ -1814,3 +1814,24 @@ static const NativeRelocation LocalPostProcessViewRelocations[]={
 };
 static const unsigned LocalPostProcessViewGates[]={};
 static const NativeCopySpec LocalPostProcessViewSpec={0x3502660,0x238,0x51cea2ba57e4d2a3ull,LocalPostProcessViewRelocations,33,LocalPostProcessViewGates,0};
+static const NativeRelocation LocalAimStepStartRelocations[]={
+ {0x16,4,0x1a,0x3454ed0,true},
+ {0x1b,4,0x1f,0x36d0d90,false},
+ {0x30,4,0x34,0x3454ed0,true},
+ {0x41,4,0x45,0x3454ed0,true},
+ {0x50,1,0x51,0x3454e4b,true},
+ {0x57,4,0x5b,0x3454ed0,true},
+ {0x64,1,0x65,0x3454ea9,true},
+ {0x6a,1,0x6b,0x3454ea9,true},
+ {0x73,1,0x74,0x3454e79,true},
+ {0x7f,1,0x80,0x3454e79,true},
+ {0x88,1,0x89,0x3454ea9,true},
+ {0x91,1,0x92,0x3454ea9,true},
+ {0x93,4,0x97,0x381d610,false},
+ {0xa7,1,0xa8,0x3454ea5,true},
+ {0xb4,1,0xb5,0x3454eac,true},
+ {0xb8,1,0xb9,0x3454eac,true},
+};
+static const unsigned LocalAimStepStartGates[]={};
+static const NativeCopySpec LocalAimStepStartSpec={0x3454df0,0xeb,0xba96feea60a1c43full,LocalAimStepStartRelocations,16,LocalAimStepStartGates,0};
+static const unsigned LocalAimViewTableSlots=20;

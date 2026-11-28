@@ -23,6 +23,28 @@ static bool unchangedOtherBytes(uintptr_t image,const LocalNativeCopy& copy,cons
  }
  return true;
 }
+// Every relocated operand of the copy lands where the original's did: an
+// operand inside the function on the same offset of the copy, any other on the
+// same address of the image. The metadata's target is checked against the
+// original's own bytes first. Operands inside a removed short jump are skipped.
+static bool relocationsLand(uintptr_t image,const LocalNativeCopy& copy,const NativeCopySpec& spec,const unsigned* shortOffsets,unsigned shortCount,unsigned& landed){
+ const auto original=reinterpret_cast<unsigned char*>(image+spec.rva),copied=reinterpret_cast<unsigned char*>(copy.address());
+ for(unsigned i=0;i<spec.count;i++){
+  const auto& r=spec.relocations[i];
+  if(r.width!=4&&r.width!=1)return false;
+  intptr_t before=0,after=0;
+  if(r.width==4){int32_t a=0,b=0;memcpy(&a,original+r.offset,4);memcpy(&b,copied+r.offset,4);before=a;after=b;}
+  else{before=static_cast<signed char>(original[r.offset]);after=static_cast<signed char>(copied[r.offset]);}
+  if(static_cast<intptr_t>(spec.rva+r.next)+before!=static_cast<intptr_t>(r.target))return false;
+  bool removed=false;
+  for(unsigned j=0;j<shortCount;j++)if(r.offset>=shortOffsets[j]&&r.offset<shortOffsets[j]+2)removed=true;
+  if(removed)continue;
+  const uintptr_t expected=r.internal?copy.address()+r.target-spec.rva:image+r.target;
+  if(copy.address()+r.next+after!=expected)return false;
+  landed++;
+ }
+ return true;
+}
 static bool callRedirected(const LocalNativeCopy& caller,unsigned callOffset,uintptr_t expected){
  const auto p=reinterpret_cast<unsigned char*>(caller.address()+callOffset);
  if(p[0]!=0xe8)return false;
@@ -33,21 +55,21 @@ static bool callRedirected(const LocalNativeCopy& caller,unsigned callOffset,uin
  return !memcmp(thunk,prefix,6)&&target==expected;
 }
 int main(){
- const NativeCopySpec* specs[]={&LocalWeaponTickSpec,&LocalWeaponEffectsSpec,&LocalWeaponFirePresentationSpec,&LocalWeaponFireStopSpec,&LocalWeaponFireSoundSpec};
+ const NativeCopySpec* specs[]={&LocalWeaponTickSpec,&LocalWeaponEffectsSpec,&LocalWeaponFirePresentationSpec,&LocalWeaponFireStopSpec,&LocalWeaponFireSoundSpec,&LocalAimStepStartSpec};
  const auto image=reinterpret_cast<uintptr_t>(VirtualAlloc(nullptr,0x96ae000,MEM_RESERVE,PAGE_READWRITE));
  CHECK(image!=0);
  CHECK(VirtualAlloc(reinterpret_cast<void*>(image),4096,MEM_COMMIT,PAGE_READWRITE)!=nullptr);
  auto unwind=reinterpret_cast<unsigned char*>(image+0x800);unwind[0]=1; // version 1, no code executed
- RUNTIME_FUNCTION entries[5]={};
+ RUNTIME_FUNCTION entries[6]={};
  FILE* file=fopen("runtime/client-image.bin","rb");CHECK(file!=nullptr);
- for(unsigned i=0;i<5;i++){
+ for(unsigned i=0;i<6;i++){
   const auto& s=*specs[i];const unsigned begin=s.rva&~4095u,end=(s.rva+s.size+4095)&~4095u;
   CHECK(VirtualAlloc(reinterpret_cast<void*>(image+begin),end-begin,MEM_COMMIT,PAGE_READWRITE)!=nullptr);
   CHECK(fseek(file,s.rva,SEEK_SET)==0);
   CHECK(fread(reinterpret_cast<void*>(image+s.rva),1,s.size,file)==s.size);
   entries[i]={s.rva,s.rva+s.size,0x800};
  }
- fclose(file);CHECK(RtlAddFunctionTable(entries,5,image));
+ fclose(file);CHECK(RtlAddFunctionTable(entries,6,image));
  LocalNativeCopy sound,stop,fire,fx,tick;
  CHECK(sound.create(image,LocalWeaponFireSoundSpec));
  CHECK(stop.create(image,LocalWeaponFireStopSpec));
@@ -56,7 +78,7 @@ int main(){
  CHECK(fx.create(image,LocalWeaponEffectsSpec));
  const LocalNativeCopy::CallOverride effectCall={LocalWeaponEffectsSpec.rva,fx.address()};
  CHECK(tick.create(image,LocalWeaponTickSpec,&effectCall,1));
- CHECK(originalsMatch(image,specs,5));
+ CHECK(originalsMatch(image,specs,6));
  const unsigned fireGates[]={0x1d2},soundGates[]={0x409,0x776,0x8e2},stopGates[]={0x132},fxGates[]={0x291};
  CHECK(unchangedOtherBytes(image,fire,LocalWeaponFirePresentationSpec,fireGates,1));
  CHECK(unchangedOtherBytes(image,sound,LocalWeaponFireSoundSpec,soundGates,3));
@@ -70,6 +92,47 @@ int main(){
  CHECK(callRedirected(fire,0x343fe5f-LocalWeaponFirePresentationSpec.rva,sound.address()));
  for(unsigned i=0;i<LocalWeaponTickSpec.count;i++)if(LocalWeaponTickSpec.relocations[i].target==LocalWeaponEffectsSpec.rva)
   CHECK(callRedirected(tick,LocalWeaponTickSpec.relocations[i].offset-1,fx.address()));
+ // v60: the view-state component's step-start routine (image+0x3454df0). The
+ // original has 75 4e at function offset 0x69 ("the holder has authority"); the
+ // copy has two nops there, every other relocated operand lands on its original
+ // target, and no other byte differs.
+ {
+  LocalNativeCopy aim;
+  const auto aimOriginal=reinterpret_cast<unsigned char*>(image+LocalAimStepStartSpec.rva);
+  CHECK(LocalAimStepStartSpec.rva==0x3454df0&&LocalAimStepStartSpec.size==0xeb&&LocalAimStepStartSpec.gateCount==0);
+  CHECK(aimOriginal[0x69]==0x75&&aimOriginal[0x6a]==0x4e);
+  CHECK(aim.create(image,LocalAimStepStartSpec));
+  const auto aimCopy=reinterpret_cast<unsigned char*>(aim.address());
+  CHECK(aimCopy[0x69]==0x90&&aimCopy[0x6a]==0x90);
+  CHECK(aimOriginal[0x69]==0x75&&aimOriginal[0x6a]==0x4e);
+  const unsigned aimGates[]={0x69};
+  CHECK(unchangedOtherBytes(image,aim,LocalAimStepStartSpec,aimGates,1));
+  unsigned landed=0,differing=0,relocated=0;
+  CHECK(relocationsLand(image,aim,LocalAimStepStartSpec,aimGates,1,landed));
+  CHECK(landed==LocalAimStepStartSpec.count-1&&landed==15);
+  // Outside the two removed bytes, the only bytes that differ are the two calls' operands
+  // (the copy sits elsewhere); jumps inside the function keep their bytes.
+  for(unsigned i=0;i<LocalAimStepStartSpec.size;i++)if(aimOriginal[i]!=aimCopy[i]&&i!=0x69&&i!=0x6a)differing++;
+  for(unsigned i=0;i<LocalAimStepStartSpec.count;i++)if(!LocalAimStepStartSpec.relocations[i].internal)relocated+=LocalAimStepStartSpec.relocations[i].width;
+  CHECK(relocated==8&&differing<=relocated);
+  for(unsigned i=0;i<LocalAimStepStartSpec.count;i++){
+   const auto& r=LocalAimStepStartSpec.relocations[i];
+   if(r.internal&&r.offset!=0x6a)CHECK(!memcmp(aimOriginal+r.offset,aimCopy+r.offset,r.width));
+  }
+  // A different jump, or different bytes before it, is refused even when the hash is made to match.
+  LocalNativeCopy aimRejected;
+  aimOriginal[0x6a]^=1;
+  CHECK(!aimRejected.create(image,LocalAimStepStartSpec)&&!aimRejected.address());
+  auto aimAltered=LocalAimStepStartSpec;aimAltered.hash=LocalNativeCopy::hash(aimOriginal,aimAltered.size);
+  CHECK(!aimRejected.create(image,aimAltered)&&!aimRejected.address());
+  aimOriginal[0x6a]^=1;aimOriginal[0x68]^=1;
+  aimAltered.hash=LocalNativeCopy::hash(aimOriginal,aimAltered.size);
+  CHECK(!aimRejected.create(image,aimAltered)&&!aimRejected.address());
+  aimOriginal[0x68]^=1;
+  CHECK(LocalNativeCopy::hash(aimOriginal,LocalAimStepStartSpec.size)==LocalAimStepStartSpec.hash);
+  const uintptr_t aimKept=aim.address();aim.release();
+  CHECK(!aim.address()&&aim.rawAddress()==aimKept&&aim.create(image,LocalAimStepStartSpec)&&aim.address()==aimKept);
+ }
  LocalNativeCopy rejected;
  const LocalNativeCopy::CallOverride wrongCall={LocalWeaponFireSoundSpec.rva+1,sound.address()};
  CHECK(!rejected.create(image,LocalWeaponFirePresentationSpec,&wrongCall,1)&&!rejected.address());
@@ -91,8 +154,8 @@ int main(){
  CHECK(unchangedOtherBytes(image,tick,LocalWeaponTickSpec,nullptr,0));
  // A kept copy is never replaced by a different function, and never unmapped to make room for one.
  CHECK(!sound.create(image,LocalWeaponFireStopSpec)&&sound.address()==kept[4]);
- CHECK(originalsMatch(image,specs,5));
+ CHECK(originalsMatch(image,specs,6));
  CHECK(RtlDeleteFunctionTable(entries));CHECK(VirtualFree(reinterpret_cast<void*>(image),0,MEM_RELEASE));
- printf("PASS: %u isolated native-copy checks; original bytes preserved, exact gates, call thunks, hash/tamper rejection, and copies kept and reused after release. Synthetic unwind only; gameplay NOT tested.\n",checks);
+ printf("PASS: %u isolated native-copy checks; original bytes preserved, exact gates, call thunks, hash/tamper rejection, copies kept and reused after release, and the aim step-start copy (75 4e -> 90 90 at +0x69, 15 operands on their original targets, nothing else changed). Synthetic unwind only; gameplay NOT tested.\n",checks);
  return 0;
 }

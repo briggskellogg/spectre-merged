@@ -78,6 +78,8 @@ static bool liveObject(uintptr_t object,unsigned index){
 }
 #include "LocalWeaponPresentation.h"
 #include "LocalShotPresentation.h"
+#include "LocalAimPresentation.h"
+#include "LocalAimTrace.h"
 static unsigned registerOriginalWeapon(uintptr_t weapon,uintptr_t playerState){
  // Recover the absent ASpectreWeapon registration override. The parent item
  // method targets the avatar ASC; the original weapon activation path targets
@@ -126,6 +128,9 @@ static bool verifyWeaponRegistration(){
         *reinterpret_cast<uintptr_t*>(base+0x76ab4e8+0x908)==base+0x1a11940;
 }
 static void removeNativeLocal(){
+ // The trace first: it puts back whichever table it found, then that one goes.
+ aimTraceAbort();
+ removeAimPresentationForRange();
  removeLocalServerCalls();
  removeOriginalPostProcess();
  removeOriginalShotPresentation();
@@ -211,10 +216,12 @@ static void refreshNativeLocalSlice(){
  }
 }
 // Every simulation frame passes through here on its way to the verified copy of
-// the original tick; the only addition is the frame-pacing record.
+// the original tick; the only additions are the frame-pacing record and, while
+// an `aimtrace` is running, one row of reads after the tick has returned.
 static void __fastcall localManagerTickRecorded(uintptr_t manager,float delta,int tickType,uintptr_t tickFunction){
  blackBoxFrame(delta,tickType);
  reinterpret_cast<TickComponentFn>(localTickCopy.rawAddress())(manager,delta,tickType,tickFunction);
+ aimTraceSample(manager,delta,tickType);
 }
 static bool installNativeLocal(uintptr_t manager){
  if(nativeLocalManager)return nativeLocalManager==manager;
@@ -482,7 +489,7 @@ static void command(const char* text){
     // Routine menu polling must not rewrite multi-megabyte reflection dumps.
     // Explicit status/recovery commands still capture those diagnostics.
     commandOk=false;
-    const bool diagnostic=strstr(text,":symbols")||strstr(text,":aimstate")||strstr(text,":servercalls");
+    const bool diagnostic=strstr(text,":symbols")||strstr(text,":aimstate")||strstr(text,":servercalls")||strstr(text,":aimtrace")||strstr(text,":aimpresentation ");
     Found f=scan(!batchMode&&!diagnostic&&strstr(text,":script")==nullptr&&strstr(text,":weaponpresentationstatus")==nullptr);
 #ifdef SPECTRE_WEAPON_FX_CANDIDATE
     if(strstr(text,":weaponpresentationstatus")){
@@ -644,13 +651,22 @@ static void command(const char* text){
 #endif
             if(strstr(text,":symbols")){blackBoxMark("diagnostic symbols");dumpNativeSymbols();}
             if(strstr(text,":aimstate"))for(unsigned i=0;i<bodyCount;i++)logViewState(bodies[i]);
+            bool diagnosticOk=true;
+            if(const char* trace=strstr(text,":aimtrace")){blackBoxMark("diagnostic aimtrace");startAimTrace(pawn,trace+9);}
+            if(const char* choice=strstr(text,":aimpresentation ")){
+                // A/B inside one range entry: `aimpresentation on` / `aimpresentation off`.
+                const bool on=!strncmp(choice+17,"on",2),off=!strncmp(choice+17,"off",3);
+                diagnosticOk=(on||off)&&!*reinterpret_cast<unsigned char*>(f.manager+0xb94)&&setAimPresentation(on,pawn);
+                blackBoxMark("aim presentation %s ok=%d",on?"on":off?"off":"?",diagnosticOk);
+                if(!on&&!off)log("Aim presentation: the command takes on or off");
+            }
             if(strstr(text,":servercalls")){
                 blackBoxMark("diagnostic servercalls");
                 bool ok=installLocalServerCalls(f.pc);
                 for(unsigned i=0;i<bodyCount;i++)ok=installLocalServerCalls(bodies[i])&&ok;
                 log("Server call census bound controller and %u bodies ok=%d",bodyCount,ok);
             }
-            commandOk=true;
+            commandOk=diagnosticOk;
         }
         if(strstr(text,":meshes")&&pawn&&local){unsigned char first=1;log("Update first-person meshes=%d",invoke(pawn,f.updateMeshes,&first,1));}
         if((strstr(text,":legacyinput")||strstr(text,":bufferedinput"))&&pawn&&local){
@@ -681,6 +697,9 @@ static void command(const char* text){
                     localPresentationManagerIndex=*reinterpret_cast<unsigned*>(f.manager+8);
                     historyPasses=0;
                     log("Local presentation groups=%d",count);
+                    // v60: the local bodies' step-start routine (LocalAimPresentation.h).
+                    // Its outcome is logged and does not decide this step.
+                    configureAimPresentation(pawn);
                     commandOk=true;
                 }else log("Local presentation group or original instruction guard rejected");
             }else log("Local presentation identity/timing guard rejected");
@@ -695,6 +714,8 @@ static void command(const char* text){
                     if(!configureLocalProjectileContext(f))log("Local projectile event context setup failed");
                     if(!installProjectilePresentation())log("Original puck display setup failed identity/relocation check");
                     refreshNativeLocal();
+                    // The weapons just bound lead to both bodies.
+                    refreshAimPresentation(pawn);
                     log("Original weapon initialization enabled for local player=%llx",(unsigned long long)playerState);
                     commandOk=true;
                 }else log("Original weapon diagnostic grants=%u",registerOriginalWeapon(*reinterpret_cast<uintptr_t*>(pawn+0x5c8),playerState));
@@ -999,6 +1020,12 @@ static void timerMailbox(){
 static void timerHistory(){
     __try{recycleLocalHistory();}__except(EXCEPTION_EXECUTE_HANDLER){localPresentationManager=0;log("Stopped local history after exception=%lx",GetExceptionCode());}
 }
+// Body changes (a swap, a respawn, a bought weapon): once per housekeeping pass,
+// from the weapons the refresh has bound. Does nothing unless the range step asked for it.
+static void timerAimPresentation(){
+    if(!aimPresentationWanted)return;
+    __try{if(refreshNativeLocalGuard())refreshAimPresentation(0);}__except(EXCEPTION_EXECUTE_HANDLER){aimPresentationWanted=false;log("Aim presentation: refresh stopped after exception=%lx",GetExceptionCode());}
+}
 static void timerRefresh(){
     __try{refreshNativeLocalSlice();}__except(EXCEPTION_EXECUTE_HANDLER){localPresentationManager=0;log("Stopped local refresh after exception=%lx",GetExceptionCode());}
 }
@@ -1012,7 +1039,7 @@ static VOID CALLBACK Timer(HWND,UINT,UINT_PTR,DWORD){
     // history housekeeping keep their 750 ms cadence by elapsed time.
     static ULONGLONG housekeeping=0;
     const ULONGLONG now=GetTickCount64();
-    if(!housekeeping||now-housekeeping>=RefreshPeriodMs){housekeeping=now;timerMailbox();timerHistory();}
+    if(!housekeeping||now-housekeeping>=RefreshPeriodMs){housekeeping=now;timerMailbox();timerHistory();timerAimPresentation();}
     timerRefresh();
     timerLifecycle();
     busy=false;

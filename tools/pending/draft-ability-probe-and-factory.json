@@ -1,0 +1,102 @@
+{
+ "answer": "Drafted, file-only, nothing in the project touched: the probe ability-check.js and the session-only candidate general-explosion-actors.js, each with a node:test file. Both tests pass (7/7 and 8/8) against fakes; neither draft has run in the game, so every in-game behaviour is unproven.\n\nProven from files: the stripped SpawnExplosionActor takes one FTransform, returns nothing, and has no script caller (its caller is native, not examined). Whether it did more than spawn cannot be told: the body is gone. The candidate therefore only repeats the grenade factory's spawn call for other classes.\n\nNot found in the bundle: a reader for \"ability input allowed\" (only the setter is named) and a general active-effect count; the probe says so in its output instead of guessing. The bridge only announces three projectile classes, so the candidate finds projectiles with a bounded 50 ms look-out. Inferred, for the probe to confirm: heal and thrown abilities suppress inputs before combat starts.",
+ "files": [
+  {
+   "path": "C:\\Users\\FLP02\\AppData\\Local\\Temp\\claude\\eaf2278394e6d9d9\\7a7ce3dc-e4a5-47d3-bf39-a703a4c0dd28\\scratchpad\\draft-abilities\\ability-check.js",
+   "purpose": "Measurement probe (intended place mod/probe/). Per equipment slot: read, slot key, read after 800 ms, Fire (heal: AltFire 1 s later), ten samples over 5 s, final read. Keeps global.probeAbility; 34 timers, 21.2 s; bundle line citations in the header.",
+   "checked": "Syntax check with node (new Function) ok; exercised by test-ability-check.cjs, 7 of 7 pass. Not run in the game."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\AppData\\Local\\Temp\\claude\\eaf2278394e6d9d9\\7a7ce3dc-e4a5-47d3-bf39-a703a4c0dd28\\scratchpad\\draft-abilities\\test-ability-check.cjs",
+   "purpose": "Offline test of the probe: press/release order and timing per slot, releases when reads or inputs throw, body change, refusals, done, listener and call counters removed.",
+   "checked": "node --test: tests 7, pass 7, fail 0."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\AppData\\Local\\Temp\\claude\\eaf2278394e6d9d9\\7a7ce3dc-e4a5-47d3-bf39-a703a4c0dd28\\scratchpad\\draft-abilities\\general-explosion-actors.js",
+   "purpose": "Session-only candidate (intended place mod/candidate/): global.localExplosionActors with bind, scan, watch, report, dispose. Spawns a projectile's own ExplosionActorClass at its explosion event for every class except the grenade factory's three.",
+   "checked": "Loaded and exercised by test-general-explosion-actors.cjs, 8 of 8 pass. Not run in the game."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\AppData\\Local\\Temp\\claude\\eaf2278394e6d9d9\\7a7ce3dc-e4a5-47d3-bf39-a703a4c0dd28\\scratchpad\\draft-abilities\\test-general-explosion-actors.cjs",
+   "purpose": "Offline test of the candidate: the ten spawn arguments, one spawn per projectile, rotation switch, every skip counter, contract mismatch, bounded look-out, dispose, refusals.",
+   "checked": "node --test: tests 8, pass 8, fail 0."
+  }
+ ],
+ "findings": [
+  {
+   "title": "The stripped function's shape is known, its body is not",
+   "detail": "SpawnExplosionActor takes one FTransform and returns nothing. The bundle has one definition and no call site, so the caller is native and builds the transform; it was not examined. Whether the body set fields on the actor or called anything after the spawn cannot be told. Other intact spawn sites do such things for their own classes, so it is possible. The candidate does none of it and says so in its header.",
+   "evidence": "shipping-bundle.js 67805-67811 (body is assert(false)); 67842-67847 paramtypes [FTransform]; grep SpawnExplosionActor gives only 67805, 67847 and the class description 67913; 31561-31565 sets TeamComponent.TeamNum and calls NetMulticast_OnSetTeam after another spawn.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Rotation switches: two served, one refused",
+   "detail": "The authors' comments say the projectile's rotation is the default and the mesh's rotation is used when bSpawnExplosionActorWithMeshRotation is set. The grenade factory measured identity for the no-rotation switch and projectile rotation otherwise. Which component is \"the mesh\" was not found, so the candidate skips such projectiles and counts them (meshrotation).",
+   "evidence": "Bundle 67913 property comments; 67905 EditCondition 'bSpawnExplosionActorWithoutRotation != true'; mod/restore-local-grenades.js lines 23 and 29-31.",
+   "confidence": "proven"
+  },
+  {
+   "title": "The bridge announces only three projectile classes",
+   "detail": "notifyLocalProjectile returns unless the class is one of the three, so no script is told about a toxin grenade. The candidate therefore looks for AAbilityProjectile actors itself every 50 ms for at most 90 s. Its bind(projectile) keeps the grenade factory's signature, so a bridge that passes other classes could call it instead.",
+   "evidence": "tools/LocalRangeBridge.cpp line 338: strcmp against GAP_AreaControl_VisionBlocker_C, GAP_AreaControl_Secondary_C, GAP_Soldier_Splinter_C; line 346 calls global.localGrenadeFactory.bind(LocalRangeSpawnedProjectile).",
+   "confidence": "proven"
+  },
+  {
+   "title": "Two requested reads have no name in the bundle",
+   "detail": "\"Ability input allowed\" has only a setter in script; no reader is named, so the probe reports the setter's type and the text 'no reader named in the bundle'. A general active-effect count is not named either; the probe counts the heal's own effect with GetGameplayEffectCount and lists owned tags.",
+   "evidence": "grep AbilityInputAllowed: only 50270, 50499, 50603 (SetAbilityInputAllowed(flag,'RuleSetBlockAbility')). GetGameplayEffectCount(effectClass,null,false) at 1179; SelfHealGameplayEffect at 13862.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Inputs suppressed before combat is a candidate cause the probe reads",
+   "detail": "The heal's targeting state and the place-object state suppress inputs before combat; thrown abilities do when bBlockThrowInputBeforeCombatPhase is set. Whether the range reports combat as started is not known from files. The probe records HasCombatStarted, GetRoundState, IsBuyPhaseActive and both ability flags in every full read.",
+   "evidence": "Bundle 13926 this.Inputs.bSuppressInputsBeforeCombat = true (GA_MedicHeal); 10813; 14866 'if (this.ability.bSuppressInputsBeforeCombat && !LibScript.GetGameState().HasCombatStarted())'; 47483 IsBuyPhaseActive is GetRoundState() === 3.",
+   "confidence": "possible"
+  },
+  {
+   "title": "Event list and call counters: what they can show",
+   "detail": "The probe listens on the local player state's EventReceived delegate, the one the game's own script uses, and removes the listener at the end. It counts commitAbility, K2_CanActivateAbility and K2_ActivateAbility on each slot's ability object. commitAbility is called from script, so zero is meaningful; the two K2 functions are called natively and may bypass an object-level counter.",
+   "evidence": "Bundle 81754 playerState.EventReceived.Add((EventTag, Payload) => ...), 81769 Remove(handle); 405 and 17701 this.commitAbility(); 20060/20066 per the earlier notes. logs/feel-ver59-hit-facts.json shows the delegate as type object.",
+   "confidence": "likely"
+  },
+  {
+   "title": "Seventh spawn argument is copied, not understood",
+   "detail": "The candidate passes the same ten arguments as the grenade factory, with the projectile in seventh place. The three intact calls in the bundle pass different things there (a pawn, the owning actor, the source item), so its meaning is unknown. It worked for the factory's three classes; for other effect classes it is unverified.",
+   "evidence": "mod/restore-local-grenades.js line 32; bundle 23755 (pawn), 31561 (this.ownerActor), 68670 (SplinterSpawnerSourceItem).",
+   "confidence": "proven"
+  }
+ ],
+ "risks": [
+  "Neither draft has run in the game. The tests prove bookkeeping against fakes only.",
+  "The probe presses the slot keys, Fire and AltFire: it uses up charges, may place a shield or throw a grenade, and must never run with a player at the controls.",
+  "The probe sends no AbilityCancel. A slot left in targeting or holding a grenade carries into the next slot; each slot's first read shows what was equipped.",
+  "The probe does not aim. If the body is not facing the dummy (stand.yaw-off far from 0) the heal has no target and the result says little about the heal.",
+  "Call counters are own properties placed on the ability object. Whether the script engine allows that on a game object is unmeasured; a refusal is reported as 'cannot count'. Zero for the two K2 functions proves nothing.",
+  "The servercalls census binds the controller and the bodies only (four bindings). A server call made on an equipment item, the avatar state or the player state would not be logged.",
+  "String literals that are reflected names (the slot action names, the three counted function names) rely on the engine's rewriting, as the model probes do. Output keys were kept lower-case or hyphenated, but none was checked against the engine's name table.",
+  "Candidate: the stripped function may have done more than spawn (team, fields, a follow-up call). An effect actor may appear and still do nothing, or act for the wrong team.",
+  "Candidate: no per-class check of the effect class. Any projectile class with an ExplosionActorClass gets its actor spawned, including classes nobody has looked at.",
+  "Candidate: a projectile that spawns and explodes within one 50 ms look is counted as late and gets no actor.",
+  "Candidate: explosions in the air (no impact normal) are served at the event's location; the grenade factory refuses those. This is a deliberate difference and unmeasured.",
+  "Candidate: if the game's native code already spawns the effect actor for some class in standalone, this would add a second one. No evidence either way; compare the probe's overlap list with and without the candidate.",
+  "The look-out ends by itself after 90 s; a later stage must call watch(seconds) again or reinstall.",
+  "If the kit in the test session is not the Guardian kit, the heal's AltFire step is skipped (it is chosen by 'Heal' in the item or ability name)."
+ ],
+ "integrate": [
+  "Copy ability-check.js to mod/probe/ability-check.js and test-ability-check.cjs to tools/; copy general-explosion-actors.js to mod/candidate/ and test-general-explosion-actors.cjs to tools/ (both tests find their script beside them or in those folders).",
+  "Run: node --test tools/test-ability-check.cjs tools/test-general-explosion-actors.cjs; expect 7 and 8 passes.",
+  "Add a stage 'abilities' to tools/run-hands-off-session.ps1, to be listed after 'gate' (which leaves the body about 4 m from the dummy).",
+  "$mark = Get-BridgeLineCount",
+  "Send-BridgeCommand 'servercalls'   # before the first press; then Start-Sleep -Seconds 1",
+  "$begin = Invoke-GameFile 'mod/probe/ability-check.js'; Say \"abilities as is: $begin\"   # expect \"scheduled\":true; stop the stage otherwise",
+  "do { Start-Sleep -Seconds 2; $state = Invoke-GameScript \"(function(){if(typeof GWorld==='undefined')return 'Aux';return JSON.stringify(global.probeAbility||{});})();\" } while ($state -notmatch '\"done\":true' -and (Test-GameAlive) -and [datetime]::UtcNow -lt $deadline)   # deadline 35 s",
+  "Save 'abilities-as-is' $state; Say the 'why', 'held' and 'errors' fields",
+  "foreach ($line in (Get-BridgeLines $mark 'Server call from local|Local projectile event binding|Original projectile display' 60)) { Say \"  bridge: $line\" }",
+  "Second pass, candidate installed for this session only: Say (Invoke-GameFile 'mod/candidate/general-explosion-actors.js')   # expect \"installed\":true",
+  "$mark = Get-BridgeLineCount; send mod/probe/ability-check.js again; poll the same way; Save 'abilities-with-candidate' $state",
+  "Save 'explosion-candidate' (Invoke-GameScript \"(function(){if(typeof GWorld==='undefined')return 'Aux';const s=global.localExplosionActors;return JSON.stringify(s?s.report():null);})();\")",
+  "Remove it before anything else runs: Invoke-GameScript \"(function(){if(typeof GWorld==='undefined')return 'Aux';try{const s=global.localExplosionActors;if(s){s.dispose();global.localExplosionActors=null;}return JSON.stringify({disposed:!!s});}catch(e){return JSON.stringify({error:String(e)});}})();\"",
+  "Read per slot: before/selected/end (item, count, limit, active, state, equipped, tags, combat-started, round-state, buy-phase), samples, projectiles (role, effect, exploded), overlaps, shields, others, calls; top level: events, stand, errors, held.",
+  "Compare the two saved results: the candidate is worth keeping only if spawned > 0 and the slot's overlaps or dummy health change where they did not before."
+ ]
+}

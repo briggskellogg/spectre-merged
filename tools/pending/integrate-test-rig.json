@@ -1,0 +1,140 @@
+{
+ "answer": "Drafts are in place, the count tool is written, and the runner has the five new pieces; everything was checked offline only. Nothing was started, and no stage has run against a game.\n\n- **Drafts:** copied to their final places; `tools/pending/` is left as it was. The adapter test still passes 23 of 23 on the original and 24 on the candidate copy.\n- **Count tool:** reports 87 of 380 on `ver59-aim-toggle`, and 37 of 92 and 4 of 162 on the two `ver57b` recordings, matching the notes.\n- **Runner:** stages `aimtrace`, `abilities`, `serverfacts`, `combatevents` and the switch `-AimOriginalFirst`.\n- **Dry run:** 0 problems; a deliberately broken copy of the runner gave 15.\n\nBeyond the brief:\n- Results too long for one script reply (cut near 49,000 characters) are fetched in parts.\n- The watchdog also deletes `runtime/aim-presentation.txt` if the runner dies.\n- A stale choice file is removed at start even without the switch.\n- `combatevents` re-sends the v3 adapter only if an adapter was installed before; otherwise it removes the copy.\n- The trace-reader test needed the harness header, kept as a fixture.",
+ "changed": [
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\run-hands-off-session.ps1",
+   "what": "Stages aimtrace, abilities, serverfacts, combatevents; switch -AimOriginalFirst (file written before the launcher, removed in reenter, in finally, by the watchdog); shared helpers for part-wise fetching, reader tools and summaries; stage list comment updated."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\tests\\runner-stage-dry-run.ps1",
+   "what": "New permanent dry run: earlier cases (hitsetup, dumps, gate, recoilmax, leave, Probe) plus cases for the five new pieces, checking order, saves, printed lines and removal of what was installed."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\count-aim-backsteps.py",
+   "what": "New reader: one line per recording with transition frames and backward counts for adsFrac and opticX. The opticX rule (direction per run, 0.00002 tolerance) is my own choice."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\tests\\test-count-aim-backsteps.py",
+   "what": "New test: the rule on synthetic rows, paging and missing columns, and 87 of 380 on the saved recording (skipped if absent)."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\read-aim-trace.py",
+   "what": "Copied unchanged from tools/pending/aim."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\tests\\test-read-aim-trace.py",
+   "what": "Copied; now loads the reader from tools/, reads the header from the fixture, writes its traces to a temporary folder."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\tests\\fixtures\\aim-trace-harness.tsv",
+   "what": "New fixture: the six-row trace the draft's C++ harness wrote, copied from the session scratch folder; the reader test and the dry run use it."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\mod\\probe\\ability-check.js",
+   "what": "Copied unchanged from tools/pending/abilities."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\mod\\candidate\\general-explosion-actors.js",
+   "what": "Copied unchanged from tools/pending/abilities."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\mod\\probe\\server-facts.js",
+   "what": "Copied unchanged from tools/pending/server."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\mod\\probe\\server-facts-collect.js",
+   "what": "Copied unchanged from tools/pending/server."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\mod\\candidate\\local-combat-events.js",
+   "what": "Copied unchanged from tools/pending/server."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\mod\\candidate\\damage-feedback-v4.js",
+   "what": "Copy of restore-local-damage-feedback.patched.js (version 4, onAnnounce hook). mod/restore-local-damage-feedback.js is untouched."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\test-damage-feedback.cjs",
+   "what": "One line changed plus a comment: the source path may come from DAMAGE_FEEDBACK_SOURCE; default unchanged."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\test-damage-feedback-v4.cjs",
+   "what": "New wrapper: one check that the candidate is version 4 with the hook, then the 23 original checks against the candidate."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\test-ability-check.cjs",
+   "what": "Copied unchanged; it already finds its script under mod/probe."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\test-general-explosion-actors.cjs",
+   "what": "Copied unchanged; it already finds its script under mod/candidate."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\test-server-facts.cjs",
+   "what": "Copied unchanged; it already finds its scripts under mod/probe."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\test-local-combat-events.cjs",
+   "what": "Copied unchanged; it already finds its script under mod/candidate."
+  }
+ ],
+ "checks": [
+  "node --test tools/test-*.cjs (all files): tests 131, pass 131, fail 0",
+  "node --test tools/test-ability-check.cjs: tests 7, pass 7, fail 0",
+  "node --test tools/test-general-explosion-actors.cjs: tests 8, pass 8, fail 0",
+  "node --test tools/test-server-facts.cjs: tests 11, pass 11, fail 0",
+  "node --test tools/test-local-combat-events.cjs: tests 10, pass 10, fail 0",
+  "node --test tools/test-damage-feedback.cjs (original file): tests 23, pass 23, fail 0",
+  "node --test tools/test-damage-feedback-v4.cjs (candidate copy): tests 24, pass 24, fail 0",
+  "node tools/tests/feel-probe-dry-run.cjs: PASS: probe logic (start, scheduling, release, column width, player-present guard, takeover stop). No game launched.",
+  "PowerShell parser on tools/run-hands-off-session.ps1: parse errors: 0",
+  "powershell -File tools/tests/runner-stage-dry-run.ps1: dry run finished: 0 problem(s)",
+  "The same dry run on a copy of the runner with five deliberate faults (candidate not disposed, file not removed in reenter or finally, v3 adapter not re-sent, trace command after the probe): dry run finished: 15 problem(s)",
+  "python tools/tests/test-read-aim-trace.py (7 tests): OK",
+  "python tools/tests/test-count-aim-backsteps.py (3 tests): OK",
+  "python tools/count-aim-backsteps.py ver59-aim-toggle: ver59-aim-toggle: 380 frames inside aim transitions (10 runs, 1154 rows); adsFrac backward on 87 of 380; opticX backward on 84 of 380",
+  "python tools/count-aim-backsteps.py ver57b-aim-fps144: adsFrac backward on 37 of 92; opticX backward on 32 of 92",
+  "python tools/count-aim-backsteps.py ver57b-aim-fps0: adsFrac backward on 4 of 162; opticX backward on 5 of 162",
+  "tools\\test-range-setup-manifest.ps1: PASS: 25 setup steps (20 scripts, 5 native) without a version and for v51 to v58; from v59 26 setup steps (21 scripts, 5 native); bridge limits, script presence, returned keys, parity with the step-by-step path, removal on leaving. No game launched.",
+  "tools\\test-range-handoff.ps1: PASS: 21 checks of the launcher's reading of the range state: pending copy used when the replace was refused, earlier requests ignored, half-written files skipped, never backwards, the reader never blocks the bridge. No game launched.",
+  "node, ad hoc: the 18 script texts the new runner code sends, run against a stand-in global: script literals checked: 18 problems: 0",
+  "ls runtime/aim-presentation.txt after all checks: No such file or directory"
+ ],
+ "not_done": [
+  "No stage has run against a game. Every answer in the dry run is a stand-in written from the probes' source; what the game really returns is unknown.",
+  "The bridge side (the aimtrace command, the reading of runtime/aim-presentation.txt) was only read to confirm the log wording and file names; I did not build or test it.",
+  "serverfacts sends the collect file after the probe has finished and paged its rows, as the brief says. That is probably more than 1.5 s after the kill, so the draft's 'within 1.5 s of the kill' is not met.",
+  "The ability probe's 45 s limit cannot stop the probe: it exposes no abort. The runner only reports NOT DONE.",
+  "-AimOriginalFirst with -KeepOpen: the runner still removes the file at reenter and at its end, but the game stays open afterwards.",
+  "The opticX backward count has no measured reference figure; only the adsFrac count was checked against the notes.",
+  "The few larger residuals and the 144 and uncapped recordings were not re-examined with read-aim-trace.py; there is no real trace file yet."
+ ],
+ "risks": [
+  "If the runner is killed before it has seen a game process, no watchdog exists yet and runtime/aim-presentation.txt stays; the owner's next range entry would run the original aim routine. The next runner start without the switch removes it; otherwise delete it by hand.",
+  "While an -AimOriginalFirst run is in its first entry the file exists on disk; nothing in the runner stops the owner's own launcher from reading it if they start the game then.",
+  "abilities presses the slot keys, Fire and AltFire. With rounds left in the magazine a Fire press on an unequipped slot shoots the dummy, and it sends no AbilityCancel, so a held grenade or targeting state can carry into the next slot or stage.",
+  "combatevents leaves a reinstalled v3 adapter with counters from zero, not the one the range setup installed. hitsetup after it in the same entry is not the same test.",
+  "If the game ends or a script call fails inside combatevents, the re-send of the v3 adapter may fail too; the transcript prints the answer and 'damage feedback adapter now'.",
+  "server-facts wrappers sit on shared prototypes between arm and collect. If the collect file cannot be sent they stay for the session; the runner sends collect even when arming said no.",
+  "The summaries parse saved JSON with ConvertFrom-Json (PowerShell 5.1), which refuses objects whose keys differ only by case or are empty. Then the line reads 'no readable result'; the saved file is still complete.",
+  "A result over 49,000 characters is fetched in parts by separate script calls a moment later; a still-running ability probe could change between parts.",
+  "aimtrace waits up to 40 s for logs/aim-trace.tsv to stop growing. At a low frame rate 2000 frames may take longer and the copy would be missed or partial; the transcript says so.",
+  "Call counting in aimtrace swaps the component's interface-table pointer for the length of the trace (the draft's own risk); a leave during the trace relies on the bridge's abort.",
+  "python is taken from %LOCALAPPDATA%\\Programs\\Python\\Python3* or PATH. If none is found the two reader lines say so and the stage carries on."
+ ],
+ "how_to_run": [
+  "Proposed single session (needs the owner's word; not started by me): powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\\run-hands-off-session.ps1 -Tag ver60 -BuildVersion 60 -AimOriginalFirst -Stages aimtrace,gate,hitsetup,serverfacts,leave,reenter,aimtrace,gate,combatevents,abilities,leave",
+  "Entry 1 (original aim routine; the file is written before the launcher starts): aimtrace needs only the range entry (body at spawn, no rounds used) and a bridge with the aimtrace command.",
+  "gate needs the body at spawn; it leaves the second body 4 m from the dummy with a full magazine of 12.",
+  "hitsetup needs gate, a fresh dummy and the setup's own adapter, so it comes before any candidate; it uses 6 rounds and kills the dummy.",
+  "serverfacts needs gate, the replaced dummy (1.5 s later) and the remaining 6 rounds; it installs nothing and leaves the magazine empty.",
+  "leave then reenter: reenter removes runtime/aim-presentation.txt before Practice starts, so entry 2 runs the fix with a fresh body, magazine, dummy and setup adapter.",
+  "Entry 2: aimtrace again at spawn (compare aim-trace-ver60-1.tsv with -2.tsv and the two 'recording:' lines); gate again (files gate-2, after-gate-2).",
+  "combatevents needs gate, a fresh dummy and 6 rounds; afterwards the v3 adapter is a reinstalled one.",
+  "abilities comes last: it needs gate's position, and its Fire presses and any grenade may damage the dummy, which nothing after it depends on.",
+  "The final leave checks that the range can still be left after the candidates were removed.",
+  "Read logs\\hands-off-ver60.txt. Look for: 'aim presentation' lines (written, removed twice); 'trace:' and 'recording:' lines per entry; 'damage feedback from the range setup (feedback-1): PASS'; 'server-collect:' with its three lines; three 'combat events, ...: PASS/FAIL' lines; 'abilities-as-is' and 'abilities-with-candidate' with a line per slot; every 'removed' and 'sent again' line.",
+  "Saved under logs\\: aim-trace-ver60-1.tsv and -2.tsv, and feel-ver60-*.json for aim-trace-1/2, server-arm, server-shots, server-collect, combat-arm, combat-shots, combat-collect, combat-events, abilities-as-is, abilities-with-candidate, explosion-candidate.",
+  "Offline checks any time: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\\tests\\runner-stage-dry-run.ps1 ; node --test tools/test-*.cjs ; python tools\\tests\\test-read-aim-trace.py ; python tools\\tests\\test-count-aim-backsteps.py"
+ ]
+}

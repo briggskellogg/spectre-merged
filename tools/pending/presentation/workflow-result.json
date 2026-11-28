@@ -1,0 +1,632 @@
+{
+ "enemy-hits.md": {
+  "summary": "1. I found why last night's combat-event stand-in reached no listener, by reading the code (new):\n   - The probe listened on the player state's EventReceived (ps+0x6f0). Only the client half of NetMulticastHandleGameplayEvents broadcasts it: image+0x31bf5e0, player-state table slot 0x790; the table is at image+0x767c138.\n   - That code calls GetNetMode (image+0x55e00b0) and returns unless the mode is 3, a network client (31bf5fa to 31bf602). Standalone is mode 0, so the broadcast can never happen there.\n   - The ability-task listeners belong to JSGA_EventListenerDelegate. It is server-only and auto-activated (17186 to 17188) and lives on an avatar state's ability system (17437 to 17438). The candidate sent to the player state's system. The probe found the ability on none of the 3 systems (32 specs), so it is probably not granted (inferred).\n2. The server's route for \"an enemy was hit\" (read, except where marked inferred):\n   - PlayerDamaged.Victim reached the victim avatar's system. The listener called QueueGameplayEventForMulticast (17278).\n   - On every client, NetMulticastHandleGameplayEvents broadcast EventReceived (the queue-to-multicast link is inferred).\n   - The listener at 204607 to 204614 then broadcast the victim pawn's OnTakeAnyDamage. This is the only per-hit victim signal that reached the shooter's machine.\n3. Kill feed (read, partly inferred): NetMulticastBroadcastDeath's body (0x31bec60) calls each local controller's HUD (controller+0x480) at 0x3620840 with source, target, causer, context and tags. That shape matches ScriptHUD.ShowKillEvent (101237), which feeds the obituary (91556). Nothing in the client sends it.\n4. Death delegates (read): NetMulticastBroadcastAvatarDeath's body (0x3194dd0) has no net-mode test. Through 0x31c3a40 it fires the player state's OnAvatarDeath (+0x788) and OnAllAvatarsDeath (+0x798). Nothing sends it.\n5. ClientNotifyDidDamage (0x31bf1d0) also writes the damage record into the HUD at +0x67c to +0x6b0, so the v59 adapter already feeds whatever draws the hit marker. Whether a marker is drawn is not read or measured.\n6. Hit and kill sounds work as measured; nobody has listened to them yet. The kill confirmation is stuck at the first sound because the kill count stays 0.\n7. The hit reaction (the HitReaction and StartHitReactionTimeline events), the death animation, ragdoll and teleport-out effect are Blueprint or native code with no script caller. Not settled.\n8. The most valuable missing piece is a stand-in for the client halves of the three broadcasts:\n   - (a) for each hit, broadcast the victim player state's EventReceived with PlayerDamaged.Victim. This is script-only and the one aimed at enemy hits.\n   - (b) on a kill, NetMulticastBroadcastAvatarDeath. (c) on a kill, NetMulticastBroadcastDeath, or ShowKillEvent directly.\n   - (b) and (c) need the bridge, and their parameter layouts must be read in the running game.",
+  "items": [
+   {
+    "what": "Hit-marker sounds (armour, armour break, body, head)",
+    "chain": "ClientNotifyDidDamage (thunk image+0x36dc910, body 0x31bf1d0) broadcasts DidDamage at ps+0x6e0 (READ 31bf28f-31bf2cb). The listener at 81747-81753 calls HandleDidDamageSounds (81772-81791): nothing for a kill shot; armour break gives HitMarkerArmorBreakEvent; a headshot gives HitMarkerHeadshotNoHelmetEvent; otherwise the armour or no-armour event. The server was the sender; the stand-in is mod/restore-local-damage-feedback.js, which fills 4 fields (lines 107-113).",
+    "stops": "Should work. Measured in runs hits1, ver59 and ver60: every hit gave the expected events and PlayUISound handed back a component. Nobody has listened yet. HitMarkerHeadshotHelmetEvent (68870) is never chosen by this handler (READ 81782-81787).",
+    "status": "works (measured)",
+    "repair": "None needed. Confirm audibility with sound on.",
+    "measure": "Audio capture or the owner listening; the playing ids from PlayUISound for six shots."
+   },
+   {
+    "what": "On-screen hit marker on the crosshair (and its variants)",
+    "chain": "Body of ClientNotifyDidDamage (READ 31bf1ea-31bf289): the owner must be a Spectre controller (class 0x36ac6d0); controller+0x480 must be of class 0x3621240 (the HUD; INFERRED, because the same object receives the kill event). It stores [world+0x5e8] at HUD+0x67c and copies the 0x34-byte FNotifyDidDamageInfo to HUD+0x680..+0x6b0, then broadcasts DidDamage. No script reads this for drawing.",
+    "stops": "The input reaches the HUD since v59 (READ). The drawing is native or a Blueprint widget and was not read. Fields the adapter leaves at their defaults are copied too (INFERRED risk).",
+    "status": "unknown",
+    "repair": "Probably none. If a marker needs other fields, they must first be identified from the HUD's reader.",
+    "measure": "The HUD class at controller+0x480; the 0x38 bytes at HUD+0x67c before and after each notification; a screenshot or HUD widget visibility 50 ms after each of six hits."
+   },
+   {
+    "what": "Kill sounds (first or last body, headshot, weapon override) and the escalating kill confirmation",
+    "chain": "BP_InformAboutKill (80834-80839, asserts IS_CLIENT) calls HandleKillShotSounds (81792-81826): the kill event by IsLastLivingAvatar and headshot; GetOverrideKillSound; the confirmation is KillConfirmationEvents[NumKillsThisRound % len]. The sender is the stand-in adapter, line 123.",
+    "stops": "The kill sounds work (measured). The escalation is stuck: NumKillsThisRound stays 0 and has no script writer (measured in ver60). The server's scoring advanced it (INFERRED).",
+    "status": "works (measured)",
+    "repair": "Try the game's own JS game mode ProcessKillScore (50977-50979), which calls a native super.ProcessKillScore (body unread). If that leaves the count at 0, nothing of the original writer is left; a stand-in would rest only on the getter and the % rule.",
+    "measure": "NumKillsThisRound before and after one call of gameMode.ProcessKillScore(killerPS, victimPS, item, bone, tags), and the confirmation sound chosen on the next kill."
+   },
+   {
+    "what": "Kill feed (obituary), kill banner and kill-ceremony icon",
+    "chain": "NetMulticastBroadcastDeath (thunk 0x36dc100, parameters 0xd8, calls slot 0x808) has its body at 0x31bec60. It loops over the world's controllers; for local Spectre controllers it calls 0x32a2030, which calls HUD (controller+0x480) at 0x3620840 with (source, target, causer, context handle, tags) (READ). That shape matches ScriptHUD.ShowKillEvent 101237-101270 (INFERRED), which fills FEventFeedMessage (elimination or kill icon from VictimNumAvatarStatesAlive, critical variant) and calls HudLayer.AddEventMessage and OnKillEvent. The event-feed widget then makes an 'Obituary' entry (91539, 91556-91586). The body also broadcasts controller+0x720.",
+    "stops": "Nothing in the client calls NetMulticastBroadcastDeath; the dedicated server did. Script cannot call it (its flags lack BlueprintCallable; sixth session).",
+    "status": "broken (read)",
+    "repair": "(i) The bridge calls the reflected NetMulticastBroadcastDeath on the player state through ProcessEvent (standalone runs a multicast locally), with the 0xd8 parameters filled from the kill the adapter detects. The layout must be read from the function's properties. (ii) Smaller: script calls hud.ShowKillEvent(killerAvatar, victimAvatar, weapon, context, sourceTags) directly. Stand-in parts: the sender, and the choice of context and tags (not in the client).",
+    "measure": "The reflected parameter properties of NetMulticastBroadcastDeath; a ProcessEvent watch counting ShowKillEvent and AddToEventFeed on the HUD at the kill (expected 0 today); after experiment (ii), the HUD layer's event messages and the obituary entries."
+   },
+   {
+    "what": "Combat report (damage dealt and taken per enemy, with hit locations)",
+    "chain": "JSGA_EventListenerDelegate (17182-17513): AutoActivateOnGrant, NetExecutionPolicy 3 (server only), on an avatar state's system (17437-17438). WaitGameplayEvent tasks (17195-17213) for PlayerDamaged.Attacker (17222-17263), .Victim (17272-17312) and Died (17317-17348) fill combatReportMap. It is shown through ClientShowRoundDamageStats on death or round end (17346, 17449).",
+    "stops": "Not found in standalone: no map on 3 systems and 32 specs (measured, ver60 arm); probably not granted (INFERRED). No sender of the events. In the range it would show only on the player's own death or at a round end.",
+    "status": "broken (inferred)",
+    "repair": "Grant the game's own ability class to the avatar systems as the server did (the grant source is a Blueprint or data asset, not readable), and send the events to the avatar systems, not the player-state system. Low priority for the range.",
+    "measure": "The class name of every granted ability spec on the 2 player-state and 4 avatar systems."
+   },
+   {
+    "what": "Impact effects on the enemy's body (blood, sparks, armour flash, decals)",
+    "chain": "The weapon's local gameplay cues: GameplayCue.Impact.WeaponInstant (variants .Large, .Immune, .Exit.Large at 55471-55489) and Weapon.BulletTrail. Cue tags with no script use: Impact.HitConfirm, PointDamage, Flinch, InactiveAvatarDamaged. GE_DirectDamage_C has no cues (measured ver59).",
+    "stops": "Should work: the hits1 census handed 11 WeaponInstant cues for 11 shots to their presentation (measured). The visuals are not measured. Who sent HitConfirm, PointDamage or Flinch is unknown (native or asset; INFERRED server attribute-set code).",
+    "status": "should work (read)",
+    "repair": "None for WeaponInstant. For the others, first find whether they were ever executed.",
+    "measure": "Cue census with every cue tag, its handling class, its target actor and any Ak playing id, over six shots."
+   },
+   {
+    "what": "Impact sounds on body, armour and head, heard in the world",
+    "chain": "INFERRED to be inside the impact cue Blueprints (not readable). The script's 3D gameplay sounds go through LibAudio.playSound, which calls visionManagerSubsystem.PlayInstantSound/PlaySound(IS_SERVER, ...) (69997-70026).",
+    "stops": "Never listened to. Possible cross-cutting cause (INFERRED): in standalone IS_SERVER is true, and the native vision-manager sound functions may take a server branch that replicates to viewers instead of playing locally. Their bodies are unread (candidates: 0x84/0x88-parameter functions such as image+0x37d11d0 and 0x37d16b0).",
+    "status": "unknown",
+    "repair": "If the server branch is confirmed, run the vision manager's own sound function with the client argument for the local viewer; that is a stand-in only for the argument. Read the native body first.",
+    "measure": "One 3D sound through LibAudio.playSound with the first argument true and then false: the playing ids and audibility. The cue census Ak ids per impact. An audio capture."
+   },
+   {
+    "what": "The enemy's hit reaction (flinch, stagger, additive hit)",
+    "chain": "JS_SpectrePawnFT.HitReaction(Bone, HitDirection, ImpactOrigin) and StartHitReactionTimeline() are Blueprint-implemented events (78355-78358, 78561-78572) with no script caller, so their caller is a Blueprint (INFERRED). Candidates: the impact cue (local), or a Blueprint bound to the pawn's OnTakeAnyDamage, which the client got through EventReceived (204607-204614).",
+    "stops": "The owner sees the body as 'somewhat reactive'; the route in use is unknown. If the reaction hangs on OnTakeAnyDamage, it stops at C1: EventReceived never fires in standalone (READ 31bf5fa-31bf602).",
+    "status": "unknown",
+    "repair": "If it is the OnTakeAnyDamage route: the C1 repair (broadcast EventReceived with PlayerDamaged.Victim). If it is the cue route: nothing missing.",
+    "measure": "A ProcessEvent watch counting calls and callers of HitReaction and StartHitReactionTimeline on the dummy's class; the bindings of the dummy pawn's OnTakeAnyDamage; anim instance montage, physics blend and spine/head bone transforms for 600 ms after each of six hits; then the same with experiment C1."
+   },
+   {
+    "what": "The victim's pain and death voice, and the player's own hurt sounds, force feedback and damage direction",
+    "chain": "handleTakeDamageVO (81164-81180) runs only from HandlePlayerTookDamageSounds (81827-81858). That returns unless the victim is the local view target (81828), and its caller is gated on !HasAuthority() (81756). Force feedback is at 81758-81762. The damage direction is 204583-204603, through HandleViewPlayerTookDamage and the IncomingDamageIndicators.",
+    "stops": "An enemy's pain voice is not played on the shooter's machine in the original either (READ). For the local player as victim, all of these need EventReceived (never fires in standalone), and the sounds and voice also need !HasAuthority, which is false in standalone.",
+    "status": "broken (read)",
+    "repair": "Enemy: nothing missing. Local player: the C1 broadcast restores the direction indicator; the sounds, voice and force feedback would also need the authority gate passed, a separate stand-in.",
+    "measure": "Not needed for enemy hits. For self-damage from a grenade: EventReceived events on the local player state and the indicator store's IncomingDamageMapEvent."
+   },
+   {
+    "what": "Per-hit victim event (PlayerDamaged.Victim, then EventReceived, then the victim pawn's OnTakeAnyDamage)",
+    "chain": "Server: native damage code sent the event to the victim avatar's system (INFERRED); JSGA_EventListenerDelegate.HandlePlayerTookDamage called victimPS.QueueGameplayEventForMulticast (17278); NetMulticastHandleGameplayEvents (thunk 0x36d7c40, TArray of 0xb8-byte FGameplayEventData, slot 0x790, body 0x31bf5e0). On clients each event was copied and EventReceived (ps+0x6f0) broadcast (READ 31bf660-31bf734). Listeners 81754 and 204580-204616; 204613 broadcasts AvatarPawn.OnTakeAnyDamage(pawn, magnitude, default damage type, controller left undefined, Instigator).",
+    "stops": "No sender. The multicast's body returns unless the net mode is 3 (READ 31bf5fa-31bf602; GetNetMode at 0x55e00b0 returns 0 without a net driver). The v60 candidate's K2_HandleGameplayEvent on the player-state system cannot reach EventReceived, and the ability tasks live on avatar systems in an ability not granted here.",
+    "status": "broken (read)",
+    "repair": "One consumer of the v59 adapter: for each applied hit, victimPlayerState.EventReceived.Broadcast(GameplayEvent.PlayerDamaged.Victim, payload), as the client's multicast body does. Script broadcasts a native delegate at 204613, so the call shape exists. Payload as the listeners read it: Target (victim avatar), Instigator (shooter avatar), EventMagnitude negative (health only or plus armour: NOT SOURCED), InstigatorTags (execution tags), ContextHandle from the execution if obtainable. Stand-in: the sender and the magnitude rule.",
+    "measure": "The bindings of dummyPS.EventReceived and the dummy pawn's OnTakeAnyDamage; after one experimental broadcast, which bound functions ran (ProcessEvent watch) and the pose change."
+   },
+   {
+    "what": "Death delegates (body died, all bodies dead): elimination alert, team panel, remaining-enemy voice, abilities ending",
+    "chain": "NetMulticastBroadcastAvatarDeath (thunk 0x3549b30, parameters 0x18, avatar slot 0x668, body 0x3194dd0): the owner must be a player state; then 0x31c3a40(ps, &avatar+0x840, damage, killer, causer) broadcasts OnAvatarDeath (ps+0x788) and, once, OnAllAvatarsDeath (ps+0x798) (READ). Listeners: 80668-80687, 80659-80667, 97074-97079, 181421-181425, onAvatarDeath (76199).",
+    "stops": "No sender in the client. The body has no net-mode test (READ). Not script-callable.",
+    "status": "broken (read)",
+    "repair": "The bridge calls the reflected NetMulticastBroadcastAvatarDeath on the dummy's dying avatar state at the kill (damage float, killer, causer, per the thunk and the OnAvatarDeath signature). The exact offsets must be read in the game. Stand-in: only the call.",
+    "measure": "The reflected parameter layout; script listeners on both player states' OnAvatarDeath and OnAllAvatarsDeath at the kill (expected 0 today); after the experimental call, which listeners ran."
+   },
+   {
+    "what": "The death itself: death animation, ragdoll, dissolve or teleport-out, the pawn's OnPawnDeath",
+    "chain": "The range mode does not tear off pawns (51805). The stand-in mod/restore-local-dummy-lifecycle.js calls the dummy's OnDeathBP (Blueprint) when health reaches 0. TeleportIn and TeleportOut are Blueprint pawn events with no script caller (78359-78362, 78573-78584). The pawn's OnPawnDeath has listeners (78227 IS_CLIENT; abilities; clone). What fires it, and the death-context path (OnDeathContextUpdated, 181420/181440), are native and unread.",
+    "stops": "Measured (sixth session, ver60): the dummy stands at zero health for 1.5 s, then its pawn is destroyed and a new one stands. OnPawnDeath never fired. The native death routine that would animate the death is not called; where it is in the image is not known.",
+    "status": "broken (inferred)",
+    "repair": "Unknown until the native death routine is found. Its likely entry is behind the avatar state's death context. Possibly the bridge calls it as the server's replication would have triggered it on clients.",
+    "measure": "At the kill (+0, +100, +500, +1400 ms): avatar IsDead()/IsAlive(), pawn bIsDead, mesh collision profile and IsSimulatingPhysics, active montage; ProcessEvent watch for OnDeathBP, TeleportOut and TeleportIn and their callers; OnPawnDeath bindings and fires."
+   },
+   {
+    "what": "Dropped items on death",
+    "chain": "ReceiveKilled (50954-50972) drops the inventory only if ShouldPlayerDropInventoryOnDeath. The range mode returns false (51857-51859).",
+    "stops": "Not part of the range by the game's own rule (READ). ReceiveKilled is not called anyway (measured).",
+    "status": "should work (read)",
+    "repair": "None.",
+    "measure": "None needed."
+   },
+   {
+    "what": "What the second body (spectre) does when its other body dies",
+    "chain": "Kill sound first or last body (81838 IsLastLivingAvatar); kill-feed elimination icon (101260-101263); inactive-body death (80674-80683, SpectreEliminatedEvent for the local player only); swap on death (81048-81060, GameplayEvent.Duality.DeathSwap on the avatar system, authority); abilities moving to the other body (24783-24793); cue InactiveAvatarDamaged.",
+    "stops": "The dummy's player state lists 2 avatar states and reports itself as the last living body (measured ver60). The range replaces the dummy, so there is no swap. The kill feed and death-delegate parts stop as in those items.",
+    "status": "broken (inferred)",
+    "repair": "Comes with the death-delegate and kill-feed repairs; nothing extra for the range dummy.",
+    "measure": "IsLastLivingAvatar and the second avatar state's pawn and alive state before and after the kill."
+   }
+  ],
+  "crossCutting": [
+   {
+    "topic": "Why server-to-client broadcasts never fire in standalone",
+    "finding": "The client halves of the server's broadcasts are intact in the image, but nothing sends them. At least one (NetMulticastHandleGameplayEvents) also refuses to run unless the net mode is client.",
+    "evidence": "image+0x31bf5e0: call 0x55e00b0 (GetNetMode: 0 without a net driver, 3 for a client), cmp eax,3, jne to the exit (31bf5fa-31bf602). NetMulticastBroadcastDeath (0x31bec60) and NetMulticastBroadcastAvatarDeath (0x3194dd0) have no such test in the parts read.",
+    "proposal": "Replace each missing send with the game's own receiving code: script broadcasts the delegate the body would have broadcast, or the bridge calls the multicast's UFunction locally. Read each body's gate first."
+   },
+   {
+    "topic": "Where gameplay events must be delivered",
+    "finding": "The script's event listeners (combat report, kills, death) are ability tasks in JSGA_EventListenerDelegate, a server-only ability on avatar-state ability systems. In standalone it is probably not granted.",
+    "evidence": "17186-17188 (AutoActivateOnGrant, NetExecutionPolicy 3), 17437-17438 (owner is an avatar state); the ver60 arm found no map in 32 specs on 3 systems.",
+    "proposal": "Before sending any gameplay event, list the granted ability classes per system. Send to the avatar's system, not the player state's."
+   },
+   {
+    "topic": "3D sound routing with IS_SERVER true",
+    "finding": "LibAudio.playSound passes IS_SERVER (true in standalone) as the first argument of the vision manager's PlaySound/PlayInstantSound. If native code reads it as 'replicate to viewers', ability and world sounds would be silent. This bears on the owner's 'sound effects for abilities don't work'.",
+    "evidence": "69997-70026 (READ). Native bodies unread: SpectreVisionManagerWorldSubsystem functions with 0x6c/0x84/0x88 parameters in logs/native-symbols.tsv (for example image+0x37d11d0, 0x37d16b0).",
+    "proposal": "Read those native bodies for the branch on the bool, and run the probe that plays one sound with true and with false."
+   },
+   {
+    "topic": "The HUD at controller+0x480",
+    "finding": "Both the damage notification and the kill feed go through the object at controller+0x480: the hit record at +0x67c..+0x6b0, and the kill event through 0x3620840.",
+    "evidence": "31bf21f-31bf289; 32a2076-32a210f.",
+    "proposal": "One HUD probe (class, record bytes, widget visibility) settles the hit marker and the kill feed together."
+   },
+   {
+    "topic": "Player-state table for later work",
+    "finding": "The native player-state function table is at image+0x767c138 (slot 0x790 = 0x31bf5e0, 0x808 = 0x31bec60, 0x818 = 0x31bf1d0, 0x820 = 0x31bea50). The avatar-state slot 0x668 is 0x3194dd0 (bridge dump).",
+    "evidence": "Found by matching the three slot bodies already dumped from a live player state (logs/hands-off-ver59.txt 70-72, logs/range-bridge.log); my scratch script eh_vt.py.",
+    "proposal": "Use the table to read the other player-state handlers offline. Note: the 0x820 body (0x31bea50) reads no parameter in the part read, so its match to ClientInformAboutKill needs a second look."
+   }
+  ],
+  "openQuestions": [
+   "Does the HUD draw a hit marker from HUD+0x67c..+0x6b0, and does it need FNotifyDidDamageInfo fields the adapter leaves at their defaults?",
+   "Which Blueprint calls HitReaction and StartHitReactionTimeline: the impact cue, or a listener on OnTakeAnyDamage?",
+   "What fires the pawn's OnPawnDeath and plays a humanoid death animation (the native death-context path, unread)?",
+   "Did the native ProcessKillScore advance NumKillsThisRound, and is that code still in the client?",
+   "On which player state (killer's or victim's) did the server call NetMulticastBroadcastDeath, and what did it put in the context and tags?",
+   "What are the reflected parameter layouts of NetMulticastBroadcastDeath (0xd8) and NetMulticastBroadcastAvatarDeath (0x18)?",
+   "Does the vision manager's PlayInstantSound/PlaySound with bIsServer true play locally in standalone?",
+   "Was EventMagnitude of PlayerDamaged.Victim health only or health plus armour?",
+   "Is the slot-0x820 body (0x31bea50) really ClientInformAboutKill's implementation (it reads no parameter in the part read)?",
+   "Who granted JSGA_EventListenerDelegate on the server (a Blueprint or data asset, not readable)?"
+  ],
+  "reportFile": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\pending\\presentation\\enemy-hits.md"
+ },
+ "sounds.md": {
+  "summary": "1. Main cause (READ from the image): six native vision-manager sound functions (PlaySound, PlayInstantSound, StartLoopingSound, UpdateLoopingSound, StopLoopingSound, StopOneShotSound; thunks image+0x37d2860, 0x37d24c0, 0x37d1ec0, 0x37d1be0, 0x37d1990, 0x37d2260) play only on their client branch: viewable present, bIsServer false, RPC component present. The server branch is not in the client image. The script passes Entry_1.IS_SERVER, which is true in standalone, so these functions return without doing anything. Four more vision-manager functions (the to-viewer and remote variants) have empty bodies.\n2. That silences every LibAudio.playSound, playLoopingSound and stop or update call; the operations PlaySound1P3POperation, PlayLoopSoundOperation and InstantPlaySoundOperation; every projectile bounce and explosion (67783, 67798); cue loops and 3P cue sounds; placed-object sounds; Adrena-Link's inject sound; and the puck's bounce and arrival.\n3. Server halves stripped in the script (READ): playSoundToViewer, playSoundToTeam, PostGlobalSound, PostVOEventToTeam and PostVOEventGlobally are empty (70054-70087, 70396-70399). That silences team voice lines, purchase confirm, refund and fail sounds, puck recall result sounds and the swap transfer sound.\n4. These routes do not take the server flag, so they work (READ): PlayUISound (measured), LibScript.PlayAkEvent, LibAkAudio, playLocalSound and playLocalLoopingSound, and own or announcer voice gated on IS_CLIENT. That matches what the owner hears: interface sounds yes, ability and world sounds no.\n5. Eight native local-sound posts skip when the actor's Role is 3 (cmp byte [x+0x114],3; je). The bridge covers only the weapon fire sound and stop. The others, among them a weapon loop-position update at 0x343f0b2, are not identified.\n6. The Wwise phase states are set by the candidate step (manifest line 44). Open: whether the sponsor sound database is loaded. loadSounds (80989) is skipped when SetSponsor gets a sponsor whose GrantedItemClassesLoaded is already filled.\n7. Smallest repair (R1): in the standalone range, call the six subsystem functions with false, the value a client passes, and supply the local controller's RPC component where a caller passed none. This runs the client branch that is already in the image. To-viewer, to-team and team voice need stand-ins that call the client receiving ends still present: VisionManagerRPCComponent.ClientCall* \u2192 local play (READ 0x341e1a0-0x341e38b), and ASpectrePlayerState.ClientPostVOEvent (80627).\n8. Nothing has ever been listened to: tests set the game instance's master volume to 0 unless -Audible is given.",
+  "items": [
+   {
+    "what": "World sounds sent through the vision manager (LibAudio.playSound, playSoundWithLocalPawn; string and AkEvent sounds)",
+    "chain": "LibAudio.playSound 69997-70026: returns 0 if no viewable (70002); gets localPC.VisionManagerRPCComponent if IS_CLIENT (70007); calls USpectreVisionManagerWorldSubsystem.PlaySound(IS_SERVER, viewable, opts, rpc, force3P) (70018) or PlayInstantSound(IS_SERVER, ...) (70023). Native thunks: 0x37d24c0 (PlaySound) calls 0x3426bc0(this, !force3P, opts) and 0x37d2860 (PlayInstantSound) calls 0x3426f70(this, opts), only if viewable!=0 && !bIsServer && rpc!=0 (0x37d27fc-0x37d2828, 0x37d2b9a-0x37d2bba). Otherwise they return opts+0x48, which is 0.",
+    "stops": "READ: IS_SERVER is true in standalone (7981), so the native function posts nothing. The server branch that sent ClientCall* to the viewers is not in the client image. The viewable is only tested for null on a client; it is not passed to the local play.",
+    "status": "broken (read)",
+    "repair": "R1: in the standalone range wrap the subsystem's PlaySound and PlayInstantSound (or copies of the LibAudio statics) so the first argument is false, the client value. The client branch, 1P/3P choice, database, position and id are the game's. Stand-in: treating the local machine as the one client.",
+    "measure": "P1: wrap LibAudio.playSound and the subsystem methods; record the first argument, viewable and rpc null or not, the sound name or event, SoundType and the return value (expected 0). P3: one PlayInstantSound(false, localPawn viewable, opts with a grenade AkExplodeEvent path, controller RPC) returns non-zero, against 0 with true."
+   },
+   {
+    "what": "Looping world sounds and their updates and stops (playLoopingSound, updateLoopingSound, stopLoopingSound, StopOneShotSound)",
+    "chain": "70133-70216 and 70088-70112 call StartLoopingSound, UpdateLoopingSound, StopLoopingSound and StopOneShotSound with IS_SERVER. Thunks 0x37d1ec0 \u2192 0x3428780, 0x37d1be0 (name UpdateLoopingSound resolved in logs/native-symbols.tsv) \u2192 0x3429150, 0x37d1990 \u2192 0x3429970 and 0x37d2260 \u2192 0x3427260, each only if !bIsServer.",
+    "stops": "READ: dropped. The start returns 0, so the script's own id != 0 tests skip every later update and stop (70201).",
+    "status": "broken (read)",
+    "repair": "R1, same wrappers for the four looping and stop functions.",
+    "measure": "P1: return value of playLoopingSound (expected 0) for the Hex Barrier GameSoundName, the Hidden Grasp LifetimeLoop and the JSGC_HealOvertime loops."
+   },
+   {
+    "what": "Sounds sent to one viewer or one team (purchase confirm, refund and fail; puck recall success and invalid; scan results; global sounds)",
+    "chain": "playSoundToViewer 70054-70057 has the body `return AK_INVALID_PLAYING_ID`; playSoundToTeam (70058-70066) uses it; PostGlobalSound 70086 is empty. Callers include 80391, 80448, 80459, 68191-68206, 42193, 35713, 30978 and 31545.",
+    "stops": "READ: the server half is stripped from the script, so nothing is posted.",
+    "status": "broken (read)",
+    "repair": "R2, stand-in: when the viewer is a local player pawn (for team: the local player is on that team), call LibAudio.playLocalSound(sound, loc, rot). That is what the receiving end ClientCallPlayInstantSound \u2192 PlayInstantLocalSound does (READ 0x341e1a0-0x341e1c6). Stand-in parts: the recipient choice, and which ClientCall the server used (INFERRED from the PlayInstantRemoteSound_ToViewer use at 73693).",
+    "measure": "P1: count playSoundToViewer calls with sound name and viewer during a purchase and a puck recall; they return 0 and nothing else follows."
+   },
+   {
+    "what": "Team voice lines of every ability, and global announcer lines",
+    "chain": "PostVOEventToTeam (70396) and PostVOEventGlobally (70398) are empty. Callers: throw 11487, place 14947, heal 13976/13990, trap 11700/11873, TeamVOEventOperation 74990 (Adrena-Link 17570, flash 3088), and others.",
+    "stops": "READ: stripped; nothing is posted.",
+    "status": "broken (read)",
+    "repair": "R3, stand-in: call the local player state's ClientPostVOEvent(tag, speaker, -1, overrideVoiceData, overrideVoiceTag). That is the client RPC still in the image (thunk image+0x36dba50, logs/native-symbols.tsv:2415), with argument order as the script's own call at 80627. Stand-in parts: the recipients (teammates; whether the speaker hears their own line) and the team argument.",
+    "measure": "P7: one ClientPostVOEvent call with an ability's TeamVOGameplayTag gives no error; in an -Audible session the owner says whether the line is heard."
+   },
+   {
+    "what": "State-machine sound operations (InstantPlaySoundOperation, PlaySound1P3POperation, PlayLoopSoundOperation)",
+    "chain": "InstantPlaySoundOperation.internal_playSound (73671-73698) runs only if Object_IsServer, and calls PlayInstantRemoteSound_ToViewer(true, ...) (73693, native body empty) or PlayInstantSound(true, vision, opts, null) (73696). PlaySound1P3POperation.internal_triggerSound (74876-74910) calls PlaySound or PlayInstantSound(IS_SERVER, ownerPawn viewable, opts, ownerPawn.TryGetControlledVisionManagerRPCComponent()). PlayLoopSoundOperation (74714-74726) calls LibAudio.playLoopingSound, update and stop.",
+    "stops": "READ: every branch hands true to the native function, which then does nothing. For InstantPlaySoundOperation the RPC is also null. Users: the swap transfer (19454), Hidden Grasp states (11724, 11727, 11847, 11850, 11901), Adrena-Link inject and remove (17565-17597), flash projectile loop (5320), and others.",
+    "status": "broken (read)",
+    "repair": "R1 covers PlaySound1P3POperation and PlayLoopSoundOperation unchanged. For InstantPlaySoundOperation also supply the local controller's RPC component, as playSound does at 70007 (stand-in). For its local-only to-viewer branch use R2 when the viewer is the local player's.",
+    "measure": "P1: for each operation record the call, its first argument, the rpc null or not and the return value, while placing Hidden Grasp, using Adrena-Link and swapping."
+   },
+   {
+    "what": "Local, interface and direct Wwise sounds (playLocalSound, playLocalLoopingSound, PlayUISound, LibScript.PlayAkEvent, LibAkAudio)",
+    "chain": "playLocalSound 70067-70085 \u2192 PlayLocalSound_1P/_3P / PlayInstantLocalSound (thunks 0x37d0bb0/0x37d0a40/0x37d08d0, no test) \u2192 0x3426bc0/0x3426f70. PlayUISound 70250-70258 \u2192 PostOnComponent or SpawnAkComponentAtLocation. LibScript.PlayAkEvent \u2192 LibAkAudio.PostEvent (71158). LibAkAudio = UAkGameplayStatics (197094).",
+    "stops": "should work. PlayUISound measured working since v59. The local functions first return early if the obfuscated call 0x2256380 is true (0x3426f8f-0x3426f96); what it tests is unknown (INFERRED: a 'no audio' or dedicated-server test).",
+    "status": "works (measured)",
+    "repair": "none needed",
+    "measure": "P5: the return value of 0x3426bc0/0x3426f70 for a playLocalSound call (for example the grenade throw-mode toggle, 20106) is non-zero; record the value 0x2256380 returns once."
+   },
+   {
+    "what": "Own and announcer voice (PostPlayerVOEvent, PostGenericVOEvent(ByTag), PostVOEventLocally); range welcome line",
+    "chain": "70355-70395: IS_CLIENT \u2192 LibSpectreAudio.PostPlayerVOWithParams / PostGenericVOEvent*. Welcome: JS_ShootingRangeGameState.onLoadingScreenDone (48529-48536) \u2192 PostGenericVOEventByTag(VO.TUT.welcometorange, pawn, Voice.Announcer), registered in ReceiveBeginPlay on the loading-screen subsystem (48522-48527).",
+    "stops": "Script side should run (IS_CLIENT is true); the native side was not read. The welcome line plays only if OnLoadingScreenDone is broadcast after the game state's ReceiveBeginPlay (INFERRED).",
+    "status": "should work (read)",
+    "repair": "none known; if onLoadingScreenDone never runs, call it once after setup (stand-in: timing only)",
+    "measure": "P6: a counter on onLoadingScreenDone and on LibSpectreAudio.PostGenericVOEventByTag with its tag; the owner says whether 'welcome to the range' is heard."
+   },
+   {
+    "what": "Victim-side hurt sounds and hurt voice (the player hit by their own grenade; the dummy)",
+    "chain": "EventReceived listener (81754-81770): for PlayerDamaged.Victim and only if !playerState.HasAuthority() (81756) \u2192 HandlePlayerTookDamageSounds (PlayUISound) and handleTakeDamageVO (81162-81180, PostPlayerVOEvent).",
+    "stops": "READ: no sender of the PlayerDamaged.Victim event (measured ver60), and the player state is role 3, so HasAuthority is true and the branch is skipped. These are victim-side only, so the dummy's are never heard by the shooter in the original either (INFERRED).",
+    "status": "broken (read)",
+    "repair": "none for the dummy (the original did not play them to the shooter). For the player's own self-damage: a stand-in delivery of the event plus the authority test, which needs server-side facts not in the client.",
+    "measure": "P1: no PostPlayerVOEvent with VO.YOW.* and no DamageReceived* PlayUISound after the player is hit by their own splinter grenade."
+   },
+   {
+    "what": "Native presentation sounds skipped on authority (8 sites: weapon loop-position update and seven unidentified)",
+    "chain": "Callers of the local post functions found by a full rel32 scan. Sites 0x31764d0, 0x32c3df6, 0x32d8bf6, 0x3368123, 0x3368336/0x33686cd, 0x369040e, 0x32e6e5e and 0x343f0b2 run `cmp byte [actor+0x114],3; je skip` before the post (+0x114 is the Role byte, as read in tools/LocalServerCalls.h:37). Several also need the controller RPC component (+0x850) through 0x32e6600.",
+    "stops": "READ: skipped whenever the actor is role 3 (weapons, projectiles, placed actors, avatar states, the dummy). The bridge removes this test only in its copies of 0x3442600 and 0x3440030. INFERRED: 0x343ee00 is a weapon loop update (next to the weapon fire functions, calls 0x3442400); 0x32e66f0 is near the aim component.",
+    "status": "broken (read)",
+    "repair": "R4: verified copies with the jump removed, for the local player's actors only, as done for 0x3440030 (tools/LocalNativeCopy.h:133-136). Only for sites P5 shows are reached. No stand-in.",
+    "measure": "P5: entry counters on 0x3426bc0, 0x3426f70, 0x3428780, 0x3429150 and 0x3429970 by return address, plus, per gate site, a count of how often the actor is role 3, during fire, reload, equip, movement and abilities."
+   },
+   {
+    "what": "Weapon fire, reload, equip and dry fire",
+    "chain": "Fire: native 0x3442600 \u2192 0x3426bc0, loops 0x3428780; stop 0x3440030. The bridge runs verified copies (tools/LocalWeaponPresentation.h:36-41; build-v60.json firingPresentation true). Reload, equip and dry fire: no script sound (GA_WeaponReload 21381-21725); native or montage notifies.",
+    "stops": "Fire should play (READ: the copies call the local post). Loop-position update at 0x343f0b2 skipped on authority (read). Reload, equip and dry fire not located (unknown).",
+    "status": "should work (read)",
+    "repair": "none for fire; R4 for 0x343ee00 if P5 shows it reached during automatic fire",
+    "measure": "P5 during a magazine of automatic fire, a reload, an equip and an empty trigger: callers and return values; then the owner listening (-Audible)."
+   },
+   {
+    "what": "Bullet impacts on the world and on a body, armour and head (3D sounds, not the UI marker)",
+    "chain": "Impact cue image+0x3361e30 runs for the local player's shots through the bridge's copy (tools/LocalShotPresentation.h:28-33). It makes no direct call to the vision-manager local posts; it calls other helpers (for example 0x2cd5710 twice) whose meaning is unread.",
+    "stops": "INFERRED: world impact sounds play with the copy if the cue posts them. Body, armour and head impacts are unknown (surface or Blueprint).",
+    "status": "unknown",
+    "repair": "none until measured",
+    "measure": "P5 plus a Wwise-post hook: shots into concrete and into the dummy's body, armour and head; record whether any post happens per shot."
+   },
+   {
+    "what": "Hit, armour-break, headshot and kill interface sounds",
+    "chain": "ClientNotifyDidDamage \u2192 DidDamage \u2192 HandleDidDamageSounds (81771-81790) \u2192 PlayUISound; BP_InformAboutKill \u2192 kill sounds (81821-81824). Supplied by mod/restore-local-damage-feedback.js.",
+    "stops": "should work",
+    "status": "works (measured)",
+    "repair": "none",
+    "measure": "already measured (hitsetup PASS, components returned)"
+   },
+   {
+    "what": "Footsteps, jump, land, crouch slide",
+    "chain": "Native. JS_SpectrePlayerController.HandleFootstepSound (79319-79333) is a native callback for the minimap icon only. The clone bot shows the server's form: PlaySound(true, viewable, {SoundType 1 or GetLandedSoundFor, SurfaceType}, null, true) (38493-38500, 38610-38616).",
+    "stops": "Unknown. The local pawns are role 2, so native authority tests would pass (INFERRED). Clone bot footsteps are dropped (read).",
+    "status": "unknown",
+    "repair": "none until measured; the clone bot via R1 plus a supplied RPC (stand-in)",
+    "measure": "P5 while walking, jumping, landing and sliding: callers of the local post functions and their returns."
+   },
+   {
+    "what": "Puck: throw, flight, bounce, landing, recall result, disc arrival; body swap",
+    "chain": "JS_RedeployThrow_Projectile (68100) \u2192 JS_BaseRedeployThrow_Projectile (42719) \u2192 JS_BaseProjectile: bounce 67798 and explode 67783 (playSound); recall success or invalid playSoundToViewer (68191-68206); arrival playSound RedeployCompleteAudio (42361); interrupt playSoundToViewer (42193). Swap: TransferSoundOp, an InstantPlaySoundOperation that is local-only and 2D (19454); queue and denied: PlayUISound (19156, 19166, 19870).",
+    "stops": "READ: bounce, landing and arrival dropped; recall result and interrupt stripped; swap transfer: native to-viewer body empty; queue and denied sounds work. Throw: no script sound (montage or Blueprint, unknown).",
+    "status": "broken (read)",
+    "repair": "R1 (bounce, landing, arrival); R2 (recall result, interrupt, swap transfer, as stand-in)",
+    "measure": "P1 during a puck throw, recall and swap: each call, its first argument and its return."
+   },
+   {
+    "what": "Pinnacle kit: splinter grenade, Adrena-Link, flash",
+    "chain": "Splinter: bounce 67798, explosion 67783, splinter spawn 68677 (playSound). Adrena-Link: PlaySound1P3POperation InjectRemoveSound (17565, 17578, 17597); JSGC_HealOvertime loops (23935, 23946); TeamVOEvent (17570). Flash: bounce and bang 67798 and 67783; JSGC_Flashed sets Wwise state EarRing (53164); 1P cue event via playLocalSound (53514).",
+    "stops": "READ: every playSound and operation path dropped; voice stripped. The ear-ring state and any 1P cue event work. Equip and throw sounds not in the script (unknown).",
+    "status": "broken (read)",
+    "repair": "R1 (all dropped sounds); R3 (voice, stand-in)",
+    "measure": "P1 during one slot of each: list the calls and returns; after R1, the owner listening."
+   },
+   {
+    "what": "Bloom kit: Hex Barrier, Twin Mend, Swarm Grenade",
+    "chain": "Hex Barrier: JS_MedicShieldActor.ReceiveBeginPlay loop GameSoundName (24103) and 'MedicShieldActorDeploy' (24104), stop 24111; place voice 14947. Twin Mend: invalid target via LibAkAudio.PostEventAtLocation (13981, 13994); valid target via team voice (13976, 13990); heal-over-time loops. Swarm: projectile 67798 and 67783; BP_ToxinSphere_C has no script sound (Blueprint).",
+    "stops": "READ: barrier deploy and loop dropped; Twin Mend's invalid-target sound plays (at full health it is the only thing the game does, by its own rule); voice stripped; grenade dropped; sphere unknown. The barrier's string sounds also need the sponsor database (open point).",
+    "status": "broken (read)",
+    "repair": "R1; R3 (voice); R5 if P4 shows names unresolved",
+    "measure": "P1 and P4 with Bloom: Does3POneShotSoundExist(8,'MedicShieldActorDeploy'), Does3PLoopingSoundExist(25, barrier.GameSoundName), plus every call during the three slots."
+   },
+   {
+    "what": "Morrgen kit: smoke, Meltdown, Hidden Grasp",
+    "chain": "Smoke: projectile 67798 and 67783; JS_AreaControl_VisionBlocker.ReceiveBeginPlay: if IS_CLIENT playSound(ActivateAK, ..., true) (12337-12338). Meltdown: projectile; BP_AreaControl_Secondary_AcidPuddle_C has no script sound. Hidden Grasp: if IS_CLIENT playLoopingSound(LifetimeLoop) (12001-12008); InstantPlaySoundOperation activation, triggered and destroyed (11724, 11847, 11901); PlayLoopSoundOperation (11727, 11850); stealth and unstealth playLocalSound when an enemy enters or leaves (11771, 11787); voice 11700 and 11873.",
+    "stops": "READ: on a real client the IS_CLIENT-gated calls carried false and played; here they carry true and are dropped. Operations dropped; stealth sounds work; voice stripped; puddle unknown.",
+    "status": "broken (read)",
+    "repair": "R1 (plus a supplied RPC for InstantPlaySoundOperation, stand-in); R3 for voice",
+    "measure": "P1 during the three slots, with the trap placed next to the dummy so the stealth and trigger paths run."
+   },
+   {
+    "what": "The dummy being hit, killed and respawning (sounds on its body)",
+    "chain": "No script sound for the victim's body. Killer-side kill sounds are via PlayUISound (work). Victim-side sounds need a non-authority player state and the missing event (81756). Respawn is the stand-in restore-local-dummy-lifecycle.js; no respawn sound in the script.",
+    "stops": "Unknown for 3D body impact and death sounds (cue, montage or Blueprint); victim-side never (read).",
+    "status": "unknown",
+    "repair": "none until measured",
+    "measure": "P5 and the Wwise-post hook around a body hit, a kill and the respawn 1.5 s later."
+   },
+   {
+    "what": "Interface in the range: buy menu, purchases, sponsor screen, denied actions",
+    "chain": "Buy menu open: LibScript.PlayAkEvent(BuyMenuOpen) (117118) and state BuyMenuOpened (117122). Hover and click: PlayUISound (118084, 119923). Purchase confirm, refund and fail: playSoundToViewer (80391, 80448, 80454-80462). Denied: PlayUISound (78274-78280, 14864, 67815). Practice sponsor menu (178035-178291): no script sounds.",
+    "stops": "READ: purchase confirm, refund and fail are stripped; the rest are direct and should play.",
+    "status": "broken (read)",
+    "repair": "R2 for the purchase sounds (stand-in recipient choice)",
+    "measure": "P1 during one purchase, one refused purchase and one denied equip: the calls and their returns."
+   },
+   {
+    "what": "Audio state: Wwise phase states, music states, sponsor sound database, volume",
+    "chain": "Controller ReceiveBeginPlay: SetAudioGameplayState and SetAudioMatchState (78860-78861) \u2192 LibSpectreAudio.SetAudioStateActive; firing-upgrade and WeaponAimState via K2_SetState (78884-78901); music stinger on loading-screen done (78921-78924). Range setup step mod/candidate/synchronize-practice-audio-state.js repeats the two phase calls (manifest line 44). Sponsor database: startSponsorLoad \u2192 loadSounds(SponsorTag) (80989), skipped by SetSponsor when GrantedItemClassesLoaded is filled (80931-80936). Volume: GameInstance.SetMasterVolume (126478); tests set it to 0 (run-hands-off-session.ps1:212).",
+    "stops": "INFERRED: phase states are set (the setup step passes). Open: the database after a sponsor round trip or on re-entry; whether the original had the same gap is not known.",
+    "status": "should work (read)",
+    "repair": "R5 only if P4 shows names unresolved: call the game's own LibAudio.loadSounds(ps.PlayerSponsor.SponsorTag) once per range world and after each sponsor change (stand-in: the moment)",
+    "measure": "P4: Does*SoundExist for the sponsor's names, GrantedItemClassesLoaded.length before each SetSponsor, and loadSounds calls (P1) on first entry, after Soldier \u2192 Guardian \u2192 Soldier, and on re-entry."
+   }
+  ],
+  "crossCutting": [
+   {
+    "topic": "The server flag in the vision manager",
+    "finding": "In this client build the vision-manager sound functions contain only the client branch. The script passes IS_SERVER, which is true in standalone, so every world sound routed through the vision manager is dropped silently and returns id 0.",
+    "evidence": "READ: thunks image+0x37d2860, 0x37d24c0, 0x37d1ec0, 0x37d1be0, 0x37d1990 and 0x37d2260 each test bIsServer and call the local post only when it is false; five other subsystem thunks have no call at all. Bundle 70018, 70023, 70150, 70184, 70213, 74895, 74904, 73693 and 73696 pass IS_SERVER or a literal true.",
+    "proposal": "One adapter in the standalone range that passes false (the client value) to these six functions and supplies the local controller's VisionManagerRPCComponent when a caller passes null. Prove it first with P3 (one call with false and one with true)."
+   },
+   {
+    "topic": "Server halves removed from the script",
+    "finding": "The to-viewer, to-team, global-sound and team-voice functions are empty bodies. Their client receiving ends still exist natively: VisionManagerRPCComponent.ClientCall* \u2192 local play, and ASpectrePlayerState.ClientPostVOEvent.",
+    "evidence": "READ: bundle 70054-70057, 70086, 70396-70399; image+0x341e1a0-0x341e38b (ClientCall* implementations tail-jump to the local posts with no role test); logs/native-symbols.tsv:2415; script use of ClientPostVOEvent at 80627.",
+    "proposal": "Stand-ins that call those receiving ends for the local player only, each marked with the recipient rule as the stand-in part."
+   },
+   {
+    "topic": "Native authority tests on presentation sounds",
+    "finding": "The same 'skip on Role 3' pattern the bridge already removed for weapon firing exists at eight more native sound posts, with classes unidentified.",
+    "evidence": "READ: cmp byte [x+0x114],3; je before calls to 0x3426bc0, 0x3426f70, 0x3428780 or 0x3429150 at 0x31764d0, 0x32c3df6, 0x32d8bf6, 0x3368123, 0x3368336/0x33686cd, 0x369040e, 0x32e6e5e and 0x343f0b2.",
+    "proposal": "P5 entry counters by return address first; then verified copies only for the sites that are reached, as done for 0x3440030."
+   },
+   {
+    "topic": "Measurement of sound",
+    "finding": "Every test so far ran with master volume 0. 'Works' has only ever meant 'the call returned a component or id'.",
+    "evidence": "READ: tools/run-hands-off-session.ps1:212-221 (gi.SetMasterVolume(0)), -Audible switch at line 53/216.",
+    "proposal": "Pair every sound repair with one -Audible check by the owner, or a capture of the game process's own audio output, and set the pass terms on ids returned before listening."
+   },
+   {
+    "topic": "1P/3P and double play after the repair",
+    "finding": "The client branch plays 1P unless force3P. For UAkAudioEvent sounds there is no 1P/3P choice (PlayInstantLocalSound). Code that ran on both sides in the original game may post twice once both halves run locally. The local post de-duplicates by PlayingID.",
+    "evidence": "READ: 0x37d2816-0x37d2826 (dl = !force3P); 0x3426f9c-0x3426ff3 (PlayingID set lookup); 0x341e1a0 (instant has no flag).",
+    "proposal": "In P1 after R1, count posts per event name within 100 ms per emitter; any pair is a double to fix at its call site."
+   }
+  ],
+  "openQuestions": [
+   "What does the obfuscated call 0x2256380 at the start of the local post functions test? If it is true in standalone, even playLocalSound would be silent. Settle with P5: one non-zero return from 0x3426bc0 or 0x3426f70.",
+   "Does the local ShootingRangeController have a non-null VisionManagerRPCComponent (controller+0x850 as read through 0x32e6600), and do the local pawns resolve it through TryGetControlledVisionManagerRPCComponent? R1 needs both. Settle with P2.",
+   "Can a script adapter wrap USpectreVisionManagerWorldSubsystem.prototype methods, or only the LibAudio statics? Wrapping a static works (mod/probe/feel-probe-start.js:68). P1 settles it.",
+   "Is the sponsor's sound database loaded after a kit round trip and on re-entry (SetSponsor skips loadSounds when GrantedItemClassesLoaded is filled)? P4.",
+   "Which native classes own the eight authority-gated sound posts, and are footsteps, equip, reload and dry fire among them? P5.",
+   "Do Blueprint graphs (GC_* cue actors, BP_ToxinSphere_C, the acid puddle, GAP grenades) or montage notifies post sounds directly to Wwise? Only a native Wwise-post hook or listening can tell.",
+   "Did the original speaker hear their own team voice lines, and which recipients did the server pick? This decides the R3 stand-in. Ask the owner what they remember.",
+   "Does OnLoadingScreenDone fire after the range game state's ReceiveBeginPlay, so the welcome line is posted? P6."
+  ],
+  "reportFile": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\pending\\presentation\\sounds.md"
+ },
+ "animations.md": {
+  "summary": "1. Aim arcs and placement previews are probably never drawn. That includes the puck's throw arc and travel line, every grenade arc, the Partition and Prepared Wall previews, and Twin Mend's target marker. All of them use SpawnTemporaryLocalActorOperation, which refuses to run when IsCosmetic && IsAuthority() (READ bundle 75151-75156). The player's ability machines hold authority in standalone (INFERRED). One probe settles it.\n2. A working ability proves nothing about its montage being seen. The montage operations keep their own fixed-tick clock (timer, relevant notifies, IsMontageCompleted, GetCurrentSectionName). INFERRED: the SpawnProjectile notify can fire without any mesh playing. No ability montage, item montage or knife attack (bLocalOnly) has ever been sampled.\n3. First-person weapon montages were seen playing on the arms mesh in v38 to v40: fire, reload, draw, put-away, optic zoom (MEASURED). Nothing has looked again since the v58 pacing change. The player called them intermittent on Nov 3.\n4. 14 of 18 ability projectile classes are drawn 717 to 985 m from where they fly in v60 (MEASURED kits1/barrier1). v60 hooks the display on 4 class names. Repair: v61's class-chain hook alone, behind its own switch.\n5. Dupe's clone holds an invisible weapon: its weapon actors get mesh, anim class and cosmetics only if !HasAuthority() (READ 38415). The clone is locally spawned, so it has authority (INFERRED).\n6. Works (measured): fixed-tick presentation phase and state-machine cosmetic interpolation, optic zoom, the player's own world impacts, the swap screen effect, puck flight, flash whiteout, recoil, the v60 aim fix. Cue actors appear for Pinnacle and Pulsefinder. Muzzle flash should work (the v48 copy restores two Niagara updates) but nobody has looked.\n7. No cue actor and no GameplayCue tag appeared for the Swarm Grenade's poison on the dummy, or for most placed abilities. Unknown whether those effects carry cues.\n8. Actors spawned during play get the interpolation copy only on the 750 ms object walk. INFERRED: their first \u2264750 ms of per-frame visuals are skipped.\n9. The inactive body has no input (only one body has FixedTickInputProxy.FixedTickInput, READ 19339-19343). The bridge's weapon, shot-cue, projectile and aim presentation are selected by the local player state, so they would cover it. Camera modifier ops would leak to the player's camera if that body ran abilities (READ 72164-72185).",
+  "items": [
+   {
+    "what": "Ability montages on the arms and body (throw, place, inject, wind-up)",
+    "chain": "Ability states build FSpectreState1P3PMontageOperationConfiguration {Montage1P, Montage3P} and hand it to a Pawn1P3PMontageOperation (30 uses): puck throw 16267-16274 and 16308-16320, PlaceObject_PlaceStateGroup 14890, Prepared Wall 1049-1060, grenade wind-up 10877-10895. Flow waits on the op's OnAnimMontageFinished (wired by onFirstPersonAnimTimerFinished, 73935-73937), on RelevantNotifies (16313, 16333-16335), on IsMontageCompleted (16500) and on GetCurrentSectionName (21493). The play rule is native (USpectreState1P3PMontagePawnOperation, ConfigureMontages thunk image+0x3767310 -> vcall +0x3a8), not read.",
+    "stops": "Not established. INFERRED from the timer and notify naming: the op keeps time without a mesh, so last night's notify-driven flow is no evidence the montage is drawn. The same op type does play the 1P reload montage in standalone (see the weapon item), so it probably plays. INFERRED.",
+    "status": "unknown",
+    "repair": "None until measured. If the mesh does not play it, the gate is inside the native op: a class-B gate to unlock with a verified copy, like the optic and weapon-effect gates.",
+    "measure": "For every kit slot, on every rendered frame: pawn.GetMesh1P().GetAnimInstance().GetCurrentActiveMontage() and Montage_GetPosition, the same on pawn.Mesh. Beside them the op's MontageConfiguration.Montage1P, IsMontageCompleted(), GetCurrentSectionName(). Pass: the arms anim instance shows the op's Montage1P while the op runs, and its position advances."
+   },
+   {
+    "what": "Ability item montages (the grenade, device or disc in the hand) and hiding it after release",
+    "chain": "Item1P3PMontageOperation (30 uses): ItemThrowAnim, ItemCookAnim, ItemWindupThrowAnim. CanRunOperationLocallyBP requires Montage1P !== null, then the native rule (73986-73993). HideItemMeshOperation hides the item after release (16336, 16362; 72767-72783).",
+    "stops": "Unknown: same native rule as the pawn op. READ: no role test in the script part.",
+    "status": "unknown",
+    "repair": "As for the pawn montages.",
+    "measure": "Per frame during each throw and placement: item.GetItemMesh().GetAnimInstance().GetCurrentActiveMontage(), its position, and item.GetItemMesh().bHiddenInGame."
+   },
+   {
+    "what": "First-person weapon animation: fire, reload, draw, put-away, optic zoom",
+    "chain": "Reload: ReloadAnimOperation (pawn montage op) with ReloadAnimations.*.PlayerMontages.FirstPersonMontage, plus an item op (bundle 21416-21432). Fire, draw and put-away come from the native weapon states (4 idle, 5 fire, 6 reload, 2 put-away). Optic zoom comes from the weapon tick, which skipped its visual zoom under authority; the bridge runs a copy without that skip (tools/LocalWeaponPresentation.h 2-4, gate 0x34310a4).",
+    "stops": "Should work. MEASURED on Mesh1P: AN_*_Fire_1P, *_Reload_1P, *_WeaponDraw_1P, *_WeaponPutAway_1P, AN_AR_Heavy_ADS_OpticZoomIn/Out_ADD_1P (logs/reload-fidelity-v38b.txt, logs/action-interruptions-paced-v40a.txt). The player called them intermittent on Nov 3 (SPECTRE-MERGED.md 40). Not re-measured since v58 pacing.",
+    "status": "works (measured)",
+    "repair": "None known.",
+    "measure": "Re-run runtime/test-original-reload-fidelity.js on v60 for each gun. Per frame: Mesh1P montage name and position across fire, reload, draw and put-away. Count the actions where the expected montage never appears, or its position stalls for more than two frames."
+   },
+   {
+    "what": "Knife attack animation",
+    "chain": "MeleeAttackState plays the attack montage with bLocalOnly = true for pawn and item (bundle 14302-14314). The hit window runs on fixed-tick frames (14351-14359), not on the montage.",
+    "stops": "Unknown: what bLocalOnly tests is native. Only the knife's draw and put-away were ever seen (MEASURED logs/action-interruptions-paced-v40a.txt).",
+    "status": "unknown",
+    "repair": "None until measured.",
+    "measure": "Knife equipped, Fire three times 0.6 s apart. Per frame: Mesh1P montage name and position. Pass: the attack montages of MeleeItem.getAttackMontageData(i) appear in turn."
+   },
+   {
+    "what": "Weapon inspect animation",
+    "chain": "None in script: the only Inspect names are the locker UI (READ bundle 164158-189107).",
+    "stops": "Unknown whether the build has one. If it does, it is native or Blueprint.",
+    "status": "unknown",
+    "repair": "None.",
+    "measure": "Read the weapon's reflected montage-typed properties (extend the v38b fidelity inventory) for an inspect montage."
+   },
+   {
+    "what": "Aim down sights: sight easing, FOV, optic overlay widget",
+    "chain": "UWeaponADS_SM. Overlay built in onInterpolate when the view target's player state is the owner's (bundle 20981-21001). The sight eases with GetADSFrac, written in the presentation phase. v60's step-start copy removes the authority knock (tools/LocalAimPresentation.h 2-29).",
+    "stops": "Should work, and was seen working: MEASURED ver60, 0 of 282 frames backward (FIRST-PRINCIPLES.md 386-391); optic transitions MEASURED in v38.",
+    "status": "works (measured)",
+    "repair": "None.",
+    "measure": "Already covered by tools/count-aim-backsteps.py on each new build."
+   },
+   {
+    "what": "Recoil: view kick and gun kick",
+    "chain": "Firing event image+0x343fb70 sends the view impulse via 0x345c390. The bridge's copy removes the authority jump at 0x343fd42 (tools/prepare-native-copies.py 37; runtime/offline-restoration/weapon-effects-candidate.json viewEvent).",
+    "stops": "Should work, and was seen working: MEASURED ver58 to ver60; the kicks follow the authored list (FIRST-PRINCIPLES.md 306, 390).",
+    "status": "works (measured)",
+    "repair": "None.",
+    "measure": "Existing recoil stages."
+   },
+   {
+    "what": "Muzzle flash and the weapon's second effect (probably shell or smoke)",
+    "chain": "The weapon effects update image+0x34340b0 updates two Niagara components (weapon+0x1568, +0x14e8) and skipped both under authority. v48+ runs a copy with 0x3434341 '74 10' removed (weapon-effects-candidate.json). Muzzle system NS_MuzzleFlash_Pistol; Blueprint events OnFireStartMuzzleFX/OnFireStopMuzzleFX (MEASURED dumps logs/gun-presentation-v49a.txt, logs/fidelity-inventory-v38b.txt). The firing event sets the dirty flag weapon+0x153c at 0x343fc26.",
+    "stops": "Should work. The evidence file itself says it is not evidence that fire events reach these components. What the second component draws is INFERRED (shell or smoke, from there being two).",
+    "status": "should work (read)",
+    "repair": "None known.",
+    "measure": "After each of ten shots, within 50 ms: GetAsset() and IsActive() of every UNiagaraComponent on the weapon, and whether weapon+0x153c is cleared the next frame. Pass: the muzzle component is active after every shot."
+   },
+   {
+    "what": "Tracers and world impacts from the player's own shots",
+    "chain": "The weapon raises GameplayCue.Weapon.BulletTrail and GameplayCue.Impact.WeaponInstant. Under authority the cue manager queues them for a replication proxy that standalone lacks. The bridge routes the local player's shot context through the manager's local delivery (slot 0x2d0, type 2) and runs copies of the impact (0x3361e30) and trail (0x33096a0) handlers without their authority skips (tools/LocalShotPresentation.h 31-60; gates tools/NativeCopyMetadata.h 1587, 1623).",
+    "stops": "Works for impacts on the world. MEASURED: NS_BulletSquib_Concrete active at the hit (SPECTRE-MERGED.md 44); cue census hits1 handed 22 trail and 11 impact cues for 11 shots (FIRST-PRINCIPLES.md 267). Trail drawing not measured. Impacts on the dummy are the colleague's.",
+    "status": "works (measured)",
+    "repair": "None for the world.",
+    "measure": "cuecensus during five shots at a wall. Per shot, the active pooled Niagara components whose asset name contains Trail or Tracer."
+   },
+   {
+    "what": "Aim arcs and placement previews (grenade arcs, puck throw arc and travel line, wall previews, Twin Mend target marker, Siphon arc, ping marker)",
+    "chain": "Prediction-line groups and targeting states spawn the preview through SpawnTemporaryLocalActorOperation (9 uses): grenades 11059-11060, puck 16138-16146, Partition 12762, Prepared Wall 949/953, Twin Mend 13929, Siphon 33116, ping 27434. CanRunOperationLocallyBP returns false when IsCosmetic && this.IsAuthority() (75151-75156; IsCosmetic defaults to true, 75145).",
+    "stops": "READ: the refusal at 75152. INFERRED: the player's ability machines carry the authority byte +0x31 in standalone (the bridge installs its interpolation copy exactly on such machines, tools/LocalRangeBridge.cpp 175-182), and IsAuthority() reads it. The native IsAuthority entries jump out of the image and were not read. On a real client the owning machine is not the authority, so the preview showed there.",
+    "status": "broken (inferred)",
+    "repair": "Range-setup adapter. Replace SpawnTemporaryLocalActorOperation.prototype.CanRunOperationLocallyBP: in net mode 0, for an op whose StateMachine.OwnerPawn belongs to the local player state, return Object.getPrototypeOf(SpawnTemporaryLocalActorOperation.prototype).CanRunOperationLocallyBP.call(this) (the native rule a client reaches); otherwise call the original. Stand-in part: only the 'not authority' answer, based on the client's role in the original. Precedent: a replaced script prototype method is reached from native for script classes (MEASURED OnExplode wrapper, FIRST-PRINCIPLES.md 464).",
+    "measure": "Puck held in targeting 1 s, then a grenade. Every 100 ms: PredictionLineGroup.SpawnPredictionSplineOp.SpawnedActor (null or actor), that op's IsAuthority(), IsLocalStateHolder(), CanRunOperationLocallyBP(), and new actors deriving from AProjectilePredictionSplineActor or JS_SplineMeshActor. Broken if SpawnedActor stays null while IsAuthority() is true."
+   },
+   {
+    "what": "Puck: trail, landing disc and recall effects (flight and swap listed separately)",
+    "chain": "Trail: NiagaraTrail coloured under IS_CLIENT (68127-68133), handed to the projectile proxy (68136-68140). Disc: spawned by the stand-in for the stripped SpawnRedeployDiscForPlayer (mod/restore-local-puck.js; original 70483). DeployState.onEnterState calls the Blueprint SpawnClientEffects(..., ShouldShowRecallFX(), ...) with no role test (42077-42106, 42390-42407). Success calls BP_OnRecallSuccess(ShouldShowRecallFX()) (42378).",
+    "stops": "Should work (READ: no gate). The redeploy is MEASURED working; its effects were never looked at.",
+    "status": "should work (read)",
+    "repair": "None known.",
+    "measure": "During a throw: projectile.NiagaraTrail.IsActive() and the proxy's components. After landing, every 100 ms until destroyed: the disc's Niagara and mesh components, IsVisible() and IsActive()."
+   },
+   {
+    "what": "Puck flight drawn where it flies",
+    "chain": "The projectile display copy of image+0x30c8950 selects the main simulated state. Installed from the script ReceiveBeginPlay hook (JS_RedeployThrow_Projectile is one of v60's four names).",
+    "stops": "Should work, and was seen working: MEASURED within 0.0000153 units of the simulation (SPECTRE-MERGED.md 51, 63, 66).",
+    "status": "works (measured)",
+    "repair": "None.",
+    "measure": "Existing puck display probe."
+   },
+   {
+    "what": "Swap and its screen effect (chromatic distortion, swap cues)",
+    "chain": "GA_Swap GameplayCueOperations: GameplayCue.DualLife.Swap.Full/.Electricity/.Flash plus rumble (19450-19453). Post-process blend components need the network-driver test answered; the bridge does that for the standalone world (tools/LocalPostProcessPresentation.h).",
+    "stops": "Should work, and was seen working: MEASURED v41b, PP_Duality_Swap seen, 126 frames with the original modifiers (SPECTRE-MERGED.md 46).",
+    "status": "works (measured)",
+    "repair": "None.",
+    "measure": "Existing swap probe."
+   },
+   {
+    "what": "Flight of the other ability projectiles (Pulsefinder waves, Wave Scan, Hull Mine, Patches, Dazzler, Hyper Dome, Vector Wall, Nano Sphere, Glare Burst and Siphon waves, Recon daggers)",
+    "chain": "The same display copy as the puck, installed only from the script ReceiveBeginPlay hook. v60 hooks four classes by name (FIRST-PRINCIPLES.md 414; tools/LocalProjectilePresentation.h 8-12 describes the v61 change).",
+    "stops": "READ from the run record (measured in kits1 and barrier1): unhooked classes are drawn 717 to 985 m from their simulation (FIRST-PRINCIPLES.md 461, 509).",
+    "status": "broken (read)",
+    "repair": "v61's class-chain selector alone: hook every script ReceiveBeginPlay of a class deriving from AbilityProjectile (it found and hooked all 18 in ver61). Put it behind its own switch, without v61's image-table switch, as FIRST-PRINCIPLES.md 501 plans. All game code.",
+    "measure": "Kit probe's drawn-versus-simulated distance per projectile class, hook on and off in one entry. Pass: largest drift under 100 cm for every class."
+   },
+   {
+    "what": "Per-frame visuals of newly spawned ability actors (timer bars, bank and spin rotations, wind-downs)",
+    "chain": "State machines on spawned actors with onInterpolate: Partition wind-down 9848, Patches 22161, Momentum seeker 25881, Recon sensor 29923, Ice Block 32328, Hull Mine arming 35164, pulse scanner 35886. They run only through the bridge's Interpolate copy (gate 0x339502e on +0x31).",
+    "stops": "The copy reaches a new machine only when the bridge's object walk passes it: a full pass every 750 ms (READ tools/LocalRangeBridge.cpp 198-217). INFERRED: up to 750 ms of a new actor's cosmetic interpolation is skipped.",
+    "status": "broken (inferred)",
+    "repair": "Install the existing Interpolate copy on an actor's machines when the projectile begin-play hook or the explosion-actor adapter first sees the actor. Bridge code only.",
+    "measure": "For one Hull Mine and one Partition wall: the frame of the first onInterpolate call (counting wrapper on the state prototype) against the actor's spawn frame."
+   },
+   {
+    "what": "Gameplay cue actors of abilities and their visuals",
+    "chain": "Script cue classes test only the target class, IsFirstPerson() and the local view target, never a role: 52930-53044, 53369-53676, 53156-53267, 53846-53933, 54112-54150, 54739-54767, 54565-54640. Delivery: effect cues go through the cue manager; state cues through GameplayCueOperation (11 uses).",
+    "stops": "MEASURED (kits1 new-classes): GC_Soldier_Adrenaline_HealOverTime_C, _Lifetime_C, GC_SoldierAdrenaline_ThermalVision_C, GC_FlashBlend_C, GC_Recon_Detected_C, with their GameplayCue tags on the bodies. No cue actor or GameplayCue tag for the Swarm Grenade's poison on the dummy, although the dummy carried Poisoned and Burning and lost health, and none for most placed abilities. The cause is not known: no cue on the effect, a static cue (no actor, no tag), or no delivery.",
+    "status": "unknown",
+    "repair": "None until measured. If an effect carries a cue that is not delivered, extend the v40 reroute (local delivery, slot 0x2d0) to that route, as done for shot cues.",
+    "measure": "Per slot: cuecensus (tools/LocalDiagnostics.h 164-225) and, for every effect class found on a target, effectClass.GetDefaultObject().GameplayCues. Look for new GC_* actor classes and handled tags under GameplayCue.Ability.* and GameplayCue.Effects.*."
+   },
+   {
+    "what": "Screen effects of the local player: flash, adrenaline and thermal vision, toxin, damage direction",
+    "chain": "Flash: JSGC_Flashed plus the post-process camera modifier when the view target is the target (52960). Adrenaline: onInterpolate writes MPC Drain when first person (17703-17706), plus the thermal-vision cue. Toxin: pawn post-process cue if the effect has one (INFERRED). Damage direction: ClientShowDamageDirectionIndicator (79450), with one script caller (36726). The 'I was hit' handler runs only without authority (81756).",
+    "stops": "Flash MEASURED working (SPECTRE-MERGED.md 25; kits1 Effect.Flashed). Thermal-vision cue actor MEASURED present. Toxin never measured. Damage direction for weapon and grenade damage: the sender was server or native (INFERRED from the client-function shape and the single script caller), and the 81756 branch is never taken in standalone (READ).",
+    "status": "unknown",
+    "repair": "Flash and adrenaline: none. Damage direction and self-hit: a stand-in for the server's client call, only after the colleague's victim-event work shows which fields exist.",
+    "measure": "Stand in the toxin sphere 2 s: class names of PlayerCameraManager modifiers, and the bridge's 'Original local screen cue started' lines."
+   },
+   {
+    "what": "Dupe clone's held and holstered weapon",
+    "chain": "JS_CloneBot.initializeWeaponActors -> createCosmeticItemActor (38380-38427): SetSkeletalMesh, SetInkSettings, SetAnimClass and ApplyCosmeticDataToActor run only if (!this.HasAuthority()) (38415).",
+    "stops": "READ: the branch. INFERRED: the locally spawned clone (BP_SpectreClone_C, MEASURED in kits1) has authority, like every locally spawned actor measured, so both weapon actors stay without a mesh.",
+    "status": "broken (inferred)",
+    "repair": "Wrap JS_CloneBot.prototype.createCosmeticItemActor: call the original, then in net mode 0 with this.HasAuthority(), run the same statements of 38416-38425 on the returned actor. Stand-in part: only the branch condition. INFERRED that the JS-to-JS call at 38385 reaches the replaced method.",
+    "measure": "After Dupe: clone.HasAuthority(), clone.WeaponActor.ItemMesh.SkeletalMesh and clone.HolsteredWeaponActor.ItemMesh.SkeletalMesh (null means broken)."
+   },
+   {
+    "what": "Dupe clone's body animation",
+    "chain": "SetBotParameters and updateBotAnimations set idle, run, walk and crouch sequences from the held item (38467-38517). FixedTick adds forward input (38571-38588). No role test on that path.",
+    "stops": "Should work (READ). Not measured.",
+    "status": "should work (read)",
+    "repair": "None known.",
+    "measure": "During its 5 s life: the clone's BodySkeletalMesh anim instance class, its speed, and OwnerItemRunningSequence non-null."
+   },
+   {
+    "what": "Third-person animation of the body the player is not in (locomotion, aim offset, montages)",
+    "chain": "Its own fixed-tick simulation, presented locally: every group set to local presentation (READ tools/LocalRangeBridge.cpp 690-695). The native USpectreCharacterAnimInstance3P on pawn.Mesh has an inactivity timer the redeploy clears (READ 42353-42355). The montage 1P/3P choice is native; the script's own montage cue chooses by IsFirstPerson() (54133-54137).",
+    "stops": "Unknown. INFERRED: the anim instance reads this pawn's movement and view state, so the picture follows its simulation. The body has no input: only one body has FixedTickInputProxy.FixedTickInput (READ 19339-19343, 19552-19556). The aim offset of an unpossessed pawn probably falls back to a replicated pitch standalone never writes (INFERRED, engine behaviour).",
+    "status": "unknown",
+    "repair": "For the agent goal, input must enter that body's own fixed-tick input, the path the controller's input takes. The bridge's input phase already walks every group with an enabled input object (READ tools/LocalRangeBridge.cpp 410-420). AddMovementInput, as JS_CloneBot uses (38485, 38581), is a different pawn class and is not evidence for this pawn.",
+    "measure": "On the inactive body every 100 ms for 3 s while the player walks: pawn.Mesh.GetAnimInstance() class, IsFirstPerson(), FixedTickInputProxy.FixedTickInput (expected null), GetBaseAimRotation(), GetVelocity(), the 3P active montage. Once: the role and +0x31 of its ability machines."
+   },
+   {
+    "what": "The dummy's own presentation apart from hits and death (idle pose, aim, stencil and outline)",
+    "chain": "BP_Spectre_Bot_ShootingRange_Dummy on BP_Spectre_Pawn_FT. It binds ViewStateComponentUpdate, OnAvatarStateSet and CustomStencilChanged, and has 'Event Teleport In/Out' (MEASURED logs/dummy-blueprint-v42d.txt). Its group gets local presentation. The v60 aim fix is deliberately not on it (READ tools/LocalAimPresentation.h 22-23).",
+    "stops": "Should work (READ: nothing found that stops it). Teleport In/Out belongs to its respawn and is the colleague's.",
+    "status": "should work (read)",
+    "repair": "None.",
+    "measure": "Every 100 ms for 5 s while not hit: dummy.Mesh.GetAnimInstance() class and its active montage."
+   },
+   {
+    "what": "Anim-notify effects inside montages (ink, material and Niagara parameter blends, triggered montages, magazine show/hide)",
+    "chain": "JS_BlendInkSettingsAnimNotifyState, JS_BlendMaterialParametersAnimNotifyState, JS_BlendNiagaraSystemParametersAnimNotifyState (37188-37745), JS_AnimNotify_TriggerMontage (78618), reload magazine notifies (199480-199519).",
+    "stops": "Should work (READ: no role test; only force feedback tests IS_CLIENT, 37766). They run whenever the montage really plays.",
+    "status": "should work (read)",
+    "repair": "None. They depend on the montages actually playing.",
+    "measure": "Covered by the montage sampling: if a montage plays, its notify-state material and Niagara parameters change on the mesh."
+   },
+   {
+    "what": "Fixed-tick presentation phase run by the bridge (input collection, local presentation, state-machine Interpolate, aim step-start)",
+    "chain": "The manager tick (image+0x2270890) skips local input collection (0x2271ffe) and local presentation (0x2272744) when manager+0xb80 (authority) is set (READ tools/audit-recovery.py 57-58). The bridge runs a verified copy without both jumps (tools/LocalRangeBridge.cpp 226-242) and sets groups +0xb8=1/+0xb9=0 (679-699). State machines get an Interpolate copy without the +0x31 skip at 0x339502e (163-187). v60 adds the view-state step-start copy (tools/LocalAimPresentation.h).",
+    "stops": "Should work, and was seen working since v19 (movement and camera presented). ver60 confirmed the aim fix.",
+    "status": "works (measured)",
+    "repair": "None. Only the 750 ms install delay for new machines (see the new-actor item).",
+    "measure": "Existing frame and aim traces."
+   }
+  ],
+  "crossCutting": [
+   {
+    "topic": "Two script shapes explain the presentation gaps found",
+    "finding": "A cosmetic operation that refuses the authority (SpawnTemporaryLocalActorOperation) and a client branch written if (!HasAuthority()) (JS_CloneBot). A sweep found no other presentation path of either shape: the remaining !HasAuthority() returns guard server work, which runs.",
+    "evidence": "READ bundle 75151-75156 and 38415. The other negated tests are at 28425, 40636, 40648, 63904, 79084, 80588, 81030, 81049, 81092, 83473: all server-side work.",
+    "proposal": "One small range-setup adapter (two prototype replacements, each answering one condition as the owning client would), after the probes confirm both."
+   },
+   {
+    "topic": "Measure pictures, not flow",
+    "finding": "Every ability measurement so far reads state machines, tags, actors and health. None reads an anim instance, a Niagara component's activity or a preview actor. Montage ops keep their own clock, so flow can succeed with nothing drawn. The tests also run off screen and silenced, so nobody has looked.",
+    "evidence": "READ 73935-73937, 16313, 16500, 21493. MEASURED kit recordings logs/feel-kits1-* (no anim or Niagara fields).",
+    "proposal": "Add a per-frame presentation sampler beside the kit walk: the active montage on Mesh1P, Mesh and the item mesh; the IsActive state of the weapon's and ability actors' Niagara components; preview actors. One run then covers montages, item montages, muzzle flash, previews, trail, disc and new-actor interpolation."
+   },
+   {
+    "topic": "Prototype replacement as the repair tool for script gates",
+    "finding": "Native calls reach a replaced script prototype method for script classes, not for Blueprint subclasses. Both repairs proposed here are on script classes.",
+    "evidence": "MEASURED: the OnExplode counting wrapper was called for ten script-class explosions and no Blueprint grenade (FIRST-PRINCIPLES.md 464). Working precedent: mod/restore-local-screen-effects.js.",
+    "proposal": "Use the same pattern, with the stand-in limited to the one branch condition. Record the original method and restore it in dispose and on leave."
+   },
+   {
+    "topic": "Presentation for a second, agent-driven body",
+    "finding": "The bridge's weapon, shot-cue, projectile and aim presentation select by the local player state, so they would cover the inactive body. Camera-modifier operations add to the local camera under IS_CLIENT with no view-target test, so if that body ran abilities they would leak to the player's view. Cues and post-process effects are keyed on the view target and would not leak.",
+    "evidence": "READ tools/LocalRangeBridge.cpp 83-95, 171-174; tools/LocalShotPresentation.h 15-24; tools/LocalAimPresentation.h 25-29; bundle 72164-72185, 52960, 53173.",
+    "proposal": "When the agent work starts, list every IS_CLIENT-only presentation call reached from ability states and check each for an owner or view-target test."
+   },
+   {
+    "topic": "The v61 split",
+    "finding": "Half of v61, the class-chain projectile display hook, is the repair for a measured visual fault (projectiles drawn 717-985 m off). It is held back by a crash not attributed to either half.",
+    "evidence": "FIRST-PRINCIPLES.md 495-501, 461, 509.",
+    "proposal": "Build that half alone behind its own switch, as already planned, and test it first: it removes the largest visible ability fault."
+   }
+  ],
+  "openQuestions": [
+   "What does USpectreStateOperation::IsAuthority() return for the player's ability machines in standalone? (Call it on PredictionLineGroup.SpawnPredictionSplineOp during puck targeting.)",
+   "Does the native pawn and item montage operation play on the mesh when its machine has authority, and what does bLocalOnly test? (Sample the anim instances during throws, placements and knife attacks.)",
+   "Does the Swarm Grenade's poison effect, or any placed-ability effect, carry a gameplay cue? (Read effectClass.GetDefaultObject().GameplayCues; run cuecensus during the slot.)",
+   "Is the weapon's muzzle-flash Niagara component active after each shot, and what does the second component (+0x14e8) draw?",
+   "Are the puck's trail and the landing disc's recall-path effects visible?",
+   "Is the up-to-750 ms wait before new ability actors get the interpolation copy visible?",
+   "What does the third-person anim instance of an unpossessed player body read for aim and locomotion, and does it follow input written into that body's own fixed-tick input?",
+   "Are the reload, draw and fire montages still played every time on v60, after the v58 pacing change? (The player called them intermittent on Nov 3.)"
+  ],
+  "reportFile": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\pending\\presentation\\animations.md"
+ },
+ "census": {
+  "summary": "I built the census of what the game's script asks to play, plus a runner stage that walks it. It is checked offline only; it has never run in the game.\n\nOne thing differs from the brief: the stage is called 'presentation', not 'census'. The runner already has a stage named 'census' (tools/run-hands-off-session.ps1, the old line 1045, which switches on the bridge's server-call census and aimstate). PowerShell runs every switch clause whose name matches, so a second 'census' clause would silently run both.\n\n**The census** (mod/probe/presentation-census.js) wraps 57 script-level entry points. Each call is recorded and then passed on unchanged: same this, same arguments, same return value, and any error the original throws reaches the caller as before. The census's own reads are guarded, so nothing it does can throw into the game.\n- What it covers, with bundle lines in its header (READ):\n  - all LibAudio sound and voice functions (69997-70398) and LibScript.PlayAkEvent / PlayDelayedAkEvent (71157, 71161)\n  - the Wwise library: PostEvent, PostEventAtLocation, SpawnAkComponentAtLocation, StopActor, SetState, plus the per-object Wwise calls on sound events (70252) and sound components (116693, 157780)\n  - the vision manager's play, loop and stop functions (70018-70213, 38500, 73693, 74895), keeping the server flag the caller passed\n  - the native voice and audio-state calls (70304-70379)\n  - montages on bodies (2507, 54141, 78629) and items (2510), and interface widget animations (6389, 98530, 136995)\n  - particle effects (LibFX 5553-67789, SpawnEmitterAtLocation 53508-54758) and gameplay cues (3752-45955, 13955, 13967)\n  - the pawn's HitReaction (78355), reached through the range dummy's class\n- Per call it keeps time, phase, entry point, event or asset name, owner class, which wrapped call it came from inside, and a short note of what came back (a sound's playing ID shows as 'value N').\n- Limits: 600 records with a count of dropped ones; identical consecutive calls become one record with a count. A per-phase tally (up to 400 rows) keeps counting after the record limit.\n- Handles: `mark`, `page` (records or tally, in parts), `report` and `dispose`. `dispose` puts back the same function object with the same property attributes, and removes properties the census created.\n- Anything it cannot reach, replace, or that is not a function is listed under 'not-reachable'. That always includes the state machines' animation and cue operations (72453-72530: no script body, run by native code), the cue handler classes (52948-54810) and the script sound operations (73630, 74671, 74782). Those are module-private; their sound requests still show up through the vision manager entries.\n\n**The stage** runs after 'gate'. It installs the census, sends the bridge's `cuecensus`, then walks these phases:\n1. stand still 2 s\n2. pistol: the same six shots 'hitsetup' fires\n3. respawn: waits up to 8 s for a living dummy\n4. reload, as the 'reload' stage presses it\n5. kit-soldier, kit-guardian, kit-areacontrol, through Invoke-KitWalk with the label 'census'\n6. after-kit-areacontrol: putting the starting sponsor back\n\nEach phase is marked before its action. It is fetched in parts only after the next phase is marked, so nothing asked during the fetch is counted in it. Each phase is saved as logs/feel-<Tag>-census-<phase>.json, with one printed line per distinct call and its count, in plain words. At the end it prints the bridge's cue census lines, saves and prints the report, then disposes the census whatever happened and says so.\n\nInvoke-KitWalk got an optional `-OnKit` hook for the per-kit phases. Without the hook it behaves exactly as before; all the existing kit cases in the dry run still pass.\n\n**Found while reading the bundle (not fixed; the census is built to settle them):**\n- READ: `LibAudio.playSound` and the state machine's sound operation pass IS_SERVER as the first argument to the vision manager (70018, 70023, 70150, 74895). Footsteps and the to-viewer path pass a literal true (38500, 38651, 73693). In standalone IS_SERVER is true (7981).\n- INFERRED: if the native side takes a server path when told it is the server, those sounds would be handed on rather than played locally. The census's 'came back: value 0' lines would show that; AK_INVALID_PLAYING_ID is 0 (70415).\n- READ: these functions have empty bodies \u2014 `playSoundToViewer` (70054, 18 callers), `PostGlobalSound` (70086), `PostVOEventToTeam` (70396, 27 callers) and `PostVOEventGlobally` (70398). They look like server pieces removed from the client.\n- READ: `HitReaction` (78355) and `StartHitReactionTimeline` (78357) have empty script bodies and no script caller. So any call can only come from native code or a Blueprint, and the census sees it only if it goes through the script function.\n- READ: `InstantPlaySoundOperation` plays only when `LibJavascript.Object_IsServer(this)` is true (73673).",
+  "filesCreated": [
+   "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\mod\\probe\\presentation-census.js",
+   "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\test-presentation-census.cjs"
+  ],
+  "filesChanged": [
+   "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\run-hands-off-session.ps1",
+   "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\tests\\runner-stage-dry-run.ps1"
+  ],
+  "howToRun": "In an unattended session, after the gate stage, on a fresh dummy with six rounds in the pistol: `powershell -File tools/run-hands-off-session.ps1 -Tag pres1 -Stages gate,presentation`. Add `,leave` at the end if wanted. Leave out 'hitsetup' in the same range entry unless the magazine has been reloaded.\n\nThe stage takes roughly 3.5 to 4 minutes: three kit walks of about 50 s each, plus the census fetches.\n\nResults:\n- the transcript: logs/hands-off-<Tag>.txt, with the lines that start 'census ' and '  bridge: Cue census'\n- one file per phase: logs/feel-<Tag>-census-<phase>.json (stand, pistol, respawn, reload, kit-soldier, kit-guardian, kit-areacontrol, after-kit-areacontrol)\n- feel-<Tag>-census-install.json and feel-<Tag>-census-report.json\n\nThe runner turns the game's volume down (Set-Silence) unless -Audible is given. Its own comment says the first seconds before scripts can run are audible.\n\nOffline checks:\n- \"/c/Program Files/nodejs/node\" --test tools/test-presentation-census.cjs tools/test-kit-probes.cjs tools/test-ability-check.cjs\n- powershell -File tools/tests/runner-stage-dry-run.ps1",
+  "checks": "All run offline; the game, the launcher and the hands-off runner were not started.\n- **node --test**: test-presentation-census.cjs passes 16 of 16. Together with test-kit-probes.cjs and test-ability-check.cjs, 43 of 43 pass.\n  - The census tests cover: passing calls through (same this, same arguments, same returned object, same thrown error), recording and grouping, nested calls, tallied-only calls, readers that throw (including one that calls a wrapped function itself), the 600 limit and the tally limit, phases and fetching in parts, `dispose` (same function object, same attributes and own-ness; a function wrapped again by something else is left as a pass-through), refusals (no world, not standalone, already installed), the missing dummy, and every result key being a lower-case or hyphenated word.\n  - Four mutation copies of the census, made in the scratchpad (not restoring, dropping arguments, an off-by-one limit, an unguarded reader), are each caught by the tests.\n- **runner-stage-dry-run.ps1**: 'dry run finished: 0 problem(s)'. That includes 10 new presentation checks:\n  - the full sequence of actions, every phase saved, and the pistol phase put together from two parts\n  - a part that does not arrive\n  - an unmarked pistol phase (no shots fired)\n  - an unmarked first phase (nothing walked)\n  - the census not installing, and its file being refused\n  - the kit walk throwing (starting sponsor put back, census removed last)\n  - phase label cleaning\n  - All existing cases (kits, kitsfix, abilities, hitsetup and the rest) still pass with the `-OnKit` change.\n- **PowerShell 5.1** (5.1.26100) parses the runner with 0 errors and finds no &&, ||, ??, ?. or ternary.\n- A one-record phase was checked in 5.1 to serialize its records as an array.\n- All four files have LF line endings (0 CR bytes).",
+  "notDone": [
+   "The census has not run in the game. Two things only the game can show: whether native class objects and prototypes (the Wwise library, LibFX, the vision manager, the anim instance) accept a replaced function, and whether the rewriting of names in script text treats the property names as it does in the bundle. The census reports each entry point it could not replace or reach, so the first run settles both: the 'census: installed; N entry points watched; not watched: ...' line and feel-<Tag>-census-install.json.",
+   "The stage is named 'presentation' instead of 'census'. The existing 'census' stage, which switches on the server-call census and aimstate, is unchanged.",
+   "Calls made by native code or Blueprints are not seen. That includes montages started by the state machines' native animation operations and cues handled natively. For cues the bridge's cuecensus lines are printed, and it stops after its own limits of 48 requests and 96 handled cues. Montages that native code plays have no coverage at all.",
+   "FIRST-PRINCIPLES.md and SPECTRE-MERGED.md are not updated; they were not in the list of files I could change.",
+   "Nothing was built or changed in the bridge (LocalDiagnostics.h). The cue census is used as it is."
+  ],
+  "doubts": [
+   "INFERRED, from the bundle writing to UUserWidget.prototype (9599) and ASpectrePlayerPawn.prototype (8380): native prototypes accept assignment from script. Whether the static functions on native library objects (LibAkAudio, LibFX, LibAbilitySystem, LibSpectreAudio) can be replaced is not known. If they cannot, they are reported as 'not replaceable' and the rest still runs.",
+   "INFERRED: the obfuscating rewrite is applied to my string-literal property keys (for example 'PlaySound' and 'Montage_Play') exactly as to the bundle's own code. The task's stated fact says reflected names are rewritten inside string literals too. If a key does not resolve, the entry shows 'not a function', not a guess.",
+   "Zero counts are not proof that nothing was asked: a call that does not pass through the wrapped holder is not seen. Examples are a function reference stored before the install, or a class with its own copy of the method. HitReaction in particular is seen only if the engine calls the script function by looking it up on the object.",
+   "The owner for an anim instance uses GetOwningActor(), an engine function the game's script never calls (no line in the bundle). It is guarded, and the anim instance's own class name is kept when it fails.",
+   "The pistol phase needs six rounds in the magazine and a fresh dummy, just like 'hitsetup'. Running both in one range entry without a reload in between leaves the pistol empty for the census shots.",
+   "Fetching each phase costs several script round trips (two or more parts, each at most 100 rows). A phase that comes back cut, or not at all, is saved with what arrived and named under notFetched."
+  ]
+ }
+}

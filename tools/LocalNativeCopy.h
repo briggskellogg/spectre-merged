@@ -135,6 +135,16 @@ public:
    if(spec.size!=0x156||memcmp(original+0x12b,guard,sizeof(guard))){discard();return false;}
    memset(code+0x132,0x90,2); // matching original stop, with the real sound ID
   }
+  if(spec.rva==0x3454df0){
+   // View-state component, step start (slot +0x30 of its interface table).
+   // mov rax,[rdi+0x30]; cmp byte [rax+0x32],0; jne; cmp byte [rax+0x31],0;
+   // jne 0x3454ea9; mov rcx,[rax+0x78]. Only the second jump goes: "the
+   // holder has authority, store the holder's own progress". The local test
+   // before it, the group test after it and both stores stay as they are.
+   const unsigned char guard[]={0x48,0x8b,0x47,0x30,0x80,0x78,0x32,0,0x75,0x54,0x80,0x78,0x31,0,0x75,0x4e,0x48,0x8b,0x48,0x78};
+   if(spec.size!=0xeb||memcmp(original+0x5b,guard,sizeof(guard))){discard();return false;}
+   memset(code+0x69,0x90,2);
+  }
   if(spec.rva==0x306d830){
    const unsigned char expected[]={0x0f,0x84,0xbf,0,0,0};
    if(spec.size!=0x119||memcmp(original+0x3d,expected,6)){discard();return false;}

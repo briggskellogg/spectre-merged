@@ -1,0 +1,80 @@
+{
+ "answer": "Proven: the owner's session was not on the Soldier kit. Setup step 13 initialised Sponsor_Guardian and the abilities read from the game are Guardian's shield, heal and toxin grenade (Bloom: Hex Barrier, Twin Mend, Swarm Grenade). No file shows any of those three ever restored or tested; the inventory marks them Unverified. Proven: the grenade script and the bridge filter accept only three projectile classes (Morrgen smoke, Morrgen acid, Soldier splinter), and the script's explosion-actor spawner is stripped to an assert. Proven: charges are granted in full by the sponsor script path, so charges are not the gap. Inferred: toxin grenade throws but its effect never spawns; heal is refused at full health under the range's unlimited-health tag; shield's stop point is unknown. Soldier splinter and flash passed in v47; adrenaline has no test record. The native handler for the slot keys was not located.",
+ "findings": [
+  {
+   "title": "Kit in the owner's session was Guardian, not Soldier",
+   "detail": "The task's fact list is wrong. The range starts on Sponsor_Guardian; its three abilities are shield, heal and toxin grenade. Soldier (Pinnacle) is only present after choosing it in the sponsor menu. All three Bloom items are listed Unverified in restoration-inventory.json lines 315-331.",
+   "evidence": "logs/range-setup-result.txt step 13: \"initialized\":\"[Sponsor_Guardian - <<USpectreSponsorData>>]\". logs/feel-ver59-hit-facts.json abilities: GA_Guardian_Bee_Medic_Shield_TS_C, GA_Guardian_Bee_Medic_Heal_C, GA_Guardian_Bee_ToxinGrenade_Instant_C; grep finds no GA_Soldier in that file.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Grenade restoration covers three projectile classes only",
+   "detail": "Script and bridge both whitelist GAP_AreaControl_VisionBlocker_C, GAP_AreaControl_Secondary_C, GAP_Soldier_Splinter_C. Any other grenade gets no explosion actor. Nothing in mod/ or tools/ names Guardian, Bee, Toxin or Medic.",
+   "evidence": "mod/restore-local-grenades.js: \"if(!acid&&!smoke&&!splinter)return 'Unsupported'\". tools/LocalRangeBridge.cpp line 338 strcmp on the same three names.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Explosion-actor spawn is stripped from the client script",
+   "detail": "JS_BaseProjectile.SpawnExplosionActor is the server piece for every grenade with an ExplosionActorClass. The stub census does not list it. The existing factory replaces it per class through OnProjectileExploded and LibSpectre.SpectreSpawnActor.",
+   "evidence": "Bundle lines 67805-67810: \"SpawnExplosionActor(SpawnTransform) { if (this.ExplosionActorClass) { { (0, Assert_1.assert)(false); } } }\"",
+   "confidence": "proven"
+  },
+  {
+   "title": "Charges are granted locally at full count",
+   "detail": "Charges are the item stack count. The original script grant creates each sponsor item at its count limit, and restore-local-sponsors.js calls it. No server grant is missing at start. Recharge depends on RechargeEffectClass and combat-started rules (22066-22072); refill after use was not measured.",
+   "evidence": "Bundle 78044-78062 InitializeAvatarInventoryBySponsor: \"CreateEquippableForIndex(SponsorItemClass, ItemIndex, SponsorItemDefaultObj.GetItemCountLimit())\"; 80578 \"PrimaryEquipmentCharges = PrimaryItem ? PrimaryItem.GetItemCount() : 0\".",
+   "confidence": "proven"
+  },
+  {
+   "title": "Toxin grenade: effect most likely never spawns",
+   "detail": "If it is a throw-projectile ability with an explosion actor, it equips, throws on Fire, explodes, and stops at the stripped spawner because its class is not whitelisted. Its projectile and effect class names are in no file read. The owner's session spawned two projectiles and bound none.",
+   "evidence": "logs/range-bridge.log 77116-77354: two lines \"Original projectile display selected simulated state actor=...\", zero lines \"Local projectile event binding\". Those two may be pucks; class is not logged.",
+   "confidence": "likely"
+  },
+  {
+   "title": "Heal: refused at full health, and primary-fire heal looks stripped",
+   "detail": "isValidTarget needs missing health above zero; range pawns carry Cheat.UnlimitedHealth, so self-heal is refused by the original rule. onPrimaryFire with a valid target only posts voice; no transition to the heal state remains, unlike onAltFire. healTarget itself is intact.",
+   "evidence": "Bundle 13997-14010 isValidTarget; 13970-13983 onPrimaryFire (VO only); 13984-13987 onAltFire \"this.transitionTo('HealSelf')\"; 13864-13875 healTarget. Tag seen in logs/pinnacle-flash-v47a.txt \"Cheat.UnlimitedHealth\".",
+   "confidence": "likely"
+  },
+  {
+   "title": "Shield: stop point not found",
+   "detail": "No script ability class for the shield was found by name; only the actor side (JS_MedicShieldActor 24080, JS_MedicShieldSection 24192) is in the bundle. Generic placement uses a native spawn operation whose authority requirement was not examined.",
+   "evidence": "Bundle 14778-14826 PlaceObject_PlaceState uses Ops.SpawnActorOperation; 75095 \"class SpawnActorOperation extends USpectreStateSpawnActorOperation\".",
+   "confidence": "possible"
+  },
+  {
+   "title": "Soldier kit status from earlier builds",
+   "detail": "Splinter killed the dummy in v47 through the restored spawner. Flash needs no factory: its OnExplode is intact, gated by HasAuthority, and the projectile had role 3. Adrenaline: script intact with no authority branch seen in 17519-17800, but no test log exists. None re-tested on v58/v59.",
+   "evidence": "SPECTRE-MERGED.md line 25. logs/pinnacle-flash-v47a.txt: \"action\":\"TertiaryEquipment\", \"role\":3, \"exploded\":true. Bundle 68358 \"if (this.HasAuthority())\"; 17701 \"this.commitAbility()\".",
+   "confidence": "proven"
+  },
+  {
+   "title": "Slot key handling and server calls",
+   "detail": "Slot actions map to items in script (8224-8239) but the handler that equips on the key press is native and was not located. Thrown items need the slot key then Fire (10815-10817). Server calls from pawn or controller are silently absorbed in standalone; which ability calls are affected is unmeasured.",
+   "evidence": "tools/LocalServerCalls.h header: GetFunctionCallspace RVA 0x55e02e0 absorbs FUNC_NetServer when role < 3; \"LocalRoutedServerCalls[]={nullptr}\". Census: only ServerCancelSkySmokeAbility 79382 and ServerExecuteAtLocation 79397 are ability endpoints.",
+   "confidence": "likely"
+  },
+  {
+   "title": "Side effect inside the project",
+   "detail": "Running the stub census, as the task allowed, rewrote its own output file in the project at 15:02. Nothing else in the project was written.",
+   "evidence": "tools/census-script-stubs.py line 23: OUT = ROOT / 'runtime/offline-restoration/script-stub-census.json'; ls shows that file dated Nov 27 15:02.",
+   "confidence": "proven"
+  }
+ ],
+ "measure_next": [
+  "Before any input: read ps.PlayerSponsor, and per avatar getPrimaryEquipment/getSecondaryEquipment/getTertiaryEquipment with GetItemCount, GetItemCountLimit, GetPrimaryAbilityInstance class, and each item's projectile and ExplosionActorClass defaults if readable",
+  "Switch the bridge servercalls census on for controller and both pawns before the first press; dump its absorbed-function list after each ability block",
+  "Read LibScript.GetGameState().HasCombatStarted(), IsBuyPhaseActive(), and the active pawn's ability-system owned tags (look for Ability.Status.Throw, Stunned, Cheat.*)",
+  "Press TertiaryEquipment (down, up); after 800 ms read pawn equipped item, whether the slot ability IsActive, its state machine's current state name, owned tags",
+  "Press Fire (down 300 ms, up); for 5 s sample new actors of class AAbilityProjectile: class name, Role, ExplosionActorClass, bExploded, GetItemCount of the source item",
+  "After the projectile explodes: list new ASpectreOverlapActor actors, global.localGrenadeFactory.attempts and errors, bridge log lines 'Local projectile event binding'",
+  "Press SecondaryEquipment; read equipped item, ability active, state name; press Fire then AltFire 1 s apart; read avatar getHealth/getHealthMax, active gameplay effects count, item count",
+  "Repeat the heal block after lowering nothing: record only whether the invalid-target path ran (state stays in targeting, item count unchanged)",
+  "Press PrimaryEquipment; read equipped item, ability active, state name; press Fire; for 3 s list new actors of class AMedicShieldActor and JS_MedicShieldSection, item count",
+  "After each block read the item's cooldown/recharge effect presence and GetItemCount again at +10 s",
+  "Second pass in the same run after calling pc.ServerSetPlayerManufacture(Sponsor_Soldier): repeat equipment readout, then Primary/Secondary/Tertiary + Fire (hold the slot key 2 s for adrenaline), reading the same fields"
+ ],
+ "smallest_fix": "Not established. For the owner's actual kit (Guardian) the missing pieces are unmeasured: the toxin grenade's projectile and explosion-actor class names, whether heal fails only by the original full-health rule, and where the shield stops. If the run shows the toxin grenade exploding with no effect actor, the smallest change is adding its class to the existing factory whitelist (script and bridge line 338) after reading its authored rotation flags. For the Soldier kit, select Pinnacle in the sponsor menu and re-test on v59.",
+ "report_file": "C:\\Users\\FLP02\\AppData\\Local\\Temp\\claude\\eaf2278394e6d9d9\\7a7ce3dc-e4a5-47d3-bf39-a703a4c0dd28\\scratchpad\\inv-abilities\\notes.txt"
+}

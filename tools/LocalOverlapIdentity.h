@@ -65,7 +65,72 @@ static void __fastcall localOriginalSpawnComplete(uintptr_t object,uintptr_t sta
   if(actor){installOriginalOverlapComponents(actor);log("Original spawn completion inspected actor=%llx",(unsigned long long)actor);}
  }__except(EXCEPTION_EXECUTE_HANDLER){log("Original overlap spawn initialization failed=%lx",GetExceptionCode());}
 }
+// v61: the guarded tick for every component of the two classes, however its
+// actor was spawned. The native spawn operation (image+0x338a1a0, it calls the
+// deferred spawn 0x5981600 directly) makes thrown projectiles and placed objects
+// without passing the wrapped script function, so per-component installation
+// never reached them; one of them crashed in the sort (image+0x30e365e reading
+// 0x158, run kits1). While a range is configured, entry [7] of each of the two
+// tables in the image holds the verified copy instead of image+0x30c1670. The
+// copy's sort falls back to the game's own sort unless every actor in it belongs
+// to the configured range world (localOriginalActorSort), so a component in any
+// other world runs what it ran before. The per-component tables stay as they are.
+// The copy is never unmapped (LocalNativeCopy::release), so an entry that cannot
+// be put back still points at valid code.
+static bool localOverlapImageSwitched[2]={};
+static uintptr_t localOverlapImageCopy=0;
+// Guarded call, not a guarded statement: see LocalAimPresentation.h 59-61.
+__declspec(noinline) static bool overlapEntryExchangeRaw(uintptr_t* entry,uintptr_t expected,uintptr_t wanted){
+ DWORD previous=0,ignored=0;
+ if(!VirtualProtect(entry,sizeof(*entry),PAGE_READWRITE,&previous))return false;
+ const bool exchanged=static_cast<uintptr_t>(InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(entry),static_cast<LONG64>(wanted),static_cast<LONG64>(expected)))==expected;
+ VirtualProtect(entry,sizeof(*entry),previous,&ignored);
+ return exchanged;
+}
+__declspec(noinline) static uintptr_t overlapEntryReadRaw(const uintptr_t* entry){return *entry;}
+static bool overlapEntryExchange(uintptr_t* entry,uintptr_t expected,uintptr_t wanted){
+ __try{return overlapEntryExchangeRaw(entry,expected,wanted);}__except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+static uintptr_t overlapEntryRead(const uintptr_t* entry){
+ __try{return overlapEntryReadRaw(entry);}__except(EXCEPTION_EXECUTE_HANDLER){return 0;}
+}
+// Puts `original` back in every entry this bridge switched and that still holds
+// `copy`. An entry holding anything else is left alone and forgotten (foreign);
+// one that holds the copy but could not be written stays marked (stuck).
+static void overlapEntriesRestore(uintptr_t* const* entries,unsigned n,uintptr_t original,uintptr_t copy,bool* switched,unsigned& foreign,unsigned& stuck){
+ foreign=stuck=0;
+ for(unsigned i=0;i<n;i++){
+  if(!switched[i])continue;
+  if(overlapEntryExchange(entries[i],copy,original)){switched[i]=false;continue;}
+  if(overlapEntryRead(entries[i])==copy)stuck++;
+  else{switched[i]=false;foreign++;}
+ }
+}
+// Every entry from `original` to `copy`, or none: on a failure the entries this
+// call switched are put back before it returns false.
+static bool overlapEntriesSwitch(uintptr_t* const* entries,unsigned n,uintptr_t original,uintptr_t copy,bool* switched){
+ for(unsigned i=0;i<n;i++)switched[i]=false;
+ if(!copy||!original)return false;
+ for(unsigned i=0;i<n;i++){
+  if(overlapEntryExchange(entries[i],original,copy)){switched[i]=true;continue;}
+  unsigned foreign=0,stuck=0;
+  overlapEntriesRestore(entries,n,original,copy,switched,foreign,stuck);
+  if(foreign||stuck)log("Original overlap image tables: switch failed and %u entries could not be put back (foreign=%u)",stuck,foreign);
+  return false;
+ }
+ return true;
+}
+static uintptr_t* originalOverlapImageEntry(unsigned i){return reinterpret_cast<uintptr_t*>(base+originalOverlapTables[i])+7;}
+static void restoreOriginalOverlapImageTables(){
+ if(!localOverlapImageSwitched[0]&&!localOverlapImageSwitched[1])return;
+ uintptr_t* entries[2]={originalOverlapImageEntry(0),originalOverlapImageEntry(1)};
+ unsigned foreign=0,stuck=0;
+ overlapEntriesRestore(entries,2,base+LocalOverlapTickSpec.rva,localOverlapImageCopy,localOverlapImageSwitched,foreign,stuck);
+ log("Original overlap image tables restored tick=%llx foreign=%u stuck=%u",(unsigned long long)(base+LocalOverlapTickSpec.rva),foreign,stuck);
+}
 static void removeOriginalOverlapIdentity(){
+ // Before the copy is released: the next configure tests these entries again.
+ restoreOriginalOverlapImageTables();
  const uint64_t mask=0xb7af68eb3ba6ff9cull;
  if(liveObject(localSpawnFunction.object,localSpawnFunction.index))
   InterlockedCompareExchange64((volatile LONG64*)(localSpawnFunction.object+0x108),(LONG64)((uintptr_t)originalSpectreSpawn^mask),(LONG64)((uintptr_t)localOriginalSpawnComplete^mask));
@@ -112,6 +177,15 @@ static bool configureOriginalOverlapIdentity(uintptr_t world){
   break;
  }__except(EXCEPTION_EXECUTE_HANDLER){}
  if(!localSpawnFunction.object){removeOriginalOverlapIdentity();return false;}
+ {
+  uintptr_t* entries[2]={originalOverlapImageEntry(0),originalOverlapImageEntry(1)};
+  localOverlapImageCopy=localOverlapTickCopy.address();
+  if(!overlapEntriesSwitch(entries,2,base+LocalOverlapTickSpec.rva,localOverlapImageCopy,localOverlapImageSwitched)){
+   log("Original overlap image tables not switched; overlap identity refused");
+   removeOriginalOverlapIdentity();return false;
+  }
+  log("Original overlap image tables switched to the guarded tick copy=%llx (every component of both classes)",(unsigned long long)localOverlapImageCopy);
+ }
  installOriginalOverlapComponents(0);
  log("Original overlap cache configured driver=%llx components=%u",(unsigned long long)driver,localOverlapCount);
  return true;

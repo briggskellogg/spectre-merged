@@ -1,0 +1,91 @@
+{
+ "answer": "Staged v60 is built: runtime/native/LocalRangeBridge-v60-candidate.dll (sha256 379693c0...) with build-v60.json. latest-build.json is byte-identical to before and still says 59; the v58/v59 DLLs are unchanged. Nothing was started or committed.\n\nv60 = v59 + the aim trace (tools/LocalAimTrace.h) + the aim presentation fix, on by default (tools/LocalAimPresentation.h).\n\nChecked offline only:\n- Generator and isolated copy checks against runtime/client-image.bin: 75 4e at +0x69 becomes 90 90, 15 operands land on their original targets, nothing else differs.\n- Harness, 227 checks against fakes. It also runs the routine's real 0xeb bytes: over 144 condition combinations the copy stored what the game's routine stores without authority.\n- Table length read from the image: 20 slots (the constructor stores the class table at 0x76b3dd0).\n\nBeyond the brief: a component is left alone until its presentation copy exists and has the class the routine requires; the trace has a last column stepStartRoutine. The build script was not changed.\n\nNot checked: anything in the running game, including the real unwind record. I ran read-only git status/diff twice.",
+ "changed": [
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\LocalAimPresentation.h",
+   "what": "New. Verified step-start copy, shared 1+20-slot table with only slot +0x30 replaced, local-body selection, install/refresh/remove, runtime/aim-presentation.txt switch, on/off command, one log line per change."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\LocalAimTrace.h",
+   "what": "New, from tools/pending/aim/aimtrace.h. Call counting now wraps whichever table is current (game's or the fix's) and puts that one back; follows on/off underneath; table 1+20 slots; added column stepStartRoutine."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\LocalRangeBridge.cpp",
+   "what": "Includes after LocalShotPresentation.h; aimTraceAbort and fix removal first in removeNativeLocal; aimTraceSample after the tick copy; aimtrace/aimpresentation parsing; configure at localpresentation, refresh at restoreweapons and every 750 ms housekeeping."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\LocalNativeCopy.h",
+   "what": "Block for rva 0x3454df0: 20 guard bytes at +0x5b must match, then the two bytes at +0x69 become nops; otherwise the copy is discarded."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\prepare-native-copies.py",
+   "what": "Adds LocalAimStepStart (0x3454df0..0x3454edb) with short gate 75 4e, asserts on call targets, the class getter, the constructor's three table stores and the 20 table entries; emits LocalAimViewTableSlots."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\NativeCopyMetadata.h",
+   "what": "Regenerated. Existing specs unchanged (diffed); adds LocalAimStepStartSpec with 16 relocations and LocalAimViewTableSlots=20."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\test-weapon-native-copies.cpp",
+   "what": "Sixth spec loaded from the image; checks patch-site bytes before and after, relocation landing, no other byte changed, tamper rejection with matching hash, release and reuse. 81 checks."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\tests\\aim-presentation-harness.cpp",
+   "what": "New offline harness: fake bodies, classes, weapons and manager; real routine bytes and table entries from the image file; 227 checks covering install, removal, trace coexistence, the original file, dead and rejected components."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\LocalDiagnostics.h",
+   "what": "Command list at the top gains aimtrace and aimpresentation on|off."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\runtime\\native",
+   "what": "Build outputs: LocalRangeBridge-v60-candidate.dll, LocalRangeBridge-v60-staging.pdb, build-v60.json. The build script also rewrote test-weapon-native-copies.exe/.pdb, LocalRangeBridge.lib and logs/weapon-native-copy-tests.txt, as every build does."
+  }
+ ],
+ "checks": [
+  "python tools/prepare-native-copies.py (inside the build): last entry {\"function\": \"LocalAimStepStart\", \"size\": 235, \"instructions\": 61, \"relocations\": 16, \"hash\": \"0xba96feea60a1c43f\"}]",
+  "runtime/native/test-weapon-native-copies.exe (inside the build): PASS: 81 isolated native-copy checks; original bytes preserved, exact gates, call thunks, hash/tamper rejection, copies kept and reused after release, and the aim step-start copy (75 4e -> 90 90 at +0x69, 15 operands on their original targets, nothing else changed). Synthetic unwind only; gameplay NOT tested.",
+  "aim-presentation-harness.exe runtime\\client-image.bin <scratch>/harness-root/ (zig cc -x c++ -O2 -fms-extensions -fno-exceptions -Wall, no warnings, exit 0): PASS: 227 aim presentation and aim trace checks against fakes (the step-start routine's bytes were run; the game was not started)",
+  "Harness, section 3: 144 combinations: the copy stored what the game's routine stores without authority in 144; it differed from the game's routine with the given authority in 10",
+  "powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\\build-presentation-candidate.ps1 -FiringPresentation -Version 60 -Stage (exit 0): Candidate compiled separately. Live behavior and runtime unwind verification remain untested. No game was launched.",
+  "Same build, line before last: Staged v60 for testing (start-merged.ps1 -BuildVersion 60). The desktop launch target is unchanged.",
+  "latest-build.json after the build: version 59, sha256 00c37fb511d9046f93021452710ce634edb38e74411651fce34f13421cea15a6 (same as before the build); sha256sum -c on latest-build.json, build-v59.json, v59 and v58 DLLs: OK",
+  "build-v60.json: version 60, file LocalRangeBridge-v60-candidate.dll, sha256 379693c05411d6f2ff24d5d2d4264ee7b2fa2f05de63a87b601413c341feefab (matches the DLL)",
+  "Text-section scan for rip-relative lea into 0x76b3c00..0x76b4400: 0x76b3d30 refs 1, 0x76b3dd0 refs 1, 0x76b4210 refs 1, 0x76b4240 refs 1",
+  "grep of the v60 DLL for ':aimtrace', ':aimpresentation ', 'Aim presentation: step-start copy installed components=%u', 'original step-start routine kept': 1 each; ':aimtrace' in the v59 DLL: 0"
+ ],
+ "not_done": [
+  "Nothing was run in the game: the fix's effect on the sight, the copy's real unwind record and the trace are unmeasured.",
+  "tools/run-hands-off-session.ps1 was not touched (other part): no stage sends aimtrace or aimpresentation yet.",
+  "tools/pending/aim/read-aim-trace.py was not re-run against the new last column stepStartRoutine; it reads columns by header name, which I read in its load() only.",
+  "The trace include sits after LocalShotPresentation.h, not directly after liveObject() as the draft said, because it now uses the presentation header's table.",
+  "The draft's own harness tools/pending/aim/test-aimtrace.cpp still tests the draft header; its cases were ported into the new harness instead.",
+  "The controlled pawn is only handed over by commands; between commands a body is found through its bound weapons, so a local body with no bound weapon waits for one.",
+  "Whether the bridge's older reads written directly inside __try are caught was not examined; the new code guards calls to noinline functions only."
+ ],
+ "risks": [
+  "Crash: the copy reads [copy+0x118]+8 after a class test; a presentation copy of another class leaves a null pointer (0x3454ea5). Checked once at install, not again if holder+0x38 is replaced later.",
+  "Fix silently absent: if the game's unwind entry for 0x3454df0 is not exactly 0x3454df0..0x3454edb the copy is refused and the log says 'not installed: the step-start copy failed its hash, guard-byte, relocation or unwind check'.",
+  "Fix silently absent: if a body's component+0xa8 is not its pawn, or its table is not game+0x76b3d30, that component is left alone with a logged reason.",
+  "Cause rests on code reading plus one recording at 240 a second; if wrong, the sight may look the same or the aim-in/aim-out easing (w) may behave differently, since the per-step store now repeats the copy's value.",
+  "Any game code comparing component+0xb8 with game+0x76b3d30 sees a different pointer on the two local bodies for the whole range, not only during a trace.",
+  "A component not restored when leaving the range (restore faulted, or it died first) keeps pointing at the DLL's static table; the copy stays mapped, but unloading the DLL would leave a dangling table.",
+  "The table pointer is swapped from the window timer; safe only while no simulation step is running on another thread. The command path checks manager+0xb94, as the bridge's other swaps do.",
+  "A stale owner pointer in a dropped weapon is read under a guard; if the memory was reused by another live object the reads return garbage, which must then match the player state to matter.",
+  "aimtrace with calls adds two wrapper calls per frame for one component and writes up to 2000 rows from inside the tick on its last frame (one hitch); wrapper signatures were checked against stand-ins only.",
+  "The housekeeping pass now walks up to 256 weapon bindings every 750 ms on the game thread; small, but new per-pass work.",
+  "prepare-native-copies.py runs in every build and now fails the build if the image file's table or constructor bytes differ from what was read today."
+ ],
+ "how_to_run": [
+  "Start v60 only on the owner's word: tools\\run-hands-off-session.ps1 -BuildVersion 60 (or start-merged.ps1 -BuildVersion 60). The desktop shortcut still starts v59.",
+  "Installed at range setup, in logs/range-bridge.log after 'Local presentation groups=N': 'Aim presentation: step-start copy installed components=1', then 'components=2' once restoreweapons has bound both bodies' weapons.",
+  "Not installed: 'Aim presentation: not installed: <reason>', or 'Aim presentation: step-start copy installed components=N; one left alone: <reason>'.",
+  "Comparison run: create runtime\\aim-presentation.txt containing the word original before entering the range. Log: 'Aim presentation: original step-start routine kept (runtime/aim-presentation.txt)'. Delete the file afterwards.",
+  "A/B inside one range entry, bridge command 'aimpresentation off': 'Aim presentation: step-start copy removed components=2 (command); the game's routine is back'. Command 'aimpresentation on': 'Aim presentation: step-start copy installed components=2'.",
+  "Leaving the range: 'Aim presentation: step-start copy removed components=N' just before 'Removed local instance presentation; original executable unchanged'.",
+  "Trace, bridge command 'aimtrace 2000 calls' (or 'aimtrace 2000' for reads only) right before the aim-toggle probe at the 240 cap: 'Aim trace started frames=2000 callCounting=1 (asked=1) component=... stepStart=bridge copy (authority branch not taken)' or 'stepStart=game's routine'.",
+  "Trace end: 'Aim trace written rows=N reason=complete file=logs/aim-trace.tsv'. Column stepStartRoutine is 1 with the fix, 0 with the game's routine; with calls, stepStartStored should equal copyProgress with the fix and holderProgress without.",
+  "Then: python tools\\pending\\aim\\read-aim-trace.py logs\\aim-trace.tsv",
+  "Offline harness: zig.exe cc -x c++ -O2 -fms-extensions -fno-exceptions -o <scratch>\\aim-presentation-harness.exe tools\\tests\\aim-presentation-harness.cpp, then run it from the project root with arguments runtime\\client-image.bin <scratch folder>/ (trailing slash)."
+ ]
+}

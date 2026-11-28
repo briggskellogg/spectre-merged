@@ -13,7 +13,13 @@
 # copies the flight recorder at every stage boundary, and reports how the
 # process ended. Progress is written to logs/hands-off-<Tag>.txt as it happens.
 #
-# Stages: idle, pace, stack, scene, symbols, census, aim, recoil, reload, recoilmax, move, dummy, hitfacts, gate, hits, hitsetup, dumps, leave, reenter.
+# Stages: idle, pace, stack, scene, symbols, census, aim, aimtrace, recoil, reload, recoilmax, move, dummy, hitfacts, gate, hits, hitsetup,
+# abilities, kits, kitsthree, kitsfix, barrier, soundsoff, soundson, soundsreport, serverfacts, combatevents, presentation, dumps, leave, reenter.
+# 'presentation' (after 'gate'; fresh dummy, six rounds) records what the game's script asks to play (sounds,
+# animations, effects, gameplay cues; mod/probe/presentation-census.js) with the bridge's cue census on, in named
+# phases: standing, six pistol shots with the kill, the dummy's respawn, a reload, and the kits Soldier, Guardian and
+# AreaControl (label 'census'). One file per phase, logs/feel-<Tag>-census-<phase>.json, and one printed line per
+# distinct call with its count. The census is removed at the end of the stage whatever happened.
 # 'gate' then 'hits' go to the dummy through the puck gate and record what the shooter is told when shots land,
 # without and with mod/restore-local-damage-feedback.js. 'dumps', and the cue log inside 'hits', need build v59 or later.
 # 'hitsetup' (after 'gate') checks the same thing as the range setup of builds from v59 leaves it: it installs
@@ -21,13 +27,36 @@
 # 'leave' may be used again after 'reenter'. -HoldHandoff makes the first leave with the bridge's state file
 # held open, so that the bridge's replace of it is refused and the launcher has to continue from the pending copy.
 # 'stack' needs build v55 or later (stack sampler).
+# 'aimtrace' (a bridge with the aimtrace command) records the aim presentation frame by frame beside an aim-toggle
+# recording and prints what tools/read-aim-trace.py and tools/count-aim-backsteps.py make of them; it may be used in
+# every range entry. -AimOriginalFirst writes runtime/aim-presentation.txt (the word original) before the launcher
+# starts, so that the first range entry runs the original aim routine; 'reenter' removes the file before Practice is
+# started again, and the runner's end always removes it.
+# 'abilities' (after 'gate'; it presses the three equipment keys, Fire and AltFire) runs mod/probe/ability-check.js
+# as the build is and again with mod/candidate/general-explosion-actors.js installed for that pass only.
+# 'kits' (after 'gate') walks the sponsor kits in one range entry: each is selected through the range's own sponsor
+# request (mod/probe/kit-select.js), then mod/probe/kit-abilities.js presses its three equipment keys and both mouse
+# buttons; one recording per kit, logs/feel-<Tag>-kit-<KitPass>-<sponsor>.json. -Kits takes a comma list of asset-name
+# fragments, walked in the order given (default: all, Soldier, Guardian and AreaControl first, then the others in the
+# game state's order), -KitPass a label for the file names and printed lines (default 'asis'). The sponsor the
+# session started with is selected again at the end. About 50 s per kit, so about 8 minutes for all nine.
+# 'kitsfix' (after 'gate') installs mod/candidate/explosion-actors-2.js, makes the same walk with the label 'fix',
+# prints and saves the candidate's report after each kit (feel-<Tag>-kit-fix-<sponsor>-candidate.json), and removes
+# the candidate at the end. No walk when it does not install. Same -Kits; it is meant for a range entry of its own.
+# 'kitsthree' (after 'gate') walks Soldier, Guardian and AreaControl with whatever the range setup installed, label
+# 'three', and prints and saves the explosion-actor adapter's report after each kit without removing it.
+# 'serverfacts' (fresh dummy, six rounds) counts what the client still does of the server's work around a kill.
+# 'combatevents' (fresh dummy, six rounds) does the same with mod/candidate/damage-feedback-v4.js and
+# mod/candidate/local-combat-events.js installed, then removes both and sends mod/restore-local-damage-feedback.js
+# again. That adapter is then a reinstalled one with counters from zero: 'hitsetup' belongs before it.
 # 'baseline' then 'client' (v56 or later) record the same aim and movement inputs under the
 # frame pacing the range starts with and with the fixed-tick frame limiter switched off.
 # 'pace' needs build v54 or later (frame trace and timer period commands).
 param([string]$Tag = 'auto',
       [string[]]$Stages = @('idle','frames','aim','recoil','reload','move','dummy','leave','reenter'),
       [int]$IdleSeconds = 20, [int]$BuildVersion = 0, [switch]$KeepOpen, [switch]$Visible, [switch]$DirectRange,
-      [switch]$Audible, [switch]$Force, [switch]$HoldHandoff)
+      [switch]$Audible, [switch]$Force, [switch]$HoldHandoff, [switch]$AimOriginalFirst,
+      [string]$Kits = '', [string]$KitPass = 'asis')
 $ErrorActionPreference = 'Stop'
 # Started with -File, a comma-separated list arrives as one string, not an array.
 $Stages = @($Stages | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -69,13 +98,31 @@ if ($DirectRange) { $arguments += '-OpenRange' }
 if (!$Visible) { $arguments += '-WindowedTest' }
 if ($BuildVersion) { $arguments += @('-BuildVersion',"$BuildVersion") }
 if (!$Visible) { [SpectreMerged.TestWindowGuard]::Start($gameExe, '') }
-$launcher = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -RedirectStandardOutput $log -RedirectStandardError "$log.err" -WindowStyle Hidden -PassThru
+# Which aim presentation the bridge runs is chosen by this file, for unattended sessions only. The owner's own
+# sessions must never find it: it is removed before the second range entry, whenever this runner ends, by the
+# watchdog if this runner dies, and here if an earlier run left one behind.
+$aimChoice = Join-Path $runtime 'aim-presentation.txt'
+function Remove-AimChoice([string]$When) {
+    $had = Test-Path -LiteralPath $aimChoice
+    if ($had) {
+        try { Remove-Item -LiteralPath $aimChoice -Force -ErrorAction Stop }
+        catch { Say "aim presentation ($When): runtime/aim-presentation.txt COULD NOT BE REMOVED ($_) - delete it by hand before anyone plays"; return }
+    }
+    if ($had -or $AimOriginalFirst) { Say "aim presentation ($When): runtime/aim-presentation.txt $(if ($had) { 'removed' } else { 'was already gone' })" }
+}
+if ($AimOriginalFirst) {
+    [IO.File]::WriteAllText($aimChoice, 'original')
+    Say "aim presentation: wrote runtime/aim-presentation.txt containing 'original' - the first range entry is to run the original aim routine$(if ($Stages -notcontains 'reenter') { ' (no reenter stage: so will the whole run)' })"
+} else { Remove-AimChoice 'start, left by an earlier run' }
+try { $launcher = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -RedirectStandardOutput $log -RedirectStandardError "$log.err" -WindowStyle Hidden -PassThru }
+catch { Remove-AimChoice 'the launcher could not be started'; throw }
 $script:game = $null
 $script:watchdog = $null
 $script:snapshots = 0
 $script:feedbackRuns = 0
 $script:gateRuns = 0
 $script:leaves = 0
+$script:aimTraces = 0
 function Get-Game {
     if (!$script:game) {
         $script:game = Get-Process -Name 'SpectreClient-Win64-Shipping' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $gameExe } | Select-Object -First 1
@@ -89,12 +136,14 @@ function Get-Game {
 }
 function Start-Watchdog {
     # Dead man's switch: if this runner disappears, close exactly this test client and its launcher.
-    if ($KeepOpen -or $script:watchdog -or !$script:game) { return }
-    $command = "Wait-Process -Id $PID -ErrorAction SilentlyContinue; Start-Sleep -Seconds 3; " +
+    # With -AimOriginalFirst it first takes runtime/aim-presentation.txt away, also under -KeepOpen (then it does only that).
+    if ($script:watchdog -or !$script:game -or ($KeepOpen -and !$AimOriginalFirst)) { return }
+    $command = "Wait-Process -Id $PID -ErrorAction SilentlyContinue; " + $(if ($AimOriginalFirst) { "Remove-Item -LiteralPath '$($aimChoice -replace "'", "''")' -Force -ErrorAction SilentlyContinue; " } else { '' })
+    if (!$KeepOpen) { $command += "Start-Sleep -Seconds 3; " +
         "`$p = Get-Process -Id $($script:game.Id) -ErrorAction SilentlyContinue; " +
         "if (`$p -and `$p.StartTime.ToFileTimeUtc() -eq $($script:game.StartTime.ToFileTimeUtc())) { Stop-Process -Id `$p.Id -Force }; " +
         "`$l = Get-Process -Id $($launcher.Id) -ErrorAction SilentlyContinue; " +
-        "if (`$l -and `$l.StartTime.ToFileTimeUtc() -eq $($launcher.StartTime.ToFileTimeUtc())) { Stop-Process -Id `$l.Id -Force }"
+        "if (`$l -and `$l.StartTime.ToFileTimeUtc() -eq $($launcher.StartTime.ToFileTimeUtc())) { Stop-Process -Id `$l.Id -Force }" }
     try { $script:watchdog = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoLogo','-NoProfile','-Command',$command) -WindowStyle Hidden -PassThru } catch { Say "watchdog not started: $_" }
 }
 function Test-GameAlive { $process = Get-Game; if (!$process) { return $false }; $process.Refresh(); return !$process.HasExited }
@@ -267,6 +316,811 @@ function Get-HandoffState([string]$Path) {
         if ($text -match '"state":"([^"]*)"') { return $Matches[1] }
         return 'no state in it'
     } catch { return 'unreadable' }
+}
+function Get-Field($Object, [string]$Name) {
+    # A member of a parsed result by name; $null when the object or the member is missing. ($null.count is 0 in
+    # PowerShell and a text has a Length: neither may be read as a member of a result.)
+    if ($null -eq $Object -or $Object -is [string] -or $Object -is [valuetype] -or $Object -is [array]) { return $null }
+    $member = $Object.PSObject.Properties[$Name]
+    if ($member) { return $member.Value }
+    return $null
+}
+function Get-List($Object, [string]$Name) {
+    # The same for a list: always an array, empty when missing. Assign the result before piping it.
+    $value = Get-Field $Object $Name
+    if ($null -eq $value) { return ,@() }
+    return ,@($value)
+}
+function Get-ShortName($Value) {
+    # "[BP_Thing_C_2147479403 - <<AClass>>]" -> "BP_Thing"
+    if ($null -eq $Value) { return 'none' }
+    $text = ("$Value" -replace '^\[', '') -replace ' - <<.*$', ''
+    $text = $text -replace '_C_\d+$', ''
+    if ($text.Length -gt 60) { return $text.Substring(0, 60) }
+    return $text
+}
+function Test-Json([string]$Text) {
+    if (!$Text) { return $false }
+    try { $null = $Text | ConvertFrom-Json; return $true } catch { return $false }
+}
+function Read-Saved([string]$Name) {
+    # A saved result as an object; $null when there is no file or it is not whole JSON.
+    $file = Join-Path $logs "feel-$Tag-$Name.json"
+    if (!(Test-Path -LiteralPath $file)) { return $null }
+    try { return (Get-Content -LiteralPath $file -Raw | ConvertFrom-Json) } catch { return $null }
+}
+function Get-GameValue([string]$Expression) {
+    # One value from the game's script context as JSON text; '' when it did not arrive whole (a script reply is
+    # cut near 49,000 characters, mod/probe/feel-probe-collect.js) or could not be read.
+    $text = ''
+    try { $text = Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const v=$Expression;return JSON.stringify({v:v===undefined?null:v});}catch(e){return JSON.stringify({v:null,error:String(e).slice(0,160)});}})();" } catch { return '' }
+    if (!$text -or $text.Length -lt 7 -or !$text.StartsWith('{"v":') -or $text.StartsWith('{"v":null,"error":') -or !(Test-Json $text)) { return '' }
+    return $text.Substring(5, $text.Length - 6)
+}
+function Get-GameObject([string]$Expression, [string[]]$Keys, [hashtable]$Lists = @{}) {
+    # An object from the game's script context as JSON text: in one reply when it fits, otherwise put together
+    # from the named members, each fetched alone (and for a member named in $Lists, that many of its elements,
+    # one by one). What still did not arrive is null and named under "notFetched".
+    $whole = Get-GameValue $Expression
+    if ($whole) { return $whole }
+    $parts = @(); $missing = @()
+    foreach ($key in $Keys) {
+        if ($Lists.ContainsKey($key)) {
+            $items = @()
+            for ($i = 0; $i -lt $Lists[$key]; $i++) {
+                $item = Get-GameValue "($Expression)['$key'][$i]"
+                if (!$item) { $item = 'null'; $missing += "$key $i" }
+                $items += $item
+            }
+            $value = '[' + ($items -join ',') + ']'
+        } else {
+            $value = Get-GameValue "($Expression)['$key']"
+            if (!$value) { $value = 'null'; $missing += $key }
+        }
+        $parts += '"' + $key + '":' + $value
+    }
+    return '{' + ($parts -join ',') + ',"inParts":true,"notFetched":[' + (($missing | ForEach-Object { '"' + $_ + '"' }) -join ',') + ']}'
+}
+$python = @(Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python3*\python.exe') -ErrorAction SilentlyContinue | Sort-Object { [int]($_.Directory.Name -replace '\D', '') } -Descending | ForEach-Object { $_.FullName }) +
+    @(Get-Command 'python.exe' -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike '*\WindowsApps\*' } | ForEach-Object { $_.Source }) | Select-Object -First 1
+function Invoke-Reader([string]$Script, [string[]]$Arguments) {
+    # A file-only reader under tools/ run on saved files: its output lines, or one line saying why there are none.
+    if (!$python) { return @("$Script not run: no python.exe found") }
+    try {
+        $info = New-Object Diagnostics.ProcessStartInfo
+        $info.FileName = $python
+        $info.Arguments = ((@((Join-Path $root "tools/$Script")) + $Arguments) | ForEach-Object { '"' + $_ + '"' }) -join ' '
+        $info.UseShellExecute = $false; $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true; $info.CreateNoWindow = $true
+        $process = [Diagnostics.Process]::Start($info)
+        $problems = $process.StandardError.ReadToEndAsync()
+        $text = $process.StandardOutput.ReadToEnd()
+        if (!$process.WaitForExit(30000)) { try { $process.Kill() } catch { }; return @("$Script did not finish in 30 s") }
+        $lines = @($text -split "`r?`n" | Where-Object { $_.Trim() })
+        if (!$lines.Count) { $last = @($problems.Result -split "`r?`n" | Where-Object { $_.Trim() }) | Select-Object -Last 1; return @("$Script printed nothing (exit code $($process.ExitCode))$(if ($last) { ": $last" })") }
+        return $lines
+    } catch { return @("$Script could not be run: $_") }
+}
+function Get-AimTraceLines([string]$File) {
+    # The short end of tools/read-aim-trace.py: its first line, the flag counts as one line, and its reading.
+    $lines = @(Invoke-Reader 'read-aim-trace.py' @($File, '--limit', '0'))
+    $reading = [array]::IndexOf($lines, 'reading')
+    if ($reading -lt 0) { return @($lines | Select-Object -Last 4) }
+    $flags = @($lines | Where-Object { $_ -match '^\s+(NO-ADVANCE|BACKWARD|W-KNOCK|NO-ENTRY|COPY!=X)\s' } | ForEach-Object { ($_.Trim() -replace '\s+', ' ') })
+    return @($lines[0]) + $(if ($flags.Count) { @('flags (count; first frame after a step / other frames): ' + ($flags -join '; ')) } else { @() }) + @($lines | Select-Object -Skip ($reading + 1) | ForEach-Object { $_.Trim() } | Select-Object -First 6)
+}
+function Get-AbilityLines([string]$Name) {
+    # A saved result of mod/probe/ability-check.js as a few lines: where the body stood, then per slot the item,
+    # its count before and after, what appeared, and the state names in the order they were read.
+    $data = Read-Saved $Name
+    if ($null -eq $data) { return @("${Name}: no readable result") }
+    $lines = @()
+    try {
+        $stand = Get-Field $data 'stand'
+        $errors = Get-List $data 'errors'; $events = Get-List $data 'events'; $held = Get-List $data 'held'; $missing = Get-List $data 'notFetched'
+        $tags = @($events | ForEach-Object { Get-Field $_ 'tag' } | Where-Object { $_ } | Select-Object -Unique | Select-Object -First 6)
+        $lines += ('{0}: {1} after {2} ms; {3} cm from the dummy, view {4} degrees off it; events {5}{6}; errors {7}{8}; inputs left held: {9}{10}' -f $Name,
+            $(if (Get-Field $data 'done') { "ended ($(Get-Field $data 'why'))" } else { 'NOT FINISHED' }), (Get-Field $data 'ms'), (Get-Field $stand 'distance'), (Get-Field $stand 'yaw-off'),
+            $events.Count, $(if ($tags.Count) { ' (' + ($tags -join ', ') + ')' } else { '' }), $errors.Count, $(if ($errors.Count) { ' (first: ' + "$($errors[0])" + ')' } else { '' }),
+            $(if ($held.Count) { $held -join ', ' } else { 'none' }), $(if ($missing.Count) { '; NOT FETCHED: ' + ($missing -join ', ') } else { '' }))
+        $index = 0
+        foreach ($slot in (Get-List $data 'slots')) {
+            if ($null -eq $slot) { $lines += "  slot ${index}: not fetched"; $index++; continue }
+            $before = Get-Field $slot 'before'; $end = Get-Field $slot 'end'
+            $reads = @($before, (Get-Field $slot 'selected')) + (Get-List $slot 'samples') + @($end)
+            $states = @(); $active = $false
+            foreach ($read in $reads) {
+                if ((Get-Field $read 'active') -eq $true) { $active = $true }
+                $state = Get-Field $read 'state'
+                $now = if ($state -is [string]) { $state } else { Get-Field $state 'name' }
+                if ($now) { $now = "$now"; if ($now.Length -gt 40) { $now = $now.Substring(0, 40) }; if (!$states.Count -or $states[-1] -ne $now) { $states += $now } }
+            }
+            $projectiles = Get-List $slot 'projectiles'; $overlaps = Get-List $slot 'overlaps'; $shields = Get-List $slot 'shields'; $others = Get-List $slot 'others'
+            $thrown = if ($projectiles.Count) { 'yes (' + (@($projectiles | Select-Object -First 2 | ForEach-Object { "$(Get-ShortName (Get-Field $_ 'name')), effect class $(Get-Field $_ 'effect'), exploded: $(if ((Get-Field $_ 'exploded') -eq $true) { 'yes' } else { 'no' })" }) -join '; ') + $(if ($projectiles.Count -gt 2) { "; and $($projectiles.Count - 2) more" }) + ')' } else { 'no' }
+            $calls = Get-Field $slot 'calls'
+            $counted = if ($calls) { @($calls.PSObject.Properties | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', ' } else { '' }
+            $lines += ('  slot {0} {1}: item {2}; count {3} -> {4} (limit {5}); projectile: {6}; effect actor: {7}; shield: {8}; active seen: {9}; states: {10}; dummy health {11} -> {12}{13}{14}' -f $index, (Get-Field $slot 'action'),
+                (Get-ShortName (Get-Field $before 'item')), (Get-Field $before 'count'), (Get-Field $end 'count'), (Get-Field $before 'limit'), $thrown,
+                $(if ($overlaps.Count) { "yes ($(Get-ShortName (Get-Field $overlaps[0] 'name'))$(if ($overlaps.Count -gt 1) { " and $($overlaps.Count - 1) more" }))" } else { 'no' }),
+                $(if ($shields.Count) { "yes ($(Get-ShortName (Get-Field $shields[0] 'name')))" } else { 'no' }), $(if ($active) { 'yes' } else { 'no' }),
+                $(if ($states.Count) { $states -join ' > ' } else { 'none read' }), (Get-Field $before 'dummy-health'), (Get-Field $end 'dummy-health'),
+                $(if ($others.Count) { "; other new actors: $(@($others | Select-Object -First 3 | ForEach-Object { Get-ShortName $_ }) -join ', ')" } else { '' }), $(if ($counted) { "; calls: $counted" } else { '' }))
+            $index++
+        }
+        if (!$index) { $lines += '  no slots in the result' }
+    } catch { $lines += "  ${Name}: summary failed: $_" }
+    return $lines
+}
+function Invoke-AbilityPass([string]$Name) {
+    # One run of mod/probe/ability-check.js (three slots, 21.2 s by its own count), polled until it says done or
+    # 45 s have passed, saved as feel-<Tag>-<Name>.json and summed up. $true when the probe was scheduled.
+    $bridgeMark = Get-BridgeLineCount
+    $begin = ''
+    try { $begin = Invoke-GameFile 'mod/probe/ability-check.js' } catch { $begin = "script error: $_" }
+    Say "${Name}: $(if ("$begin".Length -gt 300) { "$begin".Substring(0, 300) } else { $begin })"
+    if ($begin -notmatch '"scheduled":true') { Say "${Name}: the ability check was not scheduled; nothing was pressed"; return $false }
+    $state = ''
+    $deadline = [datetime]::UtcNow.AddSeconds(45)
+    do {
+        Start-Sleep -Seconds 2
+        try { $state = Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';const t=global.probeAbility||{};return JSON.stringify({done:!!t.done,why:t.why||'',slots:(t.slots||[]).length,errors:(t.errors||[]).length});})();" } catch { $state = '' }
+    } while ($state -notmatch '"done":true' -and (Test-GameAlive) -and [datetime]::UtcNow -lt $deadline)
+    if ($state -notmatch '"done":true') { Say "${Name}: NOT DONE after 45 s ($state) - its timers may still press inputs" }
+    $result = Get-GameObject 'global.probeAbility' @('done', 'why', 'ms', 'timers', 'stand', 'held', 'errors', 'events', 'events-dropped', 'slots') @{ slots = 3 }
+    if ($result) { Save $Name $result }
+    foreach ($line in (Get-AbilityLines $Name)) { Say $line }
+    foreach ($line in (Get-BridgeLines $bridgeMark 'Server call from local|Local projectile event binding|Original projectile display' 30)) { Say "  bridge: $line" }
+    return $true
+}
+function Send-KitSelect([string]$Config) {
+    # mod/probe/kit-select.js with its choice written in front, the way Probe passes its configuration. The choice
+    # is a number or a word the script knows ({index:3}, {restore:true}, {list:true}): a sponsor's name written
+    # into a script text could be rewritten by the engine. Returns the reply text, or why there is none.
+    $source = Get-Content -LiteralPath (Join-Path $root 'mod/probe/kit-select.js') -Raw
+    $reply = ''
+    try { $reply = Invoke-GameScript ("if(typeof GWorld!=='undefined')global.kitSelectConfig=$Config;`n" + $source) } catch { $reply = "script error: $_" }
+    if (!$reply) { return 'no reply' }
+    return "$reply"
+}
+function Read-KitReport {
+    # global.kitSelect.report() as a parsed object; $null when it did not arrive.
+    $text = Get-GameValue '(global.kitSelect&&global.kitSelect.report?global.kitSelect.report():null)'
+    if (!$text -or $text -eq 'null') { return $null }
+    try { return ($text | ConvertFrom-Json) } catch { return $null }
+}
+function Wait-KitSelection([int]$Seconds = 15) {
+    # Polls the selection once a second until it says complete or $Seconds have passed (at most 30 polls).
+    # Returns the last report that arrived, or $null.
+    $deadline = [datetime]::UtcNow.AddSeconds($Seconds)
+    $last = $null; $tries = 0
+    do {
+        Start-Sleep -Milliseconds 1000
+        $tries++
+        $now = Read-KitReport
+        if ($null -ne $now) { $last = $now; if ((Get-Field $now 'complete') -eq $true) { return $now } }
+    } while ($tries -lt 30 -and [datetime]::UtcNow -lt $deadline -and (Test-GameAlive))
+    return $last
+}
+function Get-KitSelectionLine($Report) {
+    # One line from a selection report: what was asked for and how far it got.
+    if ($null -eq $Report) { return 'no report arrived' }
+    $yes = { param($v) if ($v -eq $true) { 'yes' } elseif ($v -eq $false) { 'no' } else { "$v" } }
+    $bodies = @()
+    $index = 0
+    foreach ($body in (Get-List $Report 'bodies')) {
+        $items = Get-List $body 'items'
+        $items = @($items | ForEach-Object { "$(Get-ShortName (Get-Field $_ 'item-class')) $(Get-Field $_ 'count')" })
+        $bodies += "body ${index}: $(if ($items.Count) { $items -join ', ' } else { 'no items' })"
+        $index++
+    }
+    $errors = Get-List $Report 'stand-in-errors'
+    return ('requested {0} (call: {1}); the player state names it: {2}; loading cleared: {3}; the stand-in initialized it: {4}; {5}; classes match the sponsor''s granted list: {6}; stand-in errors: {7}' -f
+        (Get-Field $Report 'requested'), (Get-Field $Report 'call'), (& $yes (Get-Field $Report 'is-player-sponsor')), (& $yes (Get-Field $Report 'pending-cleared')),
+        (& $yes (Get-Field $Report 'initialized-is-it')), $(if ($bodies.Count) { $bodies -join '; ' } else { 'bodies not read' }), (& $yes (Get-Field $Report 'classes-match')),
+        $(if ($errors.Count) { $errors -join ' | ' } else { 'none' }))
+}
+function Get-KitSlotEffect($Slot) {
+    # Why a slot of mod/probe/kit-abilities.js counts as having shown an effect, or '' when it does not. Counted:
+    # an effect actor (overlap actor) or medic shield appeared, a tag came on the dummy, the dummy lost health or
+    # armour, or the heal's own effect was counted on the body. An explosion alone, deployed actors of other
+    # kinds and tags on the player's own body are listed per slot but not counted.
+    if ($null -eq $Slot) { return '' }
+    $why = @()
+    if ((Get-List $Slot 'overlaps').Count) { $why += 'effect actor' }
+    if ((Get-List $Slot 'shields').Count) { $why += 'shield' }
+    $changes = Get-List $Slot 'tag-changes'
+    if (@($changes | Where-Object { (Get-Field $_ 'side') -eq 'dummy' -and (Get-List $_ 'added').Count }).Count) { $why += 'tag on the dummy' }
+    $before = Get-Field $Slot 'before'
+    $reads = (Get-List $Slot 'samples') + @(Get-Field $Slot 'end')
+    foreach ($key in 'dummy-health', 'dummy-armor') {
+        $first = Get-Field $before $key
+        if ($first -is [int] -or $first -is [long] -or $first -is [double] -or $first -is [decimal]) {
+            $lower = @($reads | ForEach-Object { Get-Field $_ $key } | Where-Object { ($_ -is [int] -or $_ -is [long] -or $_ -is [double] -or $_ -is [decimal]) -and $_ -lt $first }).Count
+            if ($lower) { $why += $(if ($key -eq 'dummy-health') { 'dummy lost health' } else { 'dummy lost armour' }) }
+        }
+    }
+    # More of the heal's own effect than before the slot key: an effect already on the body when the slot began
+    # (left by an earlier slot or kit) is not this slot's.
+    $healBefore = Get-Field $before 'heal-effects'
+    if (!($healBefore -is [int] -or $healBefore -is [long] -or $healBefore -is [double])) { $healBefore = 0 }
+    $heal = @(@((Get-Field $Slot 'selected'), (Get-Field $Slot 'end')) | ForEach-Object { Get-Field $_ 'heal-effects' } | Where-Object { ($_ -is [int] -or $_ -is [long] -or $_ -is [double]) -and $_ -gt $healBefore }).Count
+    if ($heal) { $why += 'heal effect' }
+    return ($why -join ', ')
+}
+function Get-KitAbilityLines([string]$Name) {
+    # A saved result of mod/probe/kit-abilities.js as a few lines: where the body stood, then per slot the item and
+    # its ability, the charges, each projectile (exploded or not, by event or by flag, its effect class), the effect
+    # actors, the classes of every new actor, the tags that came and went on the body and on the dummy, whether the
+    # ability was seen active, the state names in the order read, the dummy's health and whether an effect showed.
+    $data = Read-Saved $Name
+    if ($null -eq $data) { return @("  ${Name}: no readable result") }
+    $lines = @()
+    try {
+        $stand = Get-Field $data 'stand'
+        $errors = Get-List $data 'errors'; $events = Get-List $data 'events'; $held = Get-List $data 'held'; $missing = Get-List $data 'notFetched'
+        $listeners = Get-Field $data 'listeners'
+        $tags = @($events | ForEach-Object { Get-Field $_ 'tag' } | Where-Object { $_ } | Select-Object -Unique | Select-Object -First 6)
+        $lines += ('  {0}: {1} after {2} ms; {3} cm from the dummy, view {4} degrees off it; events {5}{6}; errors {7}{8}; inputs left held: {9}; projectile listeners added {10}, removed {11}, left on destroyed ones {12}, on pending-kill ones {13}{14}{15}{16}' -f $Name,
+            $(if (Get-Field $data 'done') { "ended ($(Get-Field $data 'why'))" } else { 'NOT FINISHED' }), (Get-Field $data 'ms'), (Get-Field $stand 'distance'), (Get-Field $stand 'yaw-off'),
+            $events.Count, $(if ($tags.Count) { ' (' + ($tags -join ', ') + ')' } else { '' }), $errors.Count, $(if ($errors.Count) { ' (first: ' + "$($errors[0])" + ')' } else { '' }),
+            $(if ($held.Count) { $held -join ', ' } else { 'none' }), (Get-Field $listeners 'added'), (Get-Field $listeners 'removed'), (Get-Field $listeners 'left-on-destroyed'), (Get-Field $listeners 'left-on-pending-kill'),
+            $(if ((Get-List $listeners 'not-removed').Count) { '; NOT REMOVED: ' + ((Get-List $listeners 'not-removed') -join ' | ') } else { '' }),
+            $(if (Get-Field $data 'body-now') { "; the body changed to $(Get-Field $data 'body-now')" } else { '' }), $(if ($missing.Count) { '; NOT FETCHED: ' + ($missing -join ', ') } else { '' }))
+        $roles = Get-Field $data 'roles'
+        if ($roles) {
+            # Role as read, and in brackets GetLocalRole() where it differs or the plain read failed.
+            $role = { param($k) $a = Get-Field $roles $k; $b = Get-Field $roles "$k-local"; if ($null -ne $b -and "$b" -ne "$a") { "$a (local $b)" } else { "$a" } }
+            $lines += ('    roles: body {0}, its avatar state {1}, player state {2}, controller {3}; avatar states {4}' -f (& $role 'pawn'), (& $role 'avatar'), (& $role 'player-state'), (& $role 'controller'), (Get-Field $roles 'avatar-states'))
+        }
+        $index = 0
+        foreach ($slot in (Get-List $data 'slots')) {
+            if ($null -eq $slot) { $lines += "    slot ${index}: not fetched"; $index++; continue }
+            $before = Get-Field $slot 'before'; $end = Get-Field $slot 'end'
+            $reads = @($before, (Get-Field $slot 'selected')) + (Get-List $slot 'samples') + @($end)
+            $states = @(); $active = $false
+            foreach ($read in $reads) {
+                if ((Get-Field $read 'active') -eq $true) { $active = $true }
+                $state = Get-Field $read 'state'
+                $now = if ($state -is [string]) { $state } else { Get-Field $state 'name' }
+                if ($now) { $now = "$now"; if ($now.Length -gt 40) { $now = $now.Substring(0, 40) }; if (!$states.Count -or $states[-1] -ne $now) { $states += $now } }
+            }
+            $what = Get-Field $slot 'what'; $charges = Get-Field $slot 'charges'
+            $chain = Get-List $what 'ability-chain'
+            $chain = @($chain | Select-Object -First 3)
+            $projectiles = Get-List $slot 'projectiles'
+            $overlaps = Get-List $slot 'overlaps'; $shields = Get-List $slot 'shields'
+            $classes = Get-Field $slot 'new-classes'
+            # The classes of every actor that appeared in this slot (the census, plus the effect actors and shields
+            # by their names), for "did the effect class a projectile names appear".
+            $appeared = @()
+            if ($classes) { $appeared += @($classes.PSObject.Properties | ForEach-Object { $_.Name }) }
+            $appeared += @(@($overlaps) + @($shields) | ForEach-Object { ("$(Get-Field $_ 'name')" -replace '^\[', '' -replace ' - .*$', '') -replace '_\d+\]?$', '' })
+            $classesFull = (Get-Field $slot 'new-classes-dropped') -gt 0
+            $leftAt = Get-Field $slot 'left-at'
+            $leftKnown = $leftAt -is [int] -or $leftAt -is [long] -or $leftAt -is [double]
+            # Per projectile (at most 12 are recorded): exploded and how that was seen; whether the explosion event
+            # came and how many ms after the left press; the effect class it names and whether an actor of that
+            # class appeared in the slot; destroyed; the largest distance between actor and movement position.
+            $thrown = if ($projectiles.Count) { (@($projectiles | ForEach-Object {
+                    $by = Get-Field $_ 'exploded-by'; $eventAt = Get-Field $_ 'event-at'
+                    $eventText = if ($null -ne $eventAt) { "event yes$(if ($leftKnown) { ' +' + ($eventAt - $leftAt) + ' ms after left' })" } else { 'event no' }
+                    $effectClass = "$(Get-Field $_ 'effect')"
+                    $effectText = if ($effectClass -and $effectClass -ne 'none' -and $effectClass -notlike 'unreadable*') { "effect $effectClass appeared: $(if ($appeared -contains $effectClass) { 'yes' } elseif ($classesFull) { 'not among the classes listed' } else { 'no' })" } else { "effect $(if ($effectClass) { $effectClass } else { 'not read' })" }
+                    $drift = Get-Field $_ 'drift-max'
+                    "$(Get-ShortName (Get-Field $_ 'name')) exploded $(if ((Get-Field $_ 'exploded') -eq $true) { "yes ($by)" } else { 'no' }), $eventText, $effectText$(if ($null -ne (Get-Field $_ 'destroyed-at')) { ', destroyed' })$(if ($null -ne $drift) { ", drift $drift cm" })" }) -join '; ') +
+                $(if (Get-Field $slot 'projectiles-dropped') { "; and $(Get-Field $slot 'projectiles-dropped') more not recorded" }) } else { 'none' }
+            $setup = Get-Field $slot 'setup'
+            $setupText = ''
+            if ($null -ne $setup -and !($setup -is [string])) {
+                $defaults = Get-Field $setup 'projectile-defaults'
+                $yesNo = { param($v) if ($v -is [bool]) { if ($v) { 'yes' } else { 'no' } } elseif ($null -eq $v) { 'not read' } else { "$v" } }
+                $setupText = "; set-up: takes a charge $(& $yesNo (Get-Field $setup 'consumes'))$(if (Get-Field $setup 'projectile-class') { ", throws $(Get-Field $setup 'projectile-class')$(if ($defaults) { " (effect $(Get-Field $defaults 'effect'), fuse $(Get-Field $defaults 'fuse'), without rotation $(& $yesNo (Get-Field $defaults 'without-rotation')), mesh rotation $(& $yesNo (Get-Field $defaults 'mesh-rotation')))" })" })$(if (Get-Field $setup 'placed') { ", places $(Get-Field $setup 'placed')" })$(if (Get-Field $setup 'placement-target') { ", target $(Get-Field $setup 'placement-target')" })"
+            } elseif ($setup) { $setupText = "; set-up: $setup" }
+            $classText = if ($classes) { @($classes.PSObject.Properties | Select-Object -First 8 | ForEach-Object { "$($_.Name) x$($_.Value)" }) } else { @() }
+            $classCount = if ($classes) { @($classes.PSObject.Properties).Count } else { 0 }
+            $tagText = @()
+            $allChanges = Get-List $slot 'tag-changes'
+            foreach ($side in 'self', 'dummy') {
+                $changes = @($allChanges | Where-Object { (Get-Field $_ 'side') -eq $side })
+                $came = @($changes | ForEach-Object { Get-List $_ 'added' } | ForEach-Object { $_ } | Select-Object -Unique | Select-Object -First 6)
+                $went = @($changes | ForEach-Object { Get-List $_ 'removed' } | ForEach-Object { $_ } | Select-Object -Unique | Select-Object -First 6)
+                $tagText += "tags on $(if ($side -eq 'self') { 'self' } else { 'the dummy' }): $(if ($came.Count -or $went.Count) { "came $(if ($came.Count) { $came -join ', ' } else { 'none' }); went $(if ($went.Count) { $went -join ', ' } else { 'none' })" } else { 'no change' })"
+            }
+            $calls = Get-Field $slot 'calls'
+            $counted = if ($calls) { @($calls.PSObject.Properties | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', ' } else { '' }
+            $effect = Get-KitSlotEffect $slot
+            $lines += ('    slot {0} {1}: item {2} (ability {3}{4}){22}; charges {5} -> {6} -> {7} -> {8} (cost {9}, limit {10}); projectiles: {11}; effect actor: {12}; shield: {13}; new actor classes: {14}; {15}; activation seen: {16}; states: {17}; dummy health {18} -> {19}{20}; effect: {21}' -f $index, (Get-Field $slot 'action'),
+                (Get-ShortName (Get-Field $what 'item-class')), (Get-ShortName (Get-Field $what 'ability-class')), $(if ($chain.Count) { ', script classes ' + ($chain -join ' > ') } else { '' }),
+                (Get-Field $charges 'before'), (Get-Field $charges 'after-key'), (Get-Field $charges 'after-taps'), (Get-Field $charges 'end'), (Get-Field $charges 'stack-cost'), (Get-Field $before 'limit'),
+                $thrown, $(if ($overlaps.Count) { "yes ($(Get-ShortName (Get-Field $overlaps[0] 'name'))$(if ($overlaps.Count -gt 1) { " and $($overlaps.Count - 1) more" }))" } else { 'no' }),
+                $(if ($shields.Count) { "yes ($(Get-ShortName (Get-Field $shields[0] 'name')))" } else { 'no' }),
+                $(if ($classCount) { ($classText -join ', ') + $(if ($classCount -gt 8) { " and $($classCount - 8) more classes" }) } else { 'none' }),
+                ($tagText -join '; '), $(if ($active) { 'yes' } else { 'no' }), $(if ($states.Count) { $states -join ' > ' } else { 'none read' }),
+                (Get-Field $before 'dummy-health'), (Get-Field $end 'dummy-health'), $(if ($counted) { "; calls: $counted" } else { '' }), $(if ($effect) { "yes ($effect)" } else { 'none seen' }), $setupText)
+            $index++
+        }
+        if (!$index) { $lines += '    no slots in the result' }
+    } catch { $lines += "  ${Name}: summary failed: $_" }
+    return $lines
+}
+function Invoke-KitAbilityPass([string]$Name) {
+    # One run of mod/probe/kit-abilities.js (three slots, 21.2 s by its own count), polled until it says done or
+    # 45 s have passed (then stopped through its own stop handle), saved as feel-<Tag>-<Name>.json and summed up.
+    # Returns 'done', 'not done', 'not started', 'inputs held' (an input could not be released) or 'no result'.
+    $begin = ''
+    try { $begin = Invoke-GameFile 'mod/probe/kit-abilities.js' } catch { $begin = "script error: $_" }
+    Say "  ${Name}: $(if ("$begin".Length -gt 300) { "$begin".Substring(0, 300) } else { $begin })"
+    if ($begin -notmatch '"scheduled":true') { Say "  ${Name}: the kit ability check was not scheduled; nothing was pressed"; return 'not started' }
+    $state = ''; $tries = 0
+    $deadline = [datetime]::UtcNow.AddSeconds(45)
+    do {
+        Start-Sleep -Seconds 2
+        $tries++
+        try { $state = Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';const t=global.probeKit||{};return JSON.stringify({done:!!t.done,why:t.why||'',slots:(t.slots||[]).length,errors:(t.errors||[]).length});})();" } catch { $state = '' }
+    } while ($state -notmatch '"done":true' -and $tries -lt 30 -and (Test-GameAlive) -and [datetime]::UtcNow -lt $deadline)
+    $done = $state -match '"done":true'
+    if (!$done) {
+        Say "  ${Name}: NOT DONE after 45 s ($state) - its timers may still press inputs"
+        # The probe's own full stop (inputs released, counters and listeners off, timers cleared), from here.
+        $stopped = ''
+        try { $stopped = Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const t=global.probeKit;if(!t||typeof t.stop!=='function')return JSON.stringify({stopped:false,error:'no stop handle'});return JSON.stringify({stopped:t.stop('stopped by the runner after 45 s'),held:t.held});}catch(e){return JSON.stringify({stopped:false,error:String(e).slice(0,160)});}})();" } catch { $stopped = "script error: $_" }
+        Say "  ${Name}: stop asked for: $stopped"
+    }
+    $result = Get-GameObject 'global.probeKit' @('done', 'why', 'ms', 'timers', 'stand', 'roles', 'held', 'errors', 'events', 'events-dropped', 'listeners', 'body-now', 'slots') @{ slots = 3 }
+    if ($result) { Save $Name $result }
+    foreach ($line in (Get-KitAbilityLines $Name)) { Say $line }
+    # An input the probe could not release stays down in the game: no further kit may be walked on top of it.
+    $saved = Read-Saved $Name
+    if ($null -eq $saved) { return 'no result' }
+    if ((Get-List $saved 'held').Count -or "$(Get-Field $saved 'why')" -eq 'an input could not be released') { return 'inputs held' }
+    if ($done) { return 'done' }
+    return 'not done'
+}
+function Invoke-KitWalk([string]$Pass = 'asis', [switch]$CandidateReport, [string]$Only = '', [scriptblock]$OnKit = $null) {
+    # The 'kits' and 'kitsfix' stages: every sponsor kit (or those -Kits names) selected in turn through the range's
+    # own sponsor request, each walked by mod/probe/kit-abilities.js, then the starting sponsor selected again. A
+    # selection that is not complete after 15 s is recorded with what was missing and the walk goes on; a probe that
+    # is not done after 45 s is stopped through its own stop handle and ends the walk, and so does a probe that could
+    # not release an input or whose result could not be read. With -CandidateReport the report of the explosion-actor
+    # candidate (global.localExplosionActors) is printed and saved after each kit. The bridge's server-call census is
+    # switched on first: it logs each absorbed server function the first time it is seen, and keeps the later calls
+    # as counts that it prints only when the range is left (tools/LocalServerCalls.h 38-48, 80-89). So per kit this
+    # can show which server functions were first absorbed during that kit, not how often each was called.
+    # -OnKit (the 'presentation' stage): called as & $OnKit 'before' <short name> before a kit's selection, and as
+    # & $OnKit 'after' <short name> when the next kit begins or, for the last one, before the starting sponsor is
+    # selected again. Whatever it prints goes nowhere; a failure in it is said and the walk goes on.
+    $pass = $Pass -replace '[^A-Za-z0-9_-]', ''
+    if (!$pass) { $pass = 'asis' }
+    $censusMark = Get-BridgeLineCount
+    Send-BridgeCommand 'servercalls'
+    Start-Sleep -Seconds 1
+    foreach ($line in (Get-BridgeLines $censusMark 'Server call census' 6)) { Say "  bridge: $line" }
+    $listed = Send-KitSelect '{list:true}'
+    $data = $null
+    if (Test-Json $listed) { $data = $listed | ConvertFrom-Json; Save "kit-$pass-sponsors" $listed }
+    $first = Get-Field $data 'first'
+    $sponsors = Get-List $first 'sponsors'
+    $sponsors = @($sponsors | Where-Object { $null -ne (Get-Field $_ 'asset') })
+    if ($null -eq $data -or (Get-Field $data 'error') -or !$sponsors.Count) {
+        Say "kits ($pass): the sponsor list could not be read; nothing was selected: $(if ("$listed".Length -gt 300) { "$listed".Substring(0, 300) } else { $listed })"
+        return
+    }
+    $start = Get-Field $first 'start'
+    $random = Get-Field $first 'random'
+    Say ("kits ($pass): {0} sponsors in the game state list: {1}; the game mode's random selection: {2}; the session started with {3}" -f $sponsors.Count,
+        (@($sponsors | ForEach-Object { "$(Get-Field $_ 'asset') ($(Get-Field $_ 'display'))" }) -join ', '),
+        $(if ($random -is [string]) { $random } elseif ($null -eq $random) { 'not read' } else { @($random) -join ', ' }), $(if ($start) { $start } else { 'no sponsor' }))
+    # Which sponsors, in which order. With -Kits: those whose asset name contains a fragment (any case), in the order
+    # the fragments are given (a fragment that matches several takes them in the game state's order; each sponsor
+    # once). Without: the known ground first (Soldier, Guardian, AreaControl), then the others in the game state's order.
+    # -Only (a stage's own list) goes before -Kits (the run's list).
+    $fragments = @("$(if ($Only) { $Only } else { $Kits })" -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $explicit = $fragments.Count -gt 0
+    if (!$explicit) { $fragments = @('Soldier', 'Guardian', 'AreaControl') }
+    $wanted = @(); $taken = @{}
+    foreach ($fragment in $fragments) {
+        $hits = @($sponsors | Where-Object { "$(Get-Field $_ 'asset')" -like "*$fragment*" })
+        if (!$hits.Count -and $explicit) { Say "kits ($pass): no sponsor matches '$fragment'" }
+        foreach ($hit in $hits) { $key = "$(Get-Field $hit 'index')"; if (!$taken.ContainsKey($key)) { $taken[$key] = $true; $wanted += $hit } }
+    }
+    if (!$explicit) { foreach ($sponsor in $sponsors) { $key = "$(Get-Field $sponsor 'index')"; if (!$taken.ContainsKey($key)) { $taken[$key] = $true; $wanted += $sponsor } } }
+    Say "kits ($pass): order: $(@($wanted | ForEach-Object { "$(Get-Field $_ 'asset')" -replace '^Sponsor_', '' }) -join ', ')"
+    $walked = @(); $skipped = @(); $effects = 0; $slotsSeen = 0
+    $kitOpen = ''
+    try {
+        foreach ($sponsor in $wanted) {
+            if (!(Test-GameAlive)) { Say "kits ($pass): the game ended; the walk stops"; break }
+            $asset = "$(Get-Field $sponsor 'asset')"; $index = [int](Get-Field $sponsor 'index')
+            $short = $asset -replace '^Sponsor_', ''
+            $name = "kit-$pass-$($asset -replace '[^A-Za-z0-9_-]', '')"
+            if ($OnKit) {
+                if ($kitOpen) { try { $null = & $OnKit 'after' $kitOpen } catch { Say "kits ($pass): the step after $kitOpen failed: $_" } }
+                $kitOpen = $short
+                try { $null = & $OnKit 'before' $short } catch { Say "kits ($pass): the step before $short failed: $_" }
+            }
+            $mark = Get-BridgeLineCount
+            Say "kit ${short} ($pass): selecting $asset (index $index)"
+            $reply = Send-KitSelect "{index:$index}"
+            $asked = $null
+            if (Test-Json $reply) { $asked = $reply | ConvertFrom-Json }
+            if ($null -eq $asked -or (Get-Field $asked 'error') -or "$(Get-Field $asked 'requested')" -ne $asset) {
+                Say "kit ${short} ($pass): selection REFUSED or not the one asked for: $(if ("$reply".Length -gt 300) { "$reply".Substring(0, 300) } else { $reply })"
+                $skipped += "$short (selection refused)"; continue
+            }
+            $report = Wait-KitSelection 15
+            if ($null -ne $report) { Save "$name-select" ($report | ConvertTo-Json -Depth 12 -Compress) }
+            if ((Get-Field $report 'complete') -ne $true) {
+                $missing = Get-List $report 'missing'
+                Say "kit ${short} ($pass): selection NOT COMPLETE after 15 s - missing: $(if ($missing.Count) { $missing -join '; ' } elseif ($null -eq $report) { 'no report arrived' } else { 'nothing named' }); nothing pressed for this kit, the walk goes on"
+                Say "  selection: $(Get-KitSelectionLine $report)"
+                $skipped += "$short (selection timed out)"; continue
+            }
+            Say "  selection: $(Get-KitSelectionLine $report)"
+            $status = Invoke-KitAbilityPass $name
+            if ($CandidateReport) {
+                # What the candidate did during this kit (its counters run on from the install, they are not reset).
+                $report = Get-GameValue "(global.localExplosionActors?global.localExplosionActors.report():null)"
+                if ($report -and $report -ne 'null') { Save "$name-candidate" $report }
+                Say "  explosion-actor candidate after ${short}: $(if (!$report) { 'no report arrived' } elseif ("$report".Length -gt 500) { "$report".Substring(0, 500) } else { $report })"
+            }
+            $saved = Read-Saved $name
+            $shown = 0; $count = 0
+            foreach ($slot in (Get-List $saved 'slots')) { $count++; if (Get-KitSlotEffect $slot) { $shown++ } }
+            $newCalls = @(Get-BridgeLines $mark 'Server call from local' 30)
+            Say "  server calls first absorbed during this kit: $(if ($newCalls.Count) { @($newCalls | ForEach-Object { if ($_ -match ': (\S+) flags=') { $Matches[1] } else { $_ } }) -join ', ' } else { 'none new' })"
+            foreach ($line in (Get-BridgeLines $mark 'Local projectile event binding|Original projectile display' 12)) { Say "  bridge: $line" }
+            if ($status -eq 'not started') { $skipped += "$short (probe did not start)"; continue }
+            $walked += "$short $shown/$count"; $effects += $shown; $slotsSeen += $count
+            if ($status -eq 'inputs held') { $heldList = Get-List $saved 'held'; Say "kits ($pass): the walk stops after $short because its probe could not release an input ($($heldList -join ', '))"; $skipped += "the rest (an input could not be released)"; break }
+            if ($status -eq 'no result') { Say "kits ($pass): the walk stops after $short because its result could not be read (whether an input is still held is not known)"; $skipped += "the rest (a result could not be read)"; break }
+            if ($status -ne 'done') { Say "kits ($pass): the walk stops after $short because its probe did not finish"; $skipped += "the rest (a probe did not finish)"; break }
+            if (Get-Field $saved 'body-now') { Say "kits ($pass): the possessed body changed during $short; the next kits start from the body then possessed (see their distance to the dummy)" }
+        }
+    } finally {
+        if ($OnKit -and $kitOpen) { try { $null = & $OnKit 'after' $kitOpen } catch { Say "kits ($pass): the step after $kitOpen failed: $_" } }
+        # Whatever happened above: the sponsor the session started with, selected again the same way.
+        $back = 'not tried (no starting sponsor recorded)'
+        if ($start) {
+            $reply = Send-KitSelect '{restore:true}'
+            if ((Test-Json $reply) -and !(Get-Field ($reply | ConvertFrom-Json) 'error')) {
+                $report = Wait-KitSelection 15
+                if ($null -ne $report) { Save "kit-$pass-restore" ($report | ConvertTo-Json -Depth 12 -Compress) }
+                $back = if ((Get-Field $report 'complete') -eq $true -and "$(Get-Field $report 'requested')" -eq "$start") { 'yes' } else { "NOT COMPLETE after 15 s ($(if ($null -eq $report) { 'no report arrived' } else { (Get-List $report 'missing') -join '; ' }))" }
+            } else { $back = "REFUSED: $(if ("$reply".Length -gt 200) { "$reply".Substring(0, 200) } else { $reply })" }
+        }
+        Say "kits ($pass): starting sponsor $start put back: $back"
+        Say ("kits ($pass): walked {0} of {1}: {2}; slots with an effect: {3} of {4}{5} (counted: an effect actor or shield appeared, a tag came on the dummy, the dummy lost health or armour, or the heal effect was counted)" -f
+            $walked.Count, $wanted.Count, $(if ($walked.Count) { $walked -join ', ' } else { 'none' }), $effects, $slotsSeen, $(if ($skipped.Count) { '; not walked: ' + ($skipped -join ', ') } else { '' }))
+    }
+}
+function ConvertTo-CensusLabel([string]$Text) {
+    # A phase label as mod/probe/presentation-census.js takes it: lower-case letters, digits and hyphens, at most
+    # 40 characters (a reflected name written into a script text would be rewritten by the engine).
+    $label = ("$Text".ToLower() -replace '[^a-z0-9-]', '')
+    if ($label.Length -gt 40) { $label = $label.Substring(0, 40) }
+    if (!$label) { return 'phase' }
+    return $label
+}
+function Get-CensusWords([string]$Label) {
+    # Plain words for an entry point label of mod/probe/presentation-census.js (the game's names are in its header).
+    switch ($Label) {
+        'audio-play-sound' { return 'game sound on an emitter' }
+        'audio-play-sound-local-pawn' { return 'game sound for the local body' }
+        'audio-play-sound-to-viewer' { return 'sound for one viewer (an empty function in this client)' }
+        'audio-play-sound-to-team' { return 'sound for a team' }
+        'audio-play-local-sound' { return 'local sound' }
+        'audio-post-global-sound' { return 'global sound (an empty function in this client)' }
+        'audio-stop-one-shot' { return 'stop of a one-shot sound' }
+        'audio-play-looping-sound' { return 'looping sound started' }
+        'audio-play-local-looping-sound' { return 'local looping sound started' }
+        'audio-update-looping-sound' { return 'looping sound moved along (counted only)' }
+        'audio-update-local-looping-sound' { return 'local looping sound moved along (counted only)' }
+        'audio-stop-looping-sound' { return 'looping sound stopped' }
+        'audio-stop-local-looping-sound' { return 'local looping sound stopped' }
+        'audio-ui-sound' { return 'interface sound' }
+        'audio-set-gameplay-state' { return 'audio state for the round phase' }
+        'audio-set-match-state' { return 'audio state for the match' }
+        'audio-player-voice' { return 'player voice line' }
+        'audio-generic-voice' { return 'voice line' }
+        'audio-generic-voice-by-tag' { return 'voice line by tag' }
+        'audio-voice-locally' { return 'voice line for the local body' }
+        'audio-voice-to-team' { return 'team voice line (an empty function in this client)' }
+        'audio-voice-globally' { return 'voice line for all (an empty function in this client)' }
+        'script-play-ak-event' { return 'sound event on an actor' }
+        'script-play-delayed-ak-event' { return 'delayed sound event on an actor' }
+        'ak-post-event' { return 'Wwise event on an actor' }
+        'ak-post-event-at-location' { return 'Wwise event at a place' }
+        'ak-spawn-component-at-location' { return 'Wwise sound component placed in the world' }
+        'ak-stop-actor' { return 'Wwise stop of an actor''s sounds' }
+        'ak-set-state' { return 'Wwise state set' }
+        'ak-event-post-on-component' { return 'Wwise event on a sound component' }
+        'ak-component-post-event' { return 'Wwise event from a sound component' }
+        'vision-play-sound' { return 'vision manager sound by name' }
+        'vision-play-instant-sound' { return 'vision manager sound event' }
+        'vision-play-instant-to-viewer' { return 'vision manager sound event for one viewer' }
+        'vision-play-local-sound-first-person' { return 'vision manager local sound, first person' }
+        'vision-play-local-sound-third-person' { return 'vision manager local sound, third person' }
+        'vision-play-instant-local-sound' { return 'vision manager local sound event' }
+        'vision-start-looping-sound' { return 'vision manager looping sound started' }
+        'vision-start-local-looping-first-person' { return 'vision manager local looping sound started, first person' }
+        'vision-start-local-looping-third-person' { return 'vision manager local looping sound started, third person' }
+        'vision-stop-looping-sound' { return 'vision manager looping sound stopped' }
+        'vision-stop-one-shot' { return 'vision manager one-shot sound stopped' }
+        'spectre-audio-player-voice' { return 'player voice event (native)' }
+        'spectre-audio-generic-voice' { return 'voice event (native)' }
+        'spectre-audio-generic-voice-by-tag' { return 'voice event by tag (native)' }
+        'spectre-audio-generic-voice-params-by-tag' { return 'voice event by tag with settings (native)' }
+        'spectre-audio-state' { return 'audio state set (native)' }
+        'anim-montage-play' { return 'montage played on a body' }
+        'item-montage-play' { return 'montage played on an item' }
+        'widget-play-animation' { return 'interface animation' }
+        'widget-play-animation-forward' { return 'interface animation forward' }
+        'widget-play-animation-reverse' { return 'interface animation backward' }
+        'pawn-hit-reaction' { return 'hit reaction on a body' }
+        'fx-spawn-system-at-location' { return 'particle effect at a place' }
+        'fx-spawn-system-attached' { return 'particle effect attached to something' }
+        'fx-spawn-emitter-at-location' { return 'old-style particle emitter at a place' }
+        'cue-execute' { return 'gameplay cue executed' }
+        'cue-add-local' { return 'local gameplay cue added' }
+        'cue-remove-local' { return 'local gameplay cue removed' }
+    }
+    return $Label
+}
+function Start-CensusPhase([string]$Label) {
+    # global.presentationCensus.mark(label). Returns the label the census gave the phase (one used before gets
+    # -2, -3 ...), or '' when it did not take it. The open phase is kept in $script:censusOpen.
+    $label = ConvertTo-CensusLabel $Label
+    $reply = ''
+    try { $reply = Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const s=global.presentationCensus;if(!s||!s.active)return JSON.stringify({marked:false,error:'no active census'});return JSON.stringify(s.mark('$label'));}catch(e){return JSON.stringify({marked:false,error:String(e).slice(0,160)});}})();" } catch { $reply = "script error: $_" }
+    if ("$reply" -match '^\{"marked":true,"phase":"([a-z0-9-]+)"') { $script:censusOpen = $Matches[1]; return $script:censusOpen }
+    Say "census: phase $label NOT MARKED: $(if (!$reply) { 'no reply' } elseif ("$reply".Length -gt 200) { "$reply".Substring(0, 200) } else { $reply })"
+    return ''
+}
+function Get-CensusPart([string]$Kind, [string]$Phase, [int]$From) {
+    # One part (at most 100 rows) of a phase, as a parsed object; $null when it did not arrive whole.
+    $text = Get-GameValue "(global.presentationCensus?global.presentationCensus.page('$Kind','$Phase',$From,100):null)"
+    if (!$text -or $text -eq 'null') { return $null }
+    try { return ($text | ConvertFrom-Json) } catch { return $null }
+}
+function Get-CensusLines([string]$Phase, $Data) {
+    # A saved phase of the census as lines: what was asked how often, then one line per distinct entry point, event
+    # and owner with its count, in the order first asked (at most 40 lines).
+    $summary = Get-Field $Data 'summary'
+    $tally = Get-List $Data 'tally'; $missing = Get-List $Data 'notFetched'
+    $calls = Get-Field $summary 'calls'
+    $lines = @()
+    $notFetched = if ($missing.Count) { '; NOT FETCHED: ' + ($missing -join ', ') } else { '' }
+    if ($null -eq $summary) { return @("census ${Phase}: no summary arrived$notFetched") }
+    if ($calls -eq 0) { return @("census ${Phase}: nothing was asked to play through any watched entry point$notFetched") }
+    $lines += ('census {0}: {1} calls asked to play; {2} records kept{3}; {4} distinct{5}{6}' -f $Phase, $calls, (Get-Field $summary 'records'),
+        $(if ((Get-Field $summary 'dropped') -gt 0) { ", $(Get-Field $summary 'dropped') NOT KEPT (the census keeps 600 records in all)" } else { '' }),
+        (Get-Field $summary 'distinct'), $(if ((Get-Field $summary 'tally-dropped') -gt 0) { " (and $(Get-Field $summary 'tally-dropped') calls beyond the 400 distinct rows a phase keeps)" } else { '' }), $notFetched)
+    $shown = 0
+    foreach ($row in $tally) {
+        if ($shown -ge 40) { break }
+        $back = Get-List $row 'returned'
+        $lines += ('    {0} x {1}: {2}, from {3}; came back: {4}' -f (Get-Field $row 'count'), (Get-CensusWords "$(Get-Field $row 'entry')"), (Get-Field $row 'event'), (Get-Field $row 'owner'),
+            $(if ($back.Count) { $back -join ' / ' } else { 'not known' }))
+        $shown++
+    }
+    if ($tally.Count -gt $shown) { $lines += "    and $($tally.Count - $shown) more distinct calls in feel-$Tag-census-$Phase.json" }
+    return $lines
+}
+function Save-CensusPhase([string]$Phase) {
+    # A phase's records and tally, fetched in parts, saved together as feel-<Tag>-census-<phase>.json and printed.
+    # A part that does not arrive is named under notFetched; what arrived is still saved.
+    $records = @(); $tally = @(); $summary = $null; $missing = @()
+    foreach ($kind in 'records', 'tally') {
+        $from = 0; $page = 0; $items = @()
+        do {
+            $part = Get-CensusPart $kind $Phase $from
+            $partError = Get-Field $part 'error'
+            if ($null -eq $part -or $partError) { $missing += "$kind from $from$(if ($partError) { " ($partError)" })"; break }
+            $summary = Get-Field $part 'phase'
+            $list = Get-List $part 'items'
+            $items += $list
+            $total = Get-Field $part 'total'; $next = Get-Field $part 'next'
+            if (!($total -is [int] -or $total -is [long]) -or !($next -is [int] -or $next -is [long]) -or $next -le $from) { break }
+            $from = [int]$next; $page++
+        } while ($from -lt $total -and $page -lt 12)
+        if ($kind -eq 'records') { $records = $items } else { $tally = $items }
+    }
+    $data = [ordered]@{ phase = $Phase; summary = $summary; records = @($records); tally = @($tally); notFetched = @($missing) }
+    $json = ConvertTo-Json -InputObject $data -Depth 8 -Compress
+    Save "$(if ($script:censusPrefix) { $script:censusPrefix } else { 'census' })-$Phase" $json
+    $saved = $null
+    try { $saved = $json | ConvertFrom-Json } catch { }
+    foreach ($line in (Get-CensusLines $Phase $saved)) { Say $line }
+}
+function Close-CensusPhase([string]$Phase, [string]$Next) {
+    # The next phase is marked first, so that nothing the game asks for while this one is fetched is counted in it.
+    $opened = Start-CensusPhase $Next
+    Save-CensusPhase $Phase
+    return $opened
+}
+function Wait-CensusDummy([int]$Seconds = 8) {
+    # Until a range dummy with health above zero stands (the range replaces a dead one 1.5 s later,
+    # mod/restore-local-dummy-lifecycle.js), read once a second. Returns one line.
+    $expression = "(()=>{const d=Array.from(LibGameplay.GetAllActorsOfClass(GWorld,ASpectrePlayerPawn).OutActors).find(a=>/BP_Spectre_Bot_ShootingRange_Dummy_C_/.test(String(a)));if(!d)return -1;return Math.round(d.AvatarState.getHealth());})()"
+    $last = 'not read'
+    for ($i = 0; $i -lt $Seconds; $i++) {
+        $value = Get-GameValue $expression
+        if ("$value" -match '^-?\d+$') {
+            $last = [int]$value
+            if ($last -gt 0) { return "census respawn: a dummy stands with health $last (after $i s of waiting)" }
+        }
+        if (!(Test-GameAlive)) { break }
+        Start-Sleep -Seconds 1
+    }
+    return "census respawn: NO LIVING DUMMY after $Seconds s (last read: $(if ("$last" -eq '-1') { 'no dummy' } else { $last }))"
+}
+function Invoke-PresentationCensus {
+    # The 'presentation' stage: mod/probe/presentation-census.js installed, the bridge's cue census switched on
+    # (tools/LocalDiagnostics.h 164-227: the next 48 cue requests from applied effects and 96 cues handed to their
+    # presentation), then named phases, each marked before it begins and fetched once the next one is marked:
+    #   stand            2 s of standing still
+    #   pistol           six body shots at the dummy as 'hitsetup' fires them (armour hits, body hits, the kill)
+    #   respawn          until the range's new dummy stands (at most 8 s)
+    #   reload           a reload, as the 'reload' stage presses it
+    #   kit-soldier, kit-guardian, kit-areacontrol
+    #                    the three kits walked by Invoke-KitWalk with the label 'census'
+    #   after-kit-areacontrol
+    #                    the starting sponsor selected again
+    # (the short pauses in between are phases of their own, counted in the report and not saved). Each saved phase
+    # is feel-<Tag>-census-<phase>.json. At the end: the bridge's cue census lines, the census's report
+    # (feel-<Tag>-census-report.json) and its removal, whatever happened above.
+    $script:censusOpen = ''
+    # A census in a later range entry of the same run saves under census2-..., census3-..., so none overwrites another
+    # (the entries are counted by the leaves before them).
+    $script:censusPrefix = if ([int]$script:leaves -ge 1) { "census$([int]$script:leaves + 1)" } else { 'census' }
+    $install = ''
+    try { $install = Invoke-GameFile 'mod/probe/presentation-census.js' } catch { $install = "script error: $_" }
+    $reply = $null
+    if (Test-Json $install) { Save "$($script:censusPrefix)-install" $install; $reply = $install | ConvertFrom-Json }
+    $cueMark = Get-BridgeLineCount
+    $cueSent = $false
+    try {
+        if ((Get-Field $reply 'installed') -ne $true) { Say "census: NOT INSTALLED - nothing was walked: $(if (!$install) { 'no reply' } elseif ("$install".Length -gt 400) { "$install".Substring(0, 400) } else { $install })"; return }
+        $entries = Get-Field $reply 'entries'
+        $off = @()
+        if ($entries) { $off = @($entries.PSObject.Properties | Where-Object { "$($_.Value)" -notlike 'wrapped*' } | ForEach-Object { "$($_.Name) ($($_.Value))" }) }
+        Say "census: installed; $(Get-Field $reply 'watched') entry points watched$(if ($off.Count) { '; not watched: ' + ($off -join '; ') })"
+        $unreachable = Get-List $reply 'not-reachable'
+        if ($unreachable.Count) { Say "census: not reachable from a script sent into the range: $(@($unreachable | ForEach-Object { "$(Get-Field $_ 'label') ($(Get-Field $_ 'note'))" }) -join '; ')" }
+        Send-BridgeCommand 'cuecensus'
+        $cueSent = $true
+        $open = Start-CensusPhase 'stand'
+        if (!$open) { throw 'the census did not take its first mark; nothing was walked' }
+        Start-Sleep -Seconds 2
+        $null = Close-CensusPhase $open 'pause-after-stand'
+        $open = Start-CensusPhase 'pistol'
+        if ($open) {
+            Probe 'census-pistol' "{aimDummy:true,watchSounds:true,fire:'tap',shots:6,gapMs:900,durationMs:7200}" 7200
+            Say (Get-HitSummary 'census-pistol')
+            $respawn = Close-CensusPhase $open 'respawn'
+            Say (Wait-CensusDummy 8)
+            if ($respawn) { $null = Close-CensusPhase $respawn 'pause-after-respawn' }
+        } else { Say 'census: the pistol phase was not marked; its shots are not fired' }
+        $open = Start-CensusPhase 'reload'
+        if ($open) {
+            Probe 'census-reload' "{script:[{at:700,action:'Reload',event:0},{at:800,action:'Reload',event:1}],durationMs:5000}" 5000
+            $null = Close-CensusPhase $open 'pause-after-reload'
+        } else { Say 'census: the reload phase was not marked; no reload is pressed' }
+        # Per kit: marked before its selection, fetched when the next kit begins (or, for the last, before the
+        # starting sponsor is selected again); the phase opened then holds the restore and is fetched below.
+        $onKit = {
+            param($When, $Short)
+            $label = ConvertTo-CensusLabel "kit-$Short"
+            if ($When -eq 'before') { $null = Start-CensusPhase $label } else { $null = Close-CensusPhase $script:censusOpen "after-$label" }
+        }
+        Invoke-KitWalk $script:censusPrefix -Only 'Soldier,Guardian,AreaControl' -OnKit $onKit
+        if ($script:censusOpen -like 'after-kit-*') { Save-CensusPhase $script:censusOpen }
+    } finally {
+        # The bridge's cue census since the command: its start (or why it did not start), then each logged request
+        # and handled cue. Its limits are its own (48 and 96), whatever this stage still did after they were used up.
+        if ($cueSent) {
+            $cueLines = @(Get-BridgeLines $cueMark 'Cue census' 160)
+            if (!$cueLines.Count) { Say 'census: the bridge logged no cue census line (a bridge without the command, or the log was not readable)' }
+            foreach ($line in $cueLines) { Say "  bridge: $line" }
+        }
+        $report = Get-GameValue '(global.presentationCensus?global.presentationCensus.report():null)'
+        if ($report -and $report -ne 'null') {
+            Save "$($script:censusPrefix)-report" $report
+            $data = $null
+            try { $data = $report | ConvertFrom-Json } catch { }
+            $never = Get-List $data 'never-called'; $errors = Get-List $data 'errors'
+            Say ('census: {0} records kept in all, {1} not kept (the limit is 600); census errors: {2}{3}' -f (Get-Field $data 'kept'), (Get-Field $data 'dropped'), $errors.Count, $(if ($errors.Count) { " (first: $($errors[0]))" } else { '' }))
+            Say "census: watched and never asked for during the whole census: $(if ($never.Count) { $never -join ', ' } else { 'none' })"
+        } else { Say 'census: no report arrived' }
+        $removed = ''
+        try { $removed = Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const s=global.presentationCensus;if(!s)return JSON.stringify({disposed:false,error:'no census'});const r=s.dispose();global.presentationCensus=null;return JSON.stringify(r);}catch(e){return JSON.stringify({disposed:false,error:String(e).slice(0,160)});}})();" } catch { $removed = "script error: $_" }
+        Say "census removed: $(if (!$removed) { 'NO REPLY - whether its wrappers are still in place is not known' } elseif ("$removed".Length -gt 400) { "$removed".Substring(0, 400) } else { $removed })"
+    }
+}
+function Get-ServerFactLines([string]$Name) {
+    # A saved result of mod/probe/server-facts-collect.js as a few lines: which wrapped functions were called,
+    # which event tags arrived, and the kill-count facts. A count of 0 is not proof that native code did not run
+    # the function (see the probe's header); only counts above 0 and the events are positive facts.
+    $data = Read-Saved $Name
+    if ($null -eq $data) { return @("${Name}: no readable result") }
+    $lines = @()
+    try {
+        $before = Get-Field $data 'before'; $during = Get-Field $data 'during'; $after = Get-Field $data 'after'
+        $called = @(); $silent = @(); $unwatched = @()
+        $calls = Get-Field $during 'calls'
+        if ($calls) {
+            foreach ($row in $calls.PSObject.Properties) {
+                $count = Get-Field $row.Value 'count'; $state = Get-Field $row.Value 'state'
+                if ($count -gt 0) { $by = Get-Field $row.Value 'by'; $called += "$($row.Name) x$count$(if ($by) { ' (' + (@($by.PSObject.Properties | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', ') + ')' })" }
+                elseif ($state -eq 'wrapped' -or "$state" -like 'shares the wrapper*') { $silent += $row.Name }
+                else { $unwatched += "$($row.Name) [$state]" }
+            }
+        }
+        $lines += "${Name}: calls counted: $(if ($called.Count) { $called -join '; ' } else { 'none' }) | watched, count 0: $(if ($silent.Count) { $silent -join ', ' } else { 'none' })$(if ($unwatched.Count) { ' | not watched: ' + ($unwatched -join ', ') })"
+        $events = Get-List $during 'events'
+        $groups = @($events | Group-Object { "$(Get-Field $_ 'tag') on $(Get-Field $_ 'on')" } | ForEach-Object { "$($_.Name) x$($_.Count)" })
+        $listeners = Get-Field $during 'listeners'
+        $lines += "  events heard: $($events.Count)$(if ((Get-Field $during 'dropped') -gt 0) { " (and $(Get-Field $during 'dropped') dropped)" })$(if ($groups.Count) { ': ' + ($groups -join '; ') }); listeners: $(if ($listeners) { @($listeners.PSObject.Properties | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', ' } else { 'none' })"
+        $killsBefore = Get-Field $before 'kills'; $killsAfter = Get-Field $after 'kills'; $write = Get-Field $before 'killWrite'; $dummy = Get-Field $before 'dummy'; $dummyAfter = Get-Field $after 'dummy'
+        $lines += ('  kill count: getter {0} -> {1}, property {2} -> {3}; a script write to it: {4}; dummy before: health {5}, armour {6}, unlimited health {7}, in the player array {8}, among the listed player states {9}; dummy after: alive {10}, health {11}, dead flag {12}' -f
+            (Get-Field $killsBefore 'getter'), (Get-Field $killsAfter 'getter'), (Get-Field $killsBefore 'property'), (Get-Field $killsAfter 'property'),
+            $(if ($null -eq $write) { 'not read' } elseif ((Get-Field $write 'tried') -ne $true) { "not tried (type $(Get-Field $write 'type'))" } else { "sticks $(Get-Field $write 'sticks'), getter follows $(Get-Field $write 'getterFollows'), restored $(Get-Field $write 'restored')" }),
+            (Get-Field $dummy 'health'), (Get-Field $dummy 'armor'), (Get-Field $dummy 'unlimitedHealth'), (Get-Field $dummy 'inPlayerArray'), (Get-Field $dummy 'inListedPlayerStates'),
+            (Get-Field $dummyAfter 'alive'), (Get-Field $dummyAfter 'health'), (Get-Field $dummyAfter 'pawnDead'))
+        $removed = Get-Field $after 'removed'; $left = Get-List $removed 'left'; $errors = Get-List $data 'errors'; $missing = Get-List $data 'notFetched'
+        $lines += "  taken out again: $(Get-Field $removed 'wrappers') wrappers, $(Get-Field $removed 'listeners') listeners; left in place: $(if ($left.Count) { 'STILL WRAPPED: ' + ($left -join ', ') } elseif ($removed) { 'none' } else { 'UNKNOWN (no removal record)' }); probe errors: $($errors.Count)$(if ($errors.Count) { " (first: $($errors[0]))" })$(if ($missing.Count) { '; NOT FETCHED: ' + ($missing -join ', ') })"
+    } catch { $lines += "  ${Name}: summary failed: $_" }
+    return $lines
+}
+function Invoke-ServerFacts([string]$ArmName, [string]$ShotsName, [string]$CollectName) {
+    # mod/probe/server-facts.js armed, six body shots at the dummy with the starting pistol (they kill a fresh one:
+    # 100 health, 50 armour), then mod/probe/server-facts-collect.js at once: it returns the counts and takes every
+    # wrapper and listener out again. Both answers are saved. $true when the collection arrived.
+    $armed = ''
+    try { $armed = Invoke-GameFile 'mod/probe/server-facts.js' } catch { $armed = "script error: $_" }
+    if ($armed) { Save $ArmName $armed }
+    $isArmed = $armed -match '^\{"armed":true'
+    if ($isArmed) { Probe $ShotsName "{aimDummy:true,watchSounds:true,fire:'tap',shots:6,gapMs:900,durationMs:6400}" 6400; Say (Get-HitSummary $ShotsName) }
+    else { Say "server facts ($ArmName): NOT ARMED, no shots fired: $(if ("$armed".Length -gt 300) { "$armed".Substring(0, 300) } else { $armed })" }
+    # Sent whether or not arming said yes: a probe that failed half way may have placed wrappers.
+    $collected = ''
+    try { $collected = Invoke-GameFile 'mod/probe/server-facts-collect.js' } catch { $collected = "script error: $_" }
+    if ($collected -match '^\{"collected":true' -and !(Test-Json $collected)) {
+        Say "server facts ($CollectName): the answer came back cut ($("$collected".Length) chars); fetching it in parts"
+        $collected = Get-GameObject 'global.probeServer' @('done', 'before', 'during', 'after', 'errors')
+    }
+    if ($collected) { Save $CollectName $collected }
+    if (!$isArmed) { Say "server facts ($CollectName): $(if ("$collected".Length -gt 300) { "$collected".Substring(0, 300) } else { $collected })"; return $false }
+    foreach ($line in (Get-ServerFactLines $CollectName)) { Say $line }
+    return ($collected -match '^\{"(collected|done)":true')
+}
+function Get-CombatEventLines([string]$CollectName, [string]$ReportName) {
+    # The pass lines for mod/candidate/local-combat-events.js (tools/pending/draft-server-probes-and-events.json,
+    # "integrate"), from the saved server-facts collection and the candidate's own report.
+    $data = Read-Saved $CollectName; $report = Read-Saved $ReportName
+    if ($null -eq $data) { return @("combat events: no readable collection ($CollectName); nothing judged") }
+    $lines = @()
+    try {
+        $before = Get-Field $data 'before'; $during = Get-Field $data 'during'; $after = Get-Field $data 'after'
+        $live = { param($side) $maps = Get-List (Get-Field $side 'report') 'maps'; return ,@($maps | Where-Object { "$(Get-Field $_ 'where')" -like '*a live instance*' }) }
+        $rowsBefore = & $live $before; $rowsAfter = & $live $after
+        $sizeBefore = 0; foreach ($row in $rowsBefore) { $sizeBefore += [int](Get-Field $row 'size') }
+        $entry = $null
+        foreach ($row in $rowsAfter) { $entries = Get-List $row 'entries'; foreach ($e in $entries) { if (!$entry -and (Get-Field $e 'dealt') -ge 1 -and (Get-Field $e 'dealtSum') -lt 0) { $entry = $e } } }
+        $sentBefore = Get-Field (Get-Field $before 'adapter') 'sent'; $sentAfter = Get-Field (Get-Field $after 'adapter') 'sent'
+        $adapterSent = if ($null -ne $sentBefore -and $null -ne $sentAfter) { $sentAfter - $sentBefore } else { $null }
+        $damageSent = Get-Field $report 'damageSent'; $killSent = Get-Field $report 'killSent'
+        $events = Get-List $during 'events'
+        $damaged = @($events | Where-Object { (Get-Field $_ 'on') -eq 'local-state' -and (Get-Field $_ 'tag') -eq 'GameplayEvent.PlayerDamaged.Attacker' }).Count
+        $killed = @($events | Where-Object { (Get-Field $_ 'on') -eq 'local-state' -and (Get-Field $_ 'tag') -eq 'GameplayEvent.PlayerKilled.Killer' }).Count
+        $mark = { param($ok) if ($ok) { 'PASS' } else { 'FAIL' } }
+        $lines += "combat events, damage event: $(& $mark ($entry -and $sizeBefore -eq 0 -and $null -ne $adapterSent -and $damageSent -ge 1 -and $damageSent -eq $adapterSent)) - combat report on a live instance: $($rowsBefore.Count) map(s) with $sizeBefore entries before, $($rowsAfter.Count) map(s) after; $(if ($entry) { "an entry with $(Get-Field $entry 'dealt') damage records summing $(Get-Field $entry 'dealtSum')" } else { 'no entry with damage dealt' }); candidate sent $damageSent, adapter announced $adapterSent"
+        $lines += "combat events, delivery to the player state: $(& $mark ($null -ne $adapterSent -and $adapterSent -ge 1 -and $damaged -eq $adapterSent -and $killed -eq 1)) - GameplayEvent.PlayerDamaged.Attacker heard $damaged times for $adapterSent announced hits; GameplayEvent.PlayerKilled.Killer heard $killed times (candidate sent $killSent)"
+        $lines += "combat events, kill shot: $(& $mark ($entry -and (Get-Field $entry 'dealtKill') -eq $true)) - $(if ($entry) { "the entry's kill-shot flag is $(Get-Field $entry 'dealtKill')" } else { 'no entry to read it from' })"
+        if ($damageSent -ge 1 -and !$entry -and !$damaged) { $answers = Get-List $report 'answers'; $lines += "combat events: sent and nothing received - tags asked $(Get-Field $report 'tagsAsked'), placed $(Get-Field $report 'tagsPlaced'); the delivery call answered: $($answers -join ', ')" }
+        $errors = Get-List $report 'errors'
+        $lines += $(if ($null -eq $report) { "combat events: no readable candidate report ($ReportName)" } else { "combat events, candidate: reached $(Get-Field $report 'reached'); seen $(Get-Field $report 'seen'), no amount $(Get-Field $report 'noAmount'), no avatars $(Get-Field $report 'noAvatars'), tags from flags $(Get-Field $report 'tagsFromFlags'); attached $(Get-Field $report 'attached'); errors $($errors.Count)$(if ($errors.Count) { " (first: $($errors[0]))" })" })
+    } catch { $lines += "combat events: summary failed: $_" }
+    return $lines
 }
 $frameSource =Get-Content -LiteralPath (Join-Path $root 'mod/probe/frame-rate-start.js') -Raw
 $script:lastFrames = ''
@@ -600,6 +1454,184 @@ try {
                     $delta.notAvatar -eq 0 -and $delta.otherShooters -eq 0 -and $delta.unsolicited -eq 0 -and $delta.leftToGame -eq 0
                 Say ("damage feedback from the range setup ($name): " + $(if ($heard -eq $expected -and $counted) { 'PASS - six hits told, the expected eight sounds in order, counters exact, no errors' } else { "FAIL - sounds [$heard]; counters $(($delta.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name) +$($_.Value)" }) -join ', '); adapter $(if ($after.Length -gt 320) { $after.Substring(0, 320) } else { $after })" }))
             }
+            'aimtrace' {
+                # The aim presentation frame by frame (bridge command aimtrace: 2000 rendered frames, about 8.3 s at
+                # 240 a second, with call counting) beside three aim in/out cycles recorded by the probe. The bridge
+                # writes logs/aim-trace.tsv on the frame after the last row. Kept per use: aim-trace-<Tag>-N.tsv and
+                # the recording aim-trace-N.
+                $script:aimTraces++
+                $name = "aim-trace-$($script:aimTraces)"
+                try {
+                    $trace = Join-Path $logs 'aim-trace.tsv'
+                    $copy = Join-Path $logs "aim-trace-$Tag-$($script:aimTraces).tsv"
+                    Remove-Item -LiteralPath $trace, $copy -ErrorAction SilentlyContinue
+                    $bridgeMark = Get-BridgeLineCount
+                    Send-BridgeCommand 'aimtrace 2000 calls'
+                    Probe $name "{adsToggles:3,durationMs:4400,sampleMs:1}" 4400
+                    # Finished when the file is there and has stopped growing (the bridge then logs "Aim trace written").
+                    $size = -1; $settled = $false
+                    $deadline = [datetime]::UtcNow.AddSeconds(40)
+                    do {
+                        Start-Sleep -Milliseconds 1000
+                        $now = if (Test-Path -LiteralPath $trace) { (Get-Item -LiteralPath $trace).Length } else { -1 }
+                        $settled = $now -gt 0 -and $now -eq $size
+                        $size = $now
+                    } while (!$settled -and (Test-GameAlive) -and [datetime]::UtcNow -lt $deadline)
+                    if ($size -gt 0) { Copy-Shared $trace $copy }
+                    foreach ($line in (Get-BridgeLines $bridgeMark 'Aim trace|Aim presentation' 12)) { Say "  bridge: $line" }
+                    if (Test-Path -LiteralPath $copy) {
+                        Say "aim trace $($script:aimTraces): $size bytes$(if (!$settled) { ' (still growing or the wait ended early)' }), saved as aim-trace-$Tag-$($script:aimTraces).tsv"
+                        foreach ($line in (Get-AimTraceLines $copy)) { Say "  trace: $line" }
+                    } else { Say "aim trace $($script:aimTraces): logs/aim-trace.tsv was not written within 40 s of the recording" }
+                    Say "  recording: $(@(Invoke-Reader 'count-aim-backsteps.py' @("$Tag-$name", $logs)) | Select-Object -Last 1)"
+                } catch { Say "aimtrace: $_" }
+            }
+            'abilities' {
+                # Where each of the three equipment slots stops (mod/probe/ability-check.js presses the slot key, Fire
+                # and for the heal AltFire; it expects the body about 4 m from the dummy and facing it, where 'gate'
+                # leaves it). First as the build is, with the bridge logging the server calls the engine absorbs;
+                # then with the stand-in for the stripped explosion-actor spawn installed for that pass only.
+                try {
+                    Send-BridgeCommand 'servercalls'
+                    Start-Sleep -Seconds 1
+                    if (Invoke-AbilityPass 'abilities-as-is') {
+                        $candidate = ''
+                        try { $candidate = Invoke-GameFile 'mod/candidate/general-explosion-actors.js' } catch { $candidate = "script error: $_" }
+                        Say "explosion-actor candidate: $candidate"
+                        try {
+                            if ($candidate -match '"installed":true') { $null = Invoke-AbilityPass 'abilities-with-candidate' } else { Say 'abilities: the candidate is not installed; no second pass' }
+                            $report = Get-GameValue "(global.localExplosionActors?global.localExplosionActors.report():null)"
+                            if ($report -and $report -ne 'null') { Save 'explosion-candidate' $report }
+                            Say "explosion-actor candidate after the pass: $(if ("$report".Length -gt 420) { "$report".Substring(0, 420) } else { $report })"
+                        } finally {
+                            # Taken out again before anything else runs, whatever happened above.
+                            try { Say "explosion-actor candidate removed: $(Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const s=global.localExplosionActors;if(s){s.dispose();global.localExplosionActors=null;}return JSON.stringify({disposed:!!s});}catch(e){return JSON.stringify({error:String(e)});}})();")" } catch { Say "explosion-actor candidate removal: $_" }
+                        }
+                    }
+                } catch { Say "abilities: $_" }
+            }
+            'kits' {
+                # Every sponsor kit in this range entry (Invoke-KitWalk above): selected through the range's own sponsor
+                # request, walked by mod/probe/kit-abilities.js, the starting sponsor selected again at the end. Expects
+                # the body where 'gate' leaves it. Installs nothing; may be followed by 'hitsetup' or 'leave'.
+                try { Invoke-KitWalk $KitPass } catch { Say "kits: $_" }
+            }
+            'kitsthree' {
+                # The three kits the game itself hands out (Soldier, Guardian, AreaControl), walked with whatever
+                # the range setup installed and nothing added, pass label 'three'. For a run in which the setup
+                # itself installs the explosion-actor adapter: its report (global.localExplosionActors) is printed
+                # and saved after each kit, and it is left in place so that 'leave' has to take it out.
+                try { Invoke-KitWalk 'three' -CandidateReport -Only 'Soldier,Guardian,AreaControl' } catch { Say "kitsthree: $_" }
+            }
+            'soundsoff' {
+                # The world-sounds adapter of the range setup, switched off without removing it: what follows
+                # shows the game as it is.
+                try { Say "world sounds paused: $(Get-GameValue "(global.localWorldSounds?(global.localWorldSounds.pause(),global.localWorldSounds.report()):null)")" } catch { Say "soundsoff: $_" }
+            }
+            'soundson' {
+                try { Say "world sounds resumed: $(Get-GameValue "(global.localWorldSounds?(global.localWorldSounds.resume(),global.localWorldSounds.report()):null)")" } catch { Say "soundson: $_" }
+            }
+            'soundsreport' {
+                # What the world-sounds and more-sounds adapters counted so far (saved as
+                # feel-<Tag>-world-sounds-<n>.json and feel-<Tag>-more-sounds-<n>.json).
+                try {
+                    $script:soundReports = [int]$script:soundReports + 1
+                    $report = Get-GameValue "(global.localWorldSounds?global.localWorldSounds.report():null)"
+                    if ($report -and $report -ne 'null') { Save "world-sounds-$($script:soundReports)" $report }
+                    Say "world sounds report $($script:soundReports): $(if (!$report) { 'no report arrived' } elseif ("$report".Length -gt 900) { "$report".Substring(0, 900) } else { $report })"
+                    # Then the more-sounds adapter's report (feel-<Tag>-more-sounds-<n>.json, same counter).
+                    $moreReport = Get-GameValue "(global.localMoreSounds?global.localMoreSounds.report():null)"
+                    if ($moreReport -and $moreReport -ne 'null') { Save "more-sounds-$($script:soundReports)" $moreReport }
+                    Say "more sounds report $($script:soundReports): $(if (!$moreReport -or $moreReport -eq 'null') { 'no more-sounds adapter' } elseif ("$moreReport".Length -gt 1400) { "$moreReport".Substring(0, 1400) } else { $moreReport })"
+                } catch { Say "soundsreport: $_" }
+            }
+            'presentation' {
+                # What the game asks to play, per action (Invoke-PresentationCensus above): the census of
+                # mod/probe/presentation-census.js and the bridge's cue census, then standing still, six pistol shots
+                # at the dummy, its respawn, a reload and the kits Soldier, Guardian and AreaControl, each a named
+                # phase saved as feel-<Tag>-census-<phase>.json; the census is removed at the end whatever happened.
+                # After 'gate', on a fresh dummy, with six rounds in the pistol. Called 'presentation' because
+                # 'census' is already the stage that switches on the bridge's server-call census.
+                try { Invoke-PresentationCensus } catch { Say "presentation: $_" }
+            }
+            'kitsfix' {
+                # The same walk with the second explosion-actor candidate (mod/candidate/explosion-actors-2.js)
+                # installed for this stage only, pass label 'fix'; after each kit the candidate's report is printed
+                # and saved (feel-<Tag>-kit-fix-<Sponsor>-candidate.json). No walk when it does not install. Taken
+                # out again at the end whatever happened, as 'abilities' takes out its candidate.
+                $candidate = ''
+                try { $candidate = Invoke-GameFile 'mod/candidate/explosion-actors-2.js' } catch { $candidate = "script error: $_" }
+                Say "explosion-actor candidate 2: $(if ("$candidate".Length -gt 300) { "$candidate".Substring(0, 300) } elseif ($candidate) { $candidate } else { 'no reply' })"
+                try {
+                    if ($candidate -match '"installed":true') { Invoke-KitWalk 'fix' -CandidateReport } else { Say 'kitsfix: the candidate is not installed; no walk' }
+                } catch { Say "kitsfix: $_" }
+                finally {
+                    try { Say "explosion-actor candidate removed: $(Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const s=global.localExplosionActors;if(s){s.dispose();global.localExplosionActors=null;}return JSON.stringify({disposed:!!s});}catch(e){return JSON.stringify({error:String(e)});}})();")" } catch { Say "explosion-actor candidate removal: $_" }
+                }
+            }
+            'barrier' {
+                # The Hex Barrier's sections: mod/candidate/barrier-sections.js installed for this stage only, then the
+                # Bloom kit walked (label 'barrier'); the candidate's report is printed and saved
+                # (feel-<Tag>-barrier-candidate.json) and the candidate taken out again whatever happened.
+                $candidate = ''
+                try { $candidate = Invoke-GameFile 'mod/candidate/barrier-sections.js' } catch { $candidate = "script error: $_" }
+                Say "barrier-section candidate: $(if ("$candidate".Length -gt 300) { "$candidate".Substring(0, 300) } elseif ($candidate) { $candidate } else { 'no reply' })"
+                try {
+                    if ($candidate -match '"installed":true') {
+                        Invoke-KitWalk 'barrier' -CandidateReport -Only 'Guardian'
+                        $report = Get-GameValue "(global.localBarrierSections?global.localBarrierSections.report():null)"
+                        if ($report -and $report -ne 'null') { Save 'barrier-candidate' $report }
+                        Say "barrier-section candidate after the walk: $(if (!$report) { 'no report arrived' } elseif ("$report".Length -gt 900) { "$report".Substring(0, 900) } else { $report })"
+                    } else { Say 'barrier: the candidate is not installed; no walk' }
+                } catch { Say "barrier: $_" }
+                finally {
+                    try { Say "barrier-section candidate removed: $(Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const s=global.localBarrierSections;if(s){s.dispose();global.localBarrierSections=null;}return JSON.stringify({disposed:!!s});}catch(e){return JSON.stringify({error:String(e)});}})();")" } catch { Say "barrier-section candidate removal: $_" }
+                }
+            }
+            'serverfacts' {
+                # What the standalone client still does of the dedicated server's work around a kill, as the build
+                # is: nothing is installed. Needs a fresh dummy and six rounds; the dummy is dead afterwards and
+                # the range replaces it 1.5 s later.
+                try { $null = Invoke-ServerFacts 'server-arm' 'server-shots' 'server-collect' } catch { Say "serverfacts: $_" }
+            }
+            'combatevents' {
+                # The same measurement with the sender for the combat events in place: the candidate copy of the
+                # damage feedback adapter (version 4: the v3 adapter plus a consumer hook) replaces the one the
+                # range setup installed, mod/candidate/local-combat-events.js attaches to it. Needs a fresh dummy
+                # and six rounds. Afterwards both are taken out, and the session is put back as it was: with
+                # mod/restore-local-damage-feedback.js sent again unless no adapter was installed before.
+                $adapterState = "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const s=global.localDamageFeedback;return JSON.stringify(s?{installed:true,version:s.version,active:s.active,hooked:s.hooked,consumer:typeof s.onAnnounce}:{installed:false});}catch(e){return JSON.stringify({error:String(e)});}})();"
+                $was = ''
+                try { $was = Invoke-GameScript $adapterState } catch { $was = "script error: $_" }
+                Say "damage feedback adapter before the candidates: $was"
+                try {
+                    $adapter = ''
+                    try { $adapter = Invoke-GameFile 'mod/candidate/damage-feedback-v4.js' } catch { $adapter = "script error: $_" }
+                    Say "damage feedback adapter, candidate copy: $(if ("$adapter".Length -gt 320) { "$adapter".Substring(0, 320) } else { $adapter })"
+                    $candidate = ''
+                    if ($adapter -match '"installed":true') { try { $candidate = Invoke-GameFile 'mod/candidate/local-combat-events.js' } catch { $candidate = "script error: $_" } }
+                    Say "combat events candidate: $(if ($candidate) { $candidate } else { 'not sent (the adapter copy is not installed)' })"
+                    if ($candidate -match '"installed":true' -and $candidate -match '"attached":true') {
+                        $null = Invoke-ServerFacts 'combat-arm' 'combat-shots' 'combat-collect'
+                        $report = Get-GameValue "(global.localCombatEvents?global.localCombatEvents.report():null)"
+                        if ($report -and $report -ne 'null') { Save 'combat-events' $report }
+                        foreach ($line in (Get-CombatEventLines 'combat-collect' 'combat-events')) { Say $line }
+                    } else { Say 'combatevents: the candidate is not installed and attached; no shots fired' }
+                } catch { Say "combatevents: $_" }
+                finally {
+                    # The candidate first, then the adapter copy it was attached to.
+                    try { Say "combat events candidate removed: $(Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const s=global.localCombatEvents;if(s){s.dispose();global.localCombatEvents=null;}return JSON.stringify({disposed:!!s});}catch(e){return JSON.stringify({error:String(e)});}})();")" } catch { Say "combat events candidate removal: $_" }
+                    if ($was -match '"installed":false') {
+                        # No adapter before this stage: none is left behind.
+                        try { Say "damage feedback adapter copy removed (none was installed before): $(Invoke-GameScript "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const s=global.localDamageFeedback;if(s){s.dispose();global.localDamageFeedback=null;}return JSON.stringify({disposed:!!s});}catch(e){return JSON.stringify({error:String(e)});}})();")" } catch { Say "damage feedback adapter copy removal: $_" }
+                    } else {
+                        $restored = ''
+                        try { $restored = Invoke-GameFile 'mod/restore-local-damage-feedback.js' } catch { $restored = "script error: $_" }
+                        Say "damage feedback adapter of the range setup sent again: $(if ("$restored".Length -gt 320) { "$restored".Substring(0, 320) } else { $restored })"
+                        try { Say "damage feedback adapter now: $(Invoke-GameScript $adapterState)" } catch { Say "damage feedback adapter now: $_" }
+                    }
+                }
+            }
             'dumps' {
                 # Function bodies the saved image cannot show: the handlers for "you did damage"
                 # (function-table slot 0x818 of the player state, the slot its entry code at
@@ -658,6 +1690,8 @@ try {
                 Say ("after leaving: game " + $(if (Test-GameAlive) { 'still running 30 s after leaving the range' } else { 'ENDED after leaving the range' }))
             }
             'reenter' {
+                # The second entry is to run the build's own aim presentation: the choice file goes before Practice is started.
+                Remove-AimChoice 'before the second range entry'
                 if ((Get-LogCount 'Main menu ready') -lt 2) { Say 'reenter skipped: the menu did not come back'; break }
                 if (!(Start-Practice 2)) { Say 'reenter: Practice could not be started again'; break }
                 $again = Wait-LogCount 'practice range loaded' 2 120
@@ -679,6 +1713,8 @@ try {
 } catch {
     $outcome = "stopped: $_"
 } finally {
+    # First of all, and whatever else fails below: the owner's own sessions must never find the aim choice file.
+    try { Remove-AimChoice 'runner end' } catch { try { Remove-Item -LiteralPath $aimChoice -Force -ErrorAction SilentlyContinue } catch { } }
     Say "session $Tag $outcome"
     $process = $script:game
     if ($outcome -like 'stopped*' -and (Test-GameAlive)) { Save-GameConsole 'stopped' }

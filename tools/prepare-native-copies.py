@@ -25,7 +25,8 @@ specs=[('LocalTick',0x2270890,0x2272cf7,[0x2271ffe,0x2272744]),
        ('LocalPostProcessCreate',0x306d4a0,0x306d76d,[]),
        ('LocalPostProcessMaterials',0x306ccf0,0x306d43f,[]),
        ('LocalPostProcessStart',0x306bfb0,0x306c1e9,[]),
-       ('LocalPostProcessView',0x3502660,0x3502898,[])]
+       ('LocalPostProcessView',0x3502660,0x3502898,[]),
+       ('LocalAimStepStart',0x3454df0,0x3454edb,[])]
 out=['// Generated metadata only. No original executable bytes are embedded.', '#pragma once',
      'struct NativeRelocation { unsigned offset, width, next, target; bool internal; };',
      'struct NativeCopySpec { unsigned rva,size; uint64_t hash; const NativeRelocation* relocations; unsigned count; const unsigned* gates; unsigned gateCount; };']
@@ -36,6 +37,7 @@ short_gates={
  'LocalWeaponFirePresentation':[(0x343fd42,'7578')],
  'LocalWeaponFireSound':[(0x3442a09,'7420'),(0x3442d76,'7430'),(0x3442ee2,'7412')],
  'LocalWeaponFireStop':[(0x3440162,'740d')],
+ 'LocalAimStepStart':[(0x3454e59,'754e')],
 }
 for name,start,end,gates in specs:
     code=data[start:end];ins=list(md.disasm(code,start))
@@ -72,6 +74,30 @@ for name,start,end,gates in specs:
         assert data[0x3442edb:0x3442ee2].hex()=='80be1401000003'
     if name=='LocalWeaponFireStop':
         assert data[0x344015b:0x3440162].hex()=='80bb1401000003'
+    if name=='LocalAimStepStart':
+        # View-state component, slot +0x30 of its interface table (v60). Only
+        # "the holder has authority (+0x31): take the holder's own progress"
+        # is removed; the local test (+0x32) before it and everything after stay.
+        assert data[0x3454e4b:0x3454e5f].hex()=='488b473080783200755480783100754e488b4878'
+        assert next(i for i in ins if i.address==0x3454e59).operands[0].imm==0x3454ea9
+        assert [(i.address,i.operands[0].imm) for i in ins if i.mnemonic=='call']==[(0x3454e0a,0x36d0d90),(0x3454e82,0x381d610)]
+        # The class the routine requires of the presentation copy (holder+0x38)
+        # is cached by its getter at image+0x8e59be0; the bridge reads it there.
+        assert data[0x381d61f:0x381d62f].hex()=='488b05bac563054885c00f851a0b0000' and 0x381d626+0x563c5ba==0x8e59be0
+        assert data[0x381e149:0x381e152].hex()=='4881c4f00000005dc3'
+        # The table. The component's constructor stores three tables one after
+        # another (0x3454761..0x345477d): image+0x76b3dd0 at +0, 0x76b4210 at
+        # +0x30 and 0x76b3d30 at +0xb8. A scan of the whole text section for
+        # rip-relative lea (November 27, 2026) found no reference to anything
+        # between 0x76b3d30 and 0x76b3dd0, so the interface table ends where
+        # the class's own table begins: 20 slots.
+        assert data[0x3454761:0x3454784].hex()=='488d0568f62504488903488d059efa250448894330488d05b3f52504488983b8000000'
+        assert 0x3454768+0x425f668==0x76b3dd0 and 0x3454772+0x425fa9e==0x76b4210 and 0x345477d+0x425f5b3==0x76b3d30
+        pe=int.from_bytes(data[0x3c:0x40],'little');image_base=int.from_bytes(data[pe+0x30:pe+0x38],'little')
+        view_table=[int.from_bytes(data[0x76b3d30+8*k:0x76b3d38+8*k],'little')-image_base for k in range(20)]
+        assert all(0x1000<=entry<0x704d000 for entry in view_table)
+        assert view_table[0x30//8]==0x3454df0 and view_table[0x40//8]==0x34557f0
+        aim_view_table_slots=(0x76b3dd0-0x76b3d30)//8
     relocs=[]
     for i in ins:
         assert not (i.group(CS_GRP_JUMP) and not i.group(CS_GRP_BRANCH_RELATIVE)), 'Indirect jump needs separate audit'
@@ -141,5 +167,6 @@ for name,start,end,gates in specs:
                 elif x.type==X86_OP_IMM and old.group(CS_GRP_BRANCH_RELATIVE):
                     selected=0x306d884 if name=='LocalPostProcessEligible' and old.address==0x306d86d else x.imm
                     assert y.imm==selected+(shift if start<=selected<end else 0)
+out.append(f'static const unsigned LocalAimViewTableSlots={aim_view_table_slots};')
 (ROOT/'tools/NativeCopyMetadata.h').write_text('\n'.join(out)+'\n')
 print(json.dumps(reports))

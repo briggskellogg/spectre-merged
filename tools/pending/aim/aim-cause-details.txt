@@ -1,0 +1,84 @@
+Aim presentation, cause of the per-step knock: details (2026-11-27, file-only)
+All offsets image+0x... in runtime/client-image.bin. Nothing in the project was changed, nothing was started.
+Disassembly listings used are beside this file: tick.asm (0x2270890..), group.asm (0x2261d10..), objloops.asm
+(0x2277270..), append.asm (0x22a2ee0..), lookup-head.asm / lookup-body.asm (0x22a4ea0..), comp.asm (0x34557f0..).
+
+1. ORDER INSIDE ONE ENGINE FRAME (manager tick 0x2270890) - read from the code
+ a. 0x2270b3c..85  the tick measures its own frame delta (performance counter, manager+0x2d8), times manager+0xa7c,
+    keeps it in xmm12 and stores it at manager+0x2a8. This, not the delta argument, is what phase 6 passes on.
+ b. 0x2271b31..be3 accumulator manager+0x1cc += delta (authority: the raw xmm12; otherwise the dilated value from
+    0x2281600 on manager+0x2f8); +0x1dc / +0x1d8 = the accumulator quantised (838860 per second), in seconds.
+ c. 0x2271ff7      phase 2 (slot +0x20, 0x2277270), every rendered frame; jumped over on authority (bridge copy: not).
+ d. 0x22720d5      while accumulator >= step (manager+0x1c8):
+      0x22720f1..144  accumulator -= step; +0x1dc/+0x1d8 recomputed
+      0x227214c..154  manager+0x1e0 (frame) += 1                    <- BEFORE the step is simulated
+      0x22721d5       phase 3: 0x2261d10 per group -> group+0x130 slot +0x30, then 0x2277590 -> every object slot +0x30
+      0x22722cd       phase 4: 0x2277840 -> slot +0x38 (the simulation step)
+      0x2272428       phase 5: 0x2261ff0 per group (frame = new +0x1e0) -> 0x2277e90 slot +0x48, then the history
+                      append 0x22a2ee0(history holder = group+0x128, frame) -> 0x22a30d0; or, when 0x226a530 says so,
+                      the same append in the parallel pass 0x227e8a0 at 0x2272599. group+0xbc = frame.
+ e. 0x227273d      phase 6 (jumped over on authority; bridge copy: not). Per group (0x2272980..):
+      group+0xb8 == 0 and +0xb9 == 0: delta = dilated (0x2281600 on manager+0x430), frame = +0x204, remaining = +0x218
+      otherwise:                      delta = xmm12, frame = +0x1e0, remaining = +0x1d8, percent = remaining/step
+      0x22a4ea0, then 0x2261d80 -> group+0x130 slot +0x40 and the history lookup 0x22a4f40; second loop 0x2272b60 ->
+      0x2261f80 -> 0x2277b40 -> every object slot +0x40 (Interpolate).
+ So on the first rendered frame after a step, phase 6 runs with the NEW frame number, a small remaining, and the entry
+ for the new frame already appended. 0x22a2ee0 appends when history+0x220e and +0x220c are set and (group+0xb8 or
+ +0xb9, or +0x220d); with +0x220d set it appends only if the newest entry is older than the frame (0x22a3080..9f).
+
+2. THE LOOKUP (0x22a4f40)
+ 0x22a5020..505a  walking from the newest: to = oldest entry with number >= requested, from = newest with number < requested.
+ 0x22a5b12..7c    weight = percent (the fourth argument); only when to.number - from.number > 1 it becomes
+                  (requested - from.number - 1 + percent) / (to.number - from.number).
+ With requested = N+1 and entries N and N+1 present: the copy gets lerp(entry N, entry N+1, percent). Nothing in this
+ path is stale on the first frame after a step. NOT read: the branch at 0x22a5613 (history+0x20d0 below from.number
+ -> 0x22a7cf5, which applies the "to" entry once and does not interpolate) and what history+0x20d0 holds.
+
+3. WHO WRITES component+0x1b4 (interface+0xfc)
+ scan-writers.py: in 0x3450000..0x3460000 exactly two stores to [reg+0xfc]: 0x3454eb8 and 0x3455ba8; no store to
+ [reg+0x1b4]; 0x3454df0 is reached only through the table slot at 0x76b3d60 (no direct call or jump in the image).
+ - 0x34557f0 (slot +0x40, phase 6): old = [iface+0xfc]; x = copy value; compares x with old to move w (0x3455b98..c28).
+ - 0x3454df0 (slot +0x30, phase 3, once per simulated step):
+     3454e35 mov rax,[rbx+0xc10]      rbx = owning pawn (class check 0x36d0d90)
+     3454e41 cmp byte [rax+0x32],0 / 3454e45 jne 0x3454ed0     -> that holder is local: return, nothing written
+     3454e4b mov rax,[rdi+0x30]       the holder of the component
+     3454e4f cmp byte [rax+0x32],0 / jne ; 3454e55 cmp byte [rax+0x31],0 / 3454e59 jne 0x3454ea9  -> use the HOLDER
+     3454e5b.. group+0xb9 -> holder; otherwise the copy at holder+0x38
+     3454eac..ec8 [iface+0xfc] = [[state+0x118]+8]; [iface+0x104] = that^4
+   In the standalone session (range-bridge.log "View state ... holder authority(+0x31)=1 local(+0x32)=0") this stores
+   the progress of the holder itself into the field Interpolate uses as "the x of the previous rendered frame".
+
+4. CHECK AGAINST THE SAVED RECORDING (invert-hyp.py, output in recording-check-output.txt)
+ logs/feel-ver59-aim-toggle, 240 a second. viewAdsFrac (the progress in the holder) advances on every rendered frame
+ and is about one step ahead of x. Solving adsFrac = S(x,w) for x:
+   comparison value = previous x on every frame:        step frames n=111 residual mean 0.0127 max 0.0300,
+                                                        x advance 0.00 on step frames, then about +0.5
+   comparison value = holder progress on step frames:   step frames n=111 residual mean 0.0004 max 0.0168,
+                                                        other frames max 0.0011; in the first 40 rows x advances
+                                                        0.18..0.28 of a step on every frame, step frames included
+ So x does advance on the first frame after a step; what is wrong on that frame is the comparison value. In an aim-in the
+ stored value is above the new x, the routine takes the "x went down" branch and pulls w toward 0 for one whole frame
+ with time x*0.15 s; in an aim-out the reverse. Any stored value on the far side of x gives the same w, so the recording
+ shows the sign and the size of the knock, not the exact stored number. The few larger residuals were not examined.
+
+5. A TOOLCHAIN OBSERVATION MADE WHILE TESTING THE DRAFT
+ test-aimtrace.cpp built with the compiler and flags the bridge uses (zig cc -x c++ -O2 -fms-extensions -fno-exceptions):
+ with the reads written directly inside __try the unreadable-address case ended the process (exit 139); after moving
+ the reads into functions marked noinline and guarding the call, the same case set the fault bit and all checks passed.
+ One harness, one build; whether the direct reads inside __try that the bridge already has are caught was not examined.
+
+6. STILL UNDECIDED
+ - Which holder pawn+0xc10 is, and whether an owning client has +0x32 set on it (then the original skipped the write for
+   the body of the player). aimtrace records gatePresent / gateAuthority / gateLocal for the standalone side only.
+ - Whether a local holder on an owning client has a copy at +0x38 (without one, 0x34557f0 never writes x).
+ - The exact value 0x3454df0 stores on a step frame and the x Interpolate then compares against: aimtrace with "calls"
+   records both (stepStartStored, interpolateOldX).
+ - Who advances the progress in the holder on every rendered frame (the recording shows it does advance).
+
+7. CANDIDATE SMALLEST CHANGE (not built, not tried; only after the trace confirms section 4)
+ The routine of the game itself, with the authority branch not taken: for view-state components give slot +0x30 a
+ verified copy of 0x3454df0 (0xeb bytes, ends 0x3454eda) in which the two-byte jump at function offset 0x69
+ (0x3454e59, bytes 75 4e, "holder+0x31 set -> use the holder") is removed. It then falls to the copy at holder+0x38
+ exactly as it does on a client for a body that is not local, so the stored value is the x the last Interpolate wrote
+ and the comparison is against the previous rendered frame again. No constant is changed. tools/LocalNativeCopy.h
+ removes only six-byte 0f 85 / 0f 84 gates today (lines 91-97); a two-byte 75 gate needs that check extended.

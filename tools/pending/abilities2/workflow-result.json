@@ -1,0 +1,783 @@
+{
+ "0": {
+  "summary": "1. No script class of the three Bloom abilities calls a Server-prefixed function, and none of their own script functions is stripped to an assert (READ: module census; MEASURED ver60: zero absorbed server calls on controller and both bodies during three abilities, logs/range-bridge.log 78185-78399).\n2. Swarm Grenade is a JSGA_ThrowProjectile child (INFERRED from instance keys in logs/fidelity-inventory-v38b.txt + bundle 20096, 20184). Its only clear gap is the already-known stripped JS_BaseProjectile.SpawnExplosionActor (67805-67811) plus the bridge's three-class filter (LocalRangeBridge.cpp 338): thrown, but no toxin area. Fix = the existing untested mod/candidate/general-explosion-actors.js.\n3. Twin Mend: heal-self (alt-fire, 13984-13996) and healTarget (13864-13880) are intact; isValidTarget (13997-14010) refuses at full health, so the owner at 100 health got only the invalid-target sound: original rule. Heal-other (onPrimaryFire 13970-13983) only posts team voice; the target assignment and transition are absent (INFERRED removed server-only block; not decidable).\n4. Hex Barrier is JSGA_PlaceObject (INFERRED from the instance's ActiveObjects property; same class as Hidden Grasp). The script chain is whole and uses the same native spawn operation that already spawns grenades locally. Unknown from files: who spawns the shield's sections (nothing in script: WallSectionClass/SectionSpawnersRoot/SetReplicatedParentShield are never used), and placed-object tracking/limit (TrackSpawnedActor, ActiveObjects, MaxPlacedObjects never used) is absent.\n5. Risk before a live shield test: tools/LocalOverlapIdentity.h applies the overlap fix only to actors returned by LibSpectre.SpectreSpawnActor; shield sections are overlap actors spawned by another path, the class of case that crashed at RVA 0x30e365e in v35/v36.\n6. Charges not dropping is the range's rule: PC.SetInfiniteAmmo(true,'ShootingRangeInfiniteAmmo',true) at 51853. Cooldown effects need the tag Ability.EnableCooldowns (52873) that no script adds.\n7. Cheat.UnlimitedHealth/Armor are added at 51860-51870; no script reads them; the native reader was not traced (strings at image 0x7698858/0x7698828).\n8. Probe gaps: it presses only Fire (placement may need AbilityConfirm) and polls bExploded; it should bind OnProjectileExploded.\n9. Native USpectreStateSpawnActorOperation and the native cost check could not be located offline (reflected names are encrypted in the image).",
+  "abilities": [
+   {
+    "sponsor": "Bloom Technologies (Sponsor_Guardian)",
+    "ability": "Hex Barrier - item BP_Guardian_Bee_Barrier_Equipment_TS_C, ability GA_Guardian_Bee_Medic_Shield_TS_C",
+    "classes": "JSGA_PlaceObject 15023-15054 (INFERRED parent: the live instance has the property ActiveObjects, logs/fidelity-inventory-v38b.txt line 4, declared only at 15031/15103-15106); PlaceObjectSM 14985-15022; PlaceObject_TargetState 14837-14889; PlaceObject_PlaceStateGroup 14890-14984; PlaceObject_PlaceState 14778-14826; Ops.WaitTargetDataOperation 75802-75900; Ops.SpawnActorOperation 75095-75141 (native USpectreStateSpawnActorOperation); JS_SpectreTargetActor_GroundTrace 34870-34973; JS_MedicShieldActor 24080-24191 (native AMedicShieldActor); JS_MedicShieldSection 24192-24328 (extends JS_SpectreOverlapActor 60150); StateMachineEquippableItemAbility 77285-77300; JS_EquippableItemAbility 22058-22077.",
+    "mechanism": "1. Slot key PrimaryEquipment -> native equip (no script handler; READ: only a dev RC-car has OnPrimaryEquipment, 5539) -> JSGA_PlaceObject.K2_ActivateAbility 15033-15035: PlaceSM.ActivateStateMachine('Target'). MEASURED for the sibling Hidden Grasp: state Target reached (logs/placement-equipped-v42d.txt).\n2. Target state: WaitTargetDataOperation.OnConfigureOperationBP 75814-75848 creates UAbilityTask_WaitTargetData.WaitTargetData(ability,'Test',1,Actor) (75827), spawns ability.PlacementTargetActor (14846; 75828-75837), listens to ValidData/InvalidData/Cancelled (75844-75846). Condition is IsLocalStateHolder or local view target (75821); no authority test.\n3. Confirm is native (target actor). INFERRED from stock UE 4.27: user-confirmed target actor waits for the ability system's local confirm, bound to the action AbilityConfirm (script uses that name at 13641, 16094, 34633). Before-combat block 34970-34972 is off in the range (round state 4 measured).\n4. onTargetDataValid 14848-14859 stores the transform (14939-14941) and transitions to PlaceAnim; invalid -> denied sound 14860-14873.\n5. Group 14915-14938: on the montage notify ability.SpawnObjectAnimEventName ('SpawnProjectile', 15027) copy transform, commitAbility() (14926; K2_CommitAbility 76644-76645), transition to Place (14930).\n6. Place.onEnterState 14789-14810: returns if not local state holder (14790); sets SpawnObject.ActorClass = ability.PlacedActor, Origin, Direction, TeamNum, bNoOwnerActor = true, OverrideInstigatorPawn (14800-14809).\n7. Native operation spawns the actor and fires OnActorSpawned -> script 75102/75114-75116 -> 14811-14813 -> group.onActorSpawned 14942-14956 (team voice, WindDownAnimState or completePlace 14957-14964 -> endAbility).\n8. Placed actor JS_MedicShieldActor: ReceiveBeginPlay 24100-24108 only starts sounds; sections (JS_MedicShieldSection: 150 health 24199, crack visual 24218-24224, hit cue 24225-24230, break 24231-24246) register through OnRep_ParentShield 24250-24254. Nothing in script spawns sections.",
+    "serverPieces": "a) Placed-object tracking and limit: JSGA_PlaceObject.TrackSpawnedActor 15042-15044 has no caller, ActiveObjects is never added to, MaxPlacedObjects (comment at 15132: destroy the oldest when at max) is never read. Kind: absent from client script. READ (definitions, no call sites); INFERRED that it was a removed server-only block (or Blueprint).\nb) Section spawning, 'all sections gone' rule, lifetime of the shield: WallSectionClass and SectionSpawnersRoot declared 24087-24088 and never read; SetReplicatedParentShield 24255-24262 (asserts HasAuthority) has no script caller; ShuttingDown written 24090/24112, never read. Kind: absent from script; either the placed actor's Blueprint graph or removed server script. READ for the absence; which of the two cannot be told.\nc) USpectreStateSpawnActorOperation: native, not examined (no rows in logs/native-symbols.tsv, names encrypted in the image). Evidence it runs locally: the throw state uses the same class (11425-11449, 11500-11503) and its grenades existed with role 3 in ver60. Difference for placement: bNoOwnerActor and OverrideInstigatorPawn are set. INFERRED.\nd) No Server-prefixed call in GA_PlaceObject 14739-15140, MedicShield 24059-24333, ground trace 34850-35081, StateMachine 71862-77549 (READ). Possible native ability-system RPCs (ServerSetReplicatedTargetData/ServerSetReplicatedEvent) are sent only by a non-authority owner (INFERRED, stock UE); the local ValidData broadcast happens either way.\ne) Project side: overlap fix only for actors returned by LibSpectre.SpectreSpawnActor (tools/LocalOverlapIdentity.h 61-66, 100-112). READ.",
+    "prediction": "Slot key shows the placement preview (INFERRED from the measured sibling). On left click nothing in the script stops the chain; what the owner actually saw cannot be told from files. Open outcomes the probe must separate: (a) shield and sections appear and work; (b) shield actor appears with only a looping sound and no sections because the section spawner was a server piece; (c) placement is never confirmed or spawned. No charge is used (range infinite ammo, 51853). Risk: sections are overlap actors not created through LibSpectre.SpectreSpawnActor, so they keep the original overlap table; two or more actors overlapping one is the path that crashed at RVA 0x30e365e in v35/v36 (SPECTRE-MERGED.md 50-52). The earlier placement probe of the same ability class ended with the client exiting, cause not established (SPECTRE-MERGED.md 42).",
+    "repair": "Cannot tell without the running game. By the script reading the ability itself needs none. If sections are missing: nothing of the original spawner is left in the script; a stand-in would be based on the placed actor's own WallSectionClass, the child components of SectionSpawnersRoot and the section's own SetReplicatedParentShield, spawned with the game's LibSpectre.SpectreSpawnActor (the loop would be project-written). If sections are Blueprint-spawned: bridge-only change so its existing overlap fix also covers them.",
+    "measure": "ability.PlaceSM.GetCurrentStateName() every 50 ms (expect Target, PlaceAnim, Place, WindDownAnimState); PlaceObjectGroup.animEventReceived / actorSpawned / animFinished; PlaceSM.Place.SpawnObject.GetSpawnedActor() class, role, GetLifeSpan(), GetInstigator(); on the shield: RegisteredShieldParts.length, WallSectionClass, child count of SectionSpawnersRoot; count of JS_MedicShieldSection actors, each ParentShield and role; press AbilityConfirm together with Fire and record which one placement needed; bridge log lines 'Original overlap interface initialized ... owner=<section>'; class defaults PlacedActor, PlacementTargetActor, MaxPlacedObjects, bSuppressInputsBeforeCombat, ItemStackCost, RechargeEffectClass; pawn.GetSpectreAbilitySystemComponent().GetOwner() and its role.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Bloom Technologies (Sponsor_Guardian)",
+    "ability": "Twin Mend - item BP_Guardian_Bee_Heal_Equipment_TS_C, ability GA_Guardian_Bee_Medic_Heal_C",
+    "classes": "JSGA_MedicHeal 14072-14137 (no K2_ActivateAbility of its own); MedicHealSM 14055-14071; TargetSelectionState 13920-14054; HealTargetState 13831-13908; HealSelfState 13909-13919; Ops.InputOperation 73338-73420; Ops.ReticuleTargetingOperation 75045-75070 (native USpectreStateReticuleTargetingOperation); Ops.SpawnTemporaryLocalActorOperation 75142-75210; JSGC_HealOverTime 23915-; JS_ShootingRangeGameMode.EnableDemigod 51860-51870.",
+    "mechanism": "1. Slot key SecondaryEquipment -> native equip -> StateMachineEquippableItemAbility.K2_ActivateAbility 77295-77299 activates the machine; TargetSelectionState is the initial state (13921-13924).\n2. onConfigure 13925-13946: inputs suppressed before combat (13926; combat has started in the range, measured), targeting friends at any distance (13927-13928), local indicator actor (13929-13933), Fire -> onPrimaryFire (13934), alt-fire -> onAltFire (13935).\n3. isValidTarget 13997-14010: target alive and some alive avatar of its player state has getHealthMax - getHealth - getOverheal + getHealthDrain > 0. Verified as the earlier notes say.\n4. onAltFire 13984-13996: valid own pawn -> sm.HealSelf.HealTarget = OwnerPawn (13987), transitionTo('HealSelf') (13988), team voice; else invalid-target sound (13993-13995). Verified.\n5. onPrimaryFire 13970-13983: valid target -> ONLY team voice (13973-13978); no target assignment, no transition; else invalid-target sound. Verified. The only transitions out of target selection in the bundle are 13987-13988.\n6. HealTargetState/HealSelfState: montage; on notify 'SpawnProjectile' (13836, 13847-13848) healTarget 13864-13880: commitAbility(), then for each alive avatar of the target's player state MakeOutgoingSpec(HealGameplayEffectToUse), AssignTagSetByCallerMagnitude(HealTagToAssignToTarget, 1), BP_ApplyGameplayEffectSpecToTarget. Self or targeted effect chosen at 13862. Montage end -> endAbility 13849-13851. Intact, no authority test.",
+    "serverPieces": "a) Heal-other transition: TargetSelectionState.onPrimaryFire 13970-13983. Kind: absent from the client script. READ: compare with onAltFire 13984-13996. INFERRED that it was a server-only block removed by the build (the build removes such blocks whole, see 67805-67811; all other parts of heal-other remain: state HealTarget 14061-14064, replicated HealTarget property 13902-13905, TargetedHealGameplayEffect, bTargetFriends 13927, cooldown tag Medic.Heal_Target 54859, HUD textures GuardianHealingSelf/GuardianHealingOther loaded in the range, logs/range-objects.tsv rows 86410-86411). A removal by design cannot be excluded from the bundle.\nb) No ServerHealTarget or other Server-prefixed call, and no gameplay event, exists for the heal (READ: GA_MedicHeal 13805-14146).\nc) Cheat.UnlimitedHealth / Cheat.UnlimitedArmor: added by script at 51866-51867 (called from 51824); no script reads them (only 51866-51867, 52547-52548, 55078-55079). Native reader not traced; tag strings at image 0x7698858 and 0x7698828, registered in a native initialiser around 0x3359c53-0x3359ea4. Kind: native not examined.\nd) Native reticule targeting: not examined (whether one's own second body counts as a friend).",
+    "prediction": "The owner at full health (the player's health was 100 throughout ver60): slot key equips the device and shows the indicator; right mouse and left mouse both give at most the invalid-target sound, because isValidTarget is false when no health is missing. That is the original rule. If health had been lost: right mouse should heal both own bodies (intact path; same commit and effect calls that worked for Adrena-Link in ver60). Left mouse on a valid friend would only play a voice line. Whether health can be lost at all with the cheat tags is not known (the function is named EnableDemigod, which suggests damage without death: INFERRED from the name only).",
+    "repair": "Heal-self: none needed. Heal-other: nothing of the original statements is left; a stand-in would be the two statements mirrored from the intact sibling 13987-13988 (sm.HealTarget.HealTarget = target; transitionTo('HealTarget')) wrapped around onPrimaryFire at run time, everything after the transition being the game's own code. It only matters when a friendly body can be targeted (in the solo range only the own second body, if the native targeting accepts it).",
+    "measure": "Both bodies' avatar getHealthMax(), getHealth(), getOverheal(), getHealthDrain() before each press; ability.HealSM.GetCurrentStateName() every 50 ms; ability.HealSM.TargetSelection.TargetOp.GetTarget() while aiming at the own second body; own health before and after own damage (does Cheat.UnlimitedHealth let health drop); after alt-fire with missing health: state sequence, health of both bodies over time, active effect of class ability.SelfHealGameplayEffect; class defaults SelfHealGameplayEffect, TargetedHealGameplayEffect, HealTagToAssignToTarget, AkInvalidHealTargetSound, ItemStackCost.",
+    "confidence": "high"
+   },
+   {
+    "sponsor": "Bloom Technologies (Sponsor_Guardian)",
+    "ability": "Swarm Grenade - item BP_Guardian_Bee_Toxin_Equipment_C, ability GA_Guardian_Bee_ToxinGrenade_Instant_C",
+    "classes": "JSGA_ThrowProjectile 20014-20108 (INFERRED parent: the live instance has AbilityActiveGameplayEffect and the functions SetMinimapLineActiveOrUpdate and getActiveProjectile, logs/fidelity-inventory-v38b.txt line 4; getActiveProjectile is defined only at 20096-20104); UThrowProjectileSM 11524-11660 with TP_EquippingState 10724, TP_EquippedState 10803, TP_ProjectileThrowGroup 11291-11382, TP_ProjectileThrowState 11417-11499; projectile base JS_BaseProjectile 67774-67823, possible children JS_GrenadeProjectile 68002-68029 (hooked) or JS_DaggerProjectile 67941-67972 (not hooked); area actor base JS_SpectreOverlapActor 60150 (empty child of native ASpectreOverlapActor). No toxin-specific script class exists.",
+    "mechanism": "1. Slot key TertiaryEquipment -> native equip -> K2_CanActivateAbility 20060-20065, K2_ActivateAbility 20066-20069: ThrowSM.activateStateMachine('Equipping').\n2. Equipping -> Equipped; Fire pressed -> WindUp (10816-10818) -> Release. Measured for two sibling children of the same class in ver60.\n3. Throw group 11318-11326: on montage notify 'SpawnProjectile' -> ThrowProjectile; onEnterState 11427-11453 fills the spawn operation with ability.ProjectileClassToUse, origin, direction, team; onActorSpawned 11459-11498 commits (11461) and calls projectile.Shoot (11482).\n4. Flight and explosion trigger are native AAbilityProjectile (not examined). Script: OnExplode 67781-67785 plays the explode sound; Client_OnExploded 67786-67791 spawns ExplosionSystem; OnProjectileExploded is the event the existing factory listens to.\n5. Toxin area: JS_BaseProjectile.SpawnExplosionActor 67805-67811 is the stripped function; with an ExplosionActorClass it runs assert(false), which throws (196682-196686). It has no script caller, so the caller is the projectile's Blueprint or native code.\n6. What the area does is not in the script: only tags (Damage.Type.Poison 55219, Ability.Status.Poisoned 54988, Ability.Status.Effect.Negative.Poisoned 54950, GameplayCue.Poisoned 55489, GameplayCue.AttachGadget.ToxinGrenade 55415, Item.Weapon.Equipment.ToxinSmoke 55995) and the victim voice line on poison damage 81164-81167. Damage over time, slow, vision are Blueprint data plus native overlap code.\n'Instant' is a naming family of cooldown tags (Controller_ImpactSmoke_Instant etc.) and says nothing readable about the explosion.",
+    "serverPieces": "a) JS_BaseProjectile.SpawnExplosionActor 67805-67811: stripped body (assert). READ. Applies only if the projectile's Blueprint names an ExplosionActorClass (not on disk).\nb) Project side: the bridge hands a projectile to the factory only for three class names (tools/LocalRangeBridge.cpp 335-339) and the factory serves only those (mod/restore-local-grenades.js 14-15). READ.\nc) Project side: the display fix and the notify fire only if the projectile's class chain runs the ReceiveBeginPlay of one of four script classes (tools/LocalProjectilePresentation.h 8, 13-45). READ. In the owner's Bloom session (process 145256, logs/range-bridge.log 76846-77354) two projectiles passed that hook (77183, 77344); with this kit they can only be the Swarm Grenade or the puck. The log does not name the class.\nd) Native AAbilityProjectile (explosion trigger) and ASpectreOverlapActor (area effects): not examined; they work for the three covered grenades (measured v34, v42, v45, v47).\ne) No Server-prefixed call in AbilityStateMachines 10493-11666, GA_ThrowProjectile 19992-20436, Projectiles 67754-68075 (READ; Client_OnExploded and Client_OnOwnedProjectileOutOfBounds are client functions).",
+    "prediction": "Equipped on the slot key, thrown on left mouse, flies and lands (same class and path as the measured splinter and flash). If the projectile names an ExplosionActorClass: no toxin area, no damage, possibly an explosion sound and particle burst, and a script error 'Assertion failed' if the stripped function is reached. The charge is not used up (range rule). INFERRED. It fits the owner's session: two hooked projectiles thrown and no 'Original spawn completion inspected' line (no actor made through LibSpectre.SpectreSpawnActor) between 77183 and 77354.",
+    "repair": "The stand-in the three covered grenades already have: on the projectile's own OnProjectileExploded call the game's LibSpectre.SpectreSpawnActor with the projectile's own ExplosionActorClass and ExplosionActorOverrideValues. mod/candidate/general-explosion-actors.js does exactly that for every other class (written, never run). Stand-in part: the one spawn call and its argument order, taken from mod/restore-local-grenades.js (measured for three classes). Because the spawn goes through LibSpectre.SpectreSpawnActor the area actor also gets the overlap fix. If the projectile has no ExplosionActorClass, the cause is elsewhere and cannot be told without the running game.",
+    "measure": "ability.ProjectileClassToUse and UnderhandProjectileClassToUse: class name and parent class names up to the first JS_ class; on that class's default object: ExplosionActorClass, ExplosionActorOverrideValues, bSpawnExplosionActorWithoutRotation, bSpawnExplosionActorWithMeshRotation, ExplosionGameplayCueTag, ExplosionSystem, AkExplodeEvent; bind the projectile's OnProjectileExploded (time, hit location, normal) instead of polling bExploded; script errors containing 'Assertion failed' during the throw; bridge log 'Original projectile display selected' for this projectile; with the candidate: the area actor's class, GetLifeSpan(), own and dummy health and tags over its life (look for Ability.Status.Poisoned), bridge log 'Original spawn completion inspected'.",
+    "confidence": "medium"
+   }
+  ],
+  "crossCutting": [
+   {
+    "topic": "Activation and server calls",
+    "finding": "None of the three abilities' script classes calls a Server-prefixed function; activation, commit and throw made no server call on the controller or a body in the measured run.",
+    "evidence": "READ: module census over 10493-11666, 13805-14146, 14739-15140, 19992-20436, 22040-22098, 23897-24333, 34850-35081, 60136-60160, 67754-68075, 71862-77549 (only IS_SERVER at 74895/74904, IsAuthority at 75152, HasAuthority assert at 24256). MEASURED: logs/range-bridge.log 78185-78399, census bound to controller and two bodies (role 2), no 'Server call from local' line during the ver60 ability probe. INFERRED (stock UE 4.27, not read in this binary): the ability system component's own RPCs are sent only when its owner is not authority; avatar states had role 3 in logs/sponsor-startup-v33a.txt.",
+    "proposal": "Have the probe read pawn.GetSpectreAbilitySystemComponent().GetOwner() and that actor's role once, and bind the census to that actor too."
+   },
+   {
+    "topic": "Charges, cooldown, recharge",
+    "finding": "Unchanged charge counts are the range's own rule, not a missing server piece. Cooldown effects exist per ability but require a tag that no script adds. Recharge cannot start while the count is at its limit.",
+    "evidence": "READ: 51820-51825 and 51848-51856 (PC.SetInfiniteAmmo(true,'ShootingRangeInfiniteAmmo',true); the other callers pass two arguments, 50501 and 52558); 22059-22065 (consume rule; native parent not examined); 20056 (ItemStackCost = 1 for throws only); 52856-52884 (JSGE_Cooldown_<name>, 5 s, applicationRequireTags Ability.EnableCooldowns; only other mention is the tag definition 54890); 22066-22076 (recharge conditions). INFERRED: the third SetInfiniteAmmo argument covers equipment charges (fits the measured counts).",
+    "proposal": "Do not treat unchanged counts as a defect. Probe: read ability.ItemStackCost, RechargeEffectClass and the item's count and limit for all three."
+   },
+   {
+    "topic": "How the build strips server code",
+    "finding": "A server-only block without an else branch is removed without trace; a kept else branch survives as a bare block. So the only fingerprint of a removed server piece is a member that is defined but never called or read.",
+    "evidence": "READ: 67805-67811 and 80829-80833 (bare block with assert), 78833-78853 (empty endpoints). Fingerprints found: TrackSpawnedActor/ActiveObjects/MaxPlacedObjects 15028-15053; WallSectionClass/SectionSpawnersRoot/ShuttingDown/SetReplicatedParentShield 24087-24112 and 24255; missing heal-other transition 13970-13983.",
+    "proposal": "A file-only census of script members that are declared but have no reader or caller would list further candidates for removed server pieces across all nine kits (some will be Blueprint-used, so each needs a look)."
+   },
+   {
+    "topic": "Overlap fix coverage in the bridge",
+    "finding": "The bridge applies its overlap-interface fix only to components present at the setup command and to the actor returned by the reflected spawn function behind LibSpectre.SpectreSpawnActor. Overlap actors created by any other path (state spawn operation, Blueprint spawn node, native code) keep the original table.",
+    "evidence": "READ: tools/LocalOverlapIdentity.h 41-66 and 100-112 (exec 0x35e0e70 of the SpectreFunctionLibrary function). READ: SPECTRE-MERGED.md 50-52: without the fix the original actor sort crashed at RVA 0x30e365e in v35a/v35b/v36a. JS_MedicShieldSection extends JS_SpectreOverlapActor (24192). INFERRED: shield sections and any placed overlap actor are exposed; SPECTRE-MERGED.md 42 records an unexplained client exit during the placement probe of the same ability class.",
+    "proposal": "Before a live Hex Barrier or Hidden Grasp test, extend the bridge so the existing fix is also applied to overlap actors not returned by LibSpectre.SpectreSpawnActor, and log each one. Project plumbing only, no game logic. Stage and test unattended first."
+   },
+   {
+    "topic": "Probe gaps",
+    "finding": "The probe presses only Fire and polls bExploded every 500 ms. The player's left mouse sends Fire and AbilityConfirm; a placement target actor may need AbilityConfirm, so the probe could report a false failure for Hex Barrier.",
+    "evidence": "READ: mod/probe/ability-check.js 282-283 and 296-297 (Fire, AltFire only); bundle 13641, 16094, 34633 (the game's confirm action name); 75827 (user-confirmed target task).",
+    "proposal": "Press AbilityConfirm together with Fire, record which one the placement needed, and bind OnProjectileExploded on new projectiles."
+   },
+   {
+    "topic": "Cheat tags in the range",
+    "finding": "Every avatar gets Cheat.UnlimitedHealth and Cheat.UnlimitedArmor at match start. No script reads them; the native effect on damage was not traced, so whether a heal can ever be valid in the range is unmeasured.",
+    "evidence": "READ: 51860-51870 (called from 51824), tutorial 52547-52548, definitions 55078-55079; image strings at 0x7698858 and 0x7698828, registered at about 0x3359c53-0x3359ea4. INFERRED from the function name EnableDemigod: damage is taken but cannot kill.",
+    "proposal": "Probe: record own health before and after own damage (for example the Swarm Grenade at one's feet once its area exists)."
+   }
+  ],
+  "openQuestions": [
+   "Who spawns the Hex Barrier's sections: the placed actor's Blueprint graph, or server script that the build removed? (Settle with RegisteredShieldParts.length and the count of JS_MedicShieldSection actors after placement.)",
+   "Does native USpectreStateSpawnActorOperation spawn locally when bNoOwnerActor and OverrideInstigatorPawn are set? Its code could not be located offline (names encrypted, no rows in logs/native-symbols.tsv).",
+   "Does the placement target actor confirm on Fire or on AbilityConfirm?",
+   "Does the Swarm Grenade's projectile name an ExplosionActorClass, and which script class is its base (JS_GrenadeProjectile, JS_DaggerProjectile or JS_BaseProjectile)?",
+   "What do Cheat.UnlimitedHealth and Cheat.UnlimitedArmor do natively: no damage, or damage without death?",
+   "Does the native reticule targeting accept the player's own second body as a friend for Twin Mend?",
+   "Was Twin Mend's heal-other transition removed by the build as server-only code, or by design? Not decidable from the bundle.",
+   "What does the third argument of SetInfiniteAmmo mean, and what does the native ShouldItemConsumeAmmoOnActivate test?",
+   "Why did the client exit during the v42b placement probe of Hidden Grasp, which uses the same ability class as Hex Barrier?",
+   "Which actor owns the pawn's ability system component, and what is its role in the standalone range?"
+  ],
+  "reportFile": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\pending\\abilities2\\bloom-kit.md"
+ },
+ "1": {
+  "summary": "Built an unattended 'kits' stage that walks every sponsor kit in one range entry; nothing has run in the game (offline checks only, all passing). No file outside the five named was touched; no git command was run.\n\nmod/probe/kit-select.js selects a sponsor exactly as the range's sponsor screen does (READ, shipping-bundle.js 178152-178177: the game state's AbilitySponsors list, then LocalRangeController.ServerSetPlayerManufacture). The choice is written in front of the script as global.kitSelectConfig ({list:true}, {index:n}, {match:[char codes]}, {restore:true}), as Probe and FrameProbe pass their configuration; the runner only sends an index, because a sponsor name inside a script text could be rewritten by the engine. It returns at once. The runner polls global.kitSelect.report(): requested sponsor, whether PlayerSponsor is it, whether PendingSponsor is cleared, whether global.localSponsors.initialized is it, both bodies' three items with class and count, the stand-in's errors since the request, and a list of what is missing. complete = the first three hold and both bodies have three items. 'classes-match' (items against the sponsor's GrantedItemClassesLoaded) is reported but does not decide completion. On the first call per controller it records once: all sponsors (asset and display names, READ 51222-51223), the game mode's RandomSelectionAbilitySponsors (READ 51233, LibScript.GetGameMode() 60653), bUseSponsors, and the sponsor the session started with, kept by reference for {restore:true}. It refuses, without calling anything, when mod/restore-local-sponsors.js is not installed for this controller: the engine would otherwise absorb the call silently.\n\nmod/probe/kit-abilities.js is a copy of ability-check.js with these changes:\n- Left mouse = Fire + AbilityConfirm pressed and released together; right mouse (heal only, as before) = AltFire + AbilityCancel. READ: the abilities' scripts wait for these names (onInputPressed('AbilityConfirm') 13641, 16094, 16257; 'AbilityCancel' 13634, 21307). INFERRED: ability-check.js pressed only Fire, so an ability waiting for AbilityConfirm never got its confirm; this may explain part of the owner's report but is not proven.\n- Every 100 ms from each slot's first read it looks for new projectiles and adds listeners to OnProjectileExploded and OnDestroyed. It keeps the handle Add returns and removes by it (READ 81754/81769, 181848/181973), and never removes a listener from a destroyed or pending-kill object (UJavascriptLibrary.IsPendingKill, READ 25544). Per projectile it records: class name, role, ExplosionActorClass, the two bSpawnExplosionActorWith* switches (READ 67903-67913), owner, the explosion time, place and hit actor from the event, the destroyed time, bExploded at first read, at the event and at the last read, whether the explosion came from the event or the flag, and the prototype chain.\n- Also every 100 ms: the item's count changes, and the tag changes (added, removed) on the possessed body and on the dummy.\n- At every 500 ms sample and at the end: every new actor by class with a count (at most 60 classes); the old 'others' list is kept.\n- Per slot: item class, ability class, prototype-chain names of item and ability (8 levels); charges before, after the slot key, 1.5 s after the taps and at the end; ItemStackCost (READ 20056).\n- The state machine is looked for under all 16 machine names the bundle itself activates (READ, listed with lines in the header), not only ThrowSM and StateMachine. Which one was found is recorded as its index ('machine-at'), because a name written into the result would come back rewritten.\n- Safety: refuses unless the possessed body is one of ps.getAvatarPawns() (READ 2480); stops and releases everything if the body changes; an input not released by the end of its slot stops the run instead of being pressed again in the next slot (the old probe would have).\n- Per-slot time stays 7 s (no reason found to change it): 21.2 s and 40 timers per kit. ability-check.js and its test are unchanged.\n\ntools/run-hands-off-session.ps1 gets the stage 'kits' with parameters -Kits (comma list of asset-name fragments, default all) and -KitPass (label, default 'asis', reduced to [A-Za-z0-9_-]). It is implemented as functions Send-KitSelect, Read-KitReport, Wait-KitSelection, Get-KitSelectionLine, Get-KitSlotEffect, Get-KitAbilityLines, Invoke-KitAbilityPass and Invoke-KitWalk, so the dry run can extract them. Flow:\n- send 'servercalls'; read the sponsor list; for each sponsor: select by index, wait up to 15 s;\n- a selection that is not complete is printed with what was missing and the walk goes on; a probe that does not start is said and skipped;\n- the probe runs and is saved as logs/feel-<Tag>-kit-<pass>-<Sponsor_X>.json (selection report as ...-select.json), with one plain-words line per slot: item and ability with script classes, charges and cost, projectiles exploded yes/no (event or flag) with effect class, effect actor, shield, new actor classes, tags that came and went on self and on the dummy, activation seen, states, dummy health, whether an effect showed;\n- a probe not done after 45 s ends the walk (its timers might still press inputs);\n- in a finally block the starting sponsor is selected again and confirmed, then a one-line table: walked n of N with x/3 per kit, slots with an effect, what was not walked and why. Counted as an effect: an effect actor or shield appeared, a tag came on the dummy, the dummy lost health or armour, or the heal effect was counted.\nThe stage installs nothing and expects the body where 'gate' leaves it.\n\nServer-call counts per kit: not possible without a bridge change, and the bridge was not changed. READ tools/LocalServerCalls.h 38-48 and 80-89, tools/LocalRangeBridge.cpp 663-667: 'servercalls' binds the census (sending it again is harmless); each absorbed server function is logged once, the first time it is seen; later calls only raise a counter that is printed when the range is left. So per kit the stage prints only the server functions first absorbed during that kit. A bridge command that prints and resets the counters would be needed for per-kit counts.",
+  "filesCreated": [
+   "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\mod\\probe\\kit-select.js",
+   "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\mod\\probe\\kit-abilities.js",
+   "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\test-kit-probes.cjs"
+  ],
+  "filesChanged": [
+   "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\run-hands-off-session.ps1",
+   "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\tests\\runner-stage-dry-run.ps1"
+  ],
+  "howToRun": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\\run-hands-off-session.ps1 -Tag kits1 -Stages gate,kits,leave\nOptional: -Kits guardian,soldier (fragments, any case) and -KitPass <label>. Not run: it starts the game and needs the owner's go-ahead.\nTime (INFERRED from the probe's own 21.2 s, the 2 s done-polls, up to 15 one-second selection polls and the cost of each script call, which is not measured): about 30-50 s per kit, so about 5-8 minutes for all nine, plus the restore. This comes after the usual start-up to the range and about 85 s for 'gate'.",
+  "checks": "1. \"/c/Program Files/nodejs/node\" --test tools/test-ability-check.cjs  ->  tests 7, pass 7, fail 0 (the old probe, unchanged)\n2. \"/c/Program Files/nodejs/node\" --test tools/test-kit-probes.cjs  ->  tests 11, pass 11, fail 0. The tests:\n   - selection: the first call records the session once; a selection completes through the stand-in; the start is put back\n   - selection: one that does not complete says what is missing; without the stand-in no call is made\n   - kit abilities: both actions of each mouse button, in order per slot, with the timing of the old probe\n   - kit abilities: what the ability is, charges, counts, new actor classes\n   - kit abilities: a projectile that explodes and is destroyed between samples is still recorded as exploded, with where and when\n   - kit abilities: a listener is never removed from a pending-kill object\n   - kit abilities: tags that come and go on the body and on the dummy are recorded\n   - kit abilities: every input is released on failure, and everything is taken away\n   - kit abilities: the possessed body changes in the middle of a slot: stops, releases, listeners off\n   - kit abilities: refuses outside the standalone range and while a check runs\n   - kit abilities: a heavy slot stays well under the 49,000-character reply limit (the test asserts under 40,000)\n   The real mod/restore-local-sponsors.js runs inside the fake game.\n3. powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\\tests\\runner-stage-dry-run.ps1  ->  every earlier case still ok, plus:\n   ok   kits: all nine selected, walked, saved and summed up; the starting sponsor put back\n   ok   kits: nine recordings saved, and the last selection asked for is the starting sponsor\n   ok   kits with one selection that does not complete: said, skipped, the walk goes on, the start put back\n   ok   kits with a probe that does not start: nothing pressed for that kit, the walk goes on\n   ok   kits with a probe that does not finish: the walk stops, the start is still put back\n   ok   kits with -Kits and -KitPass: two sponsors, the unmatched fragment said, the label used\n   ok   kits: the files carry the pass label\n   ok   kits with a result too long for one reply: fetched in parts\n   ok   kits in parts: 14 single fetches, nothing missing\n   ok   kits when the sponsor list cannot be read: nothing selected, nothing put back\n   dry run finished: 0 problem(s)   (exit code 0)\n4. powershell.exe -NoProfile -Command '[System.Management.Automation.Language.Parser]::ParseFile(\".../tools/run-hands-off-session.ps1\", ...)'  ->  \"PowerShell 5.1.26100.9818: 0 parse error(s)\". No ternary, && or null-coalescing in the PowerShell.\n5. file + grep -c $'\\r' on the five files  ->  ASCII text, 0 CR characters (LF only).",
+  "notDone": [
+   "Server-call counts per kit: the bridge's census logs only the first call of each absorbed server function and prints the counts only when the range is left (tools/LocalServerCalls.h 38-48, 80-89). Per-kit counts would need a bridge command that prints and resets the counters. The bridge was not changed; the stage prints only the functions first absorbed during each kit.",
+   "Nothing was run in the game, by the limits of the task."
+  ],
+  "doubts": [
+   "Selection completeness has only been tested against a fake. In the game, global.localSponsors.initialized is set only when both pawns have fixed-tick authority and both avatars exist (mod/restore-local-sponsors.js 15-23). If that does not hold, every kit will time out after 15 s, and the stage will say 'the stand-in has not initialized it' for each one.",
+   "classes-match compares the class name parsed from LibJavascript.GetName(item) with the names printed for GrantedItemClassesLoaded (String(class) as 'function BP_X_C()', else .name, else GetName). Whether the engine prints classes this way is known only from the old probe's ExplosionActorClass reads. It is reported only and does not decide completion.",
+   "mod/restore-local-grenades.js (part of the build; not changed) removes its listeners with Remove(function), while the bundle removes with the handle Add returns (81754/81769, 181848/181973). Whether Remove(function) works in this engine is not known. The new probe uses the handle and falls back to the function only when Add returns nothing.",
+   "A projectile that is born and destroyed between two 100 ms looks is never seen: the bridge's BeginPlay hand-off covers only three classes (tools/LocalRangeBridge.cpp 343-347). A tag that is on for less than 100 ms can be missed.",
+   "Whether Object.getPrototypeOf on the engine's object proxies gives the script-class chain (for example GA_X_C > JS_... ) is not known; the probe then records '?' or 'unreadable'.",
+   "An ability that takes over a different body (perhaps Recon Wing) stops that kit's probe. Later kits' probes refuse while the possessed body is not one of the player's two, so the rest of the walk would show 'probe did not start' until control comes back.",
+   "After 'kits' the range may not be as 'hitsetup' expects: the dummy may be damaged or respawned (the Pinnacle splinter was measured damaging it), an ability may still be in hand instead of the pistol, and a wall or dome may stand between the player and the dummy. A 'hitsetup' right after 'kits' can then FAIL for reasons unrelated to damage feedback. Abilities that move the player could also change where later kits stand; the distance and view are recorded per kit.",
+   "The time per kit (about 30-50 s) is an estimate: the cost of each script call is not measured. A kit result over 49,000 characters is fetched in parts (14 script calls), which adds time.",
+   "The 'effect' count in the table is conservative and defined in the printed line. Deployed actors other than overlap actors and medic shields (for example a sentry) are listed in the slot line but not counted.",
+   "Which state-machine name was found is recorded as its index in the probe's list ('machine-at'), not as the name, because a name written into the result would come back rewritten. Reading it needs the list in the probe header."
+  ]
+ },
+ "2": {
+  "summary": "1. READ (image): the native spawn operation (vtable image+0x76a4f80, spawn 0x338a1a0-0x338a983, finish 0x338a9b0) makes no server call and has no role test on the spawn path; its one net test (flag +0x169, INFERRED bServerOnly) asks the net driver \"is server\" and is skipped when there is no driver (standalone). Same class spawns the grenades measured working, so it is not what stops placed objects.\n2. READ: across the nine kits' ability/equipment/state-machine scripts there is exactly one script server call: Server_SetWallSegmentLength (Prepared Wall, 806 -> 1158, body intact). Abilities rely on state machines and authority tests, not server calls.\n3. Dupe is a passive started only by a gameplay event carrying the thrown puck; no sender is left in the script (13 senders read, none passes a disc). It cannot work today.\n4. Patches: the robot spawn in the moving projectile's begin-play is stripped (23557-23568); the static variant's spawn is intact (23745-23765).\n5. Hull Mine, Dead Zone, Recon Wing (thrown form), probably Arc Sentry/Hyper Dome: nothing in script creates the placed actor, so it depends on the stripped SpawnExplosionActor (INFERRED; class defaults are Blueprint-only).\n6. Siphon Wave's server tick sits behind `if (IS_CLIENT) return;` (31550), true in standalone: ground decals never made. Partition/Prepared Wall: the server wind-down hook has no caller left.\n7. Crash risk (INFERRED from READ bridge code): the v37 overlap guard is installed only for actors from LibSpectre.SpectreSpawnActor; actors from the native spawn operation (traps, walls, shields, Dazzler, mine) keep the unguarded overlap tick.\n8. The probe's commit counter is on the wrong object: commitAbility is a state method (76335) calling OwnerAbility.K2_CommitAbility(); count that.\n9. \"No charge used\" is very likely the range rule: SetInfiniteAmmo(true,'ShootingRangeInfiniteAmmo',true) at 51853 (third argument native, not read).\n10. Not established: IsLocalStateHolder/IsAuthority in standalone (bodies outside the image), the state-holder byte +0x220e, SpawnActorFromClassOnServer, and every Blueprint-only ability class.",
+  "abilities": [
+   {
+    "sponsor": "Pinnacle International",
+    "ability": "Adrena-Link (BP_Soldier_Stim_Equipment_Offhand_C; ability GA_Soldier_AdrenalineAbility_Offhand_C, READ in logs/range-objects.tsv)",
+    "classes": "JSGA_Soldier_Adrenaline 17774; AdrenalineStimAnimationGroup 17564; AdrenalineWaitForInjectState 17641; ApplyAdrenalineState 17668; PullOutAdrenalineState 17741; AdrenalineHealCalculationClass 17544",
+    "mechanism": "READ. Slot key activates (offhand item). WaitForInject starts a timer to the montage's StimInjected time (17650-17656) -> ApplyAdrenaline: heal and slow effects on the owner (17674-17675), speed buff on the other body if one exists (17694-17700), commitAbility() 17701, timer to the InjectRemove time -> PullOutAdrenaline. Releasing the slot key while in ApplyAdrenaline exits the machine (17677-17678). Group timer AdrenalineApplicationDuration 11 s ends it (17594, 17777).",
+    "serverPieces": "None in script (READ: no authority test, no server call in 17519-17847). The engine's own ability calls (activate, end) on the ability system: native, not examined.",
+    "prediction": "Works; MEASURED in run ver60 (heal-over-time effect and cue actor). Charge not consumed: INFERRED range infinite-ammo rule (51853).",
+    "repair": "none needed",
+    "measure": "Machine state names over time (AdrenalineSM via ability.StateMachines), count of K2_CommitAbility, heal effect count (ability.HealGameplayEffectClass), item count. For the hold: press slot key, keep it down past the inject time, release about 1 s later; expect machine exit and effect removal. The present tap exercises activation and effect only, not release-to-stop.",
+    "confidence": "high"
+   },
+   {
+    "sponsor": "Morrgen United",
+    "ability": "Hidden Grasp (BP_AreaControl_Tertiary_Duality_SlowTrap_Equipment_C)",
+    "classes": "Actor JS_AreaControl_SlowTrap_Placeable 11950 with AreaControlSlowTrapActorSM 11929 (Inactive 11690, Active 11721, Triggered 11844, Destroyed 11898). Ability class: not found in script; INFERRED JSGA_PlaceObject 15023 (actor is named Placeable; PlaceObject is the only script ability with PlacedActor and a ground target).",
+    "mechanism": "If PlaceObject (INFERRED): slot key -> K2_ActivateAbility 15033 -> 'Target' (WaitTargetData with a ground-trace target actor, 14837-14848) -> AbilityConfirm with a valid trace -> 'PlaceAnim' -> anim event -> commitAbility -> 'Place' 14778 (spawn op: ActorClass=PlacedActor, bNoOwnerActor, OverrideInstigatorPawn) -> actor spawned -> end. READ trap: Inactive starts ActivationDelay timer -> Active; enemy pawn in the detonation overlap -> Triggered (11745-11753): slow capsule on, DetonationDuration timer, then destroy (11854-11880); out of health -> Destroyed.",
+    "serverPieces": "Script: none (READ: no authority test in 11666-12299). Native spawn operation: examined, no server piece. Overlap components on the trap do not get the bridge's identity guard because the trap is not spawned through LibSpectre.SpectreSpawnActor (INFERRED from tools/LocalOverlapIdentity.h lines 41-67).",
+    "prediction": "Preview appears on the slot key; placed on confirm if the trace is valid and (if bSuppressInputsBeforeCombat) combat has started. Trap then runs its own machine. Possible crash when two or more actors overlap it (v37 smoke crash mechanism). INFERRED throughout; ability class unknown.",
+    "repair": "Cannot tell without the running game. If the overlap risk is confirmed: have the bridge initialise overlap components for actors finished by the spawn operation (after 0x338a9b0), as it already does after SpectreSpawnActor; game's own code, no stand-in.",
+    "measure": "Ability printed with script parents (settles PlaceObject or not); ability.PlacedActor, PlacementTargetActor, bSuppressInputsBeforeCombat; PlaceSM state names; target actor's bLastPlacementCheckWasValid (14868); new actor of the trap class with Role, Instigator; its machine state; dummy's owned tags after it stands in the capsule. Input: slot key, aim slightly down at floor within range, left mouse; watch at least ActivationDelay + DetonationDuration.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Ghostlink Collective",
+    "ability": "Partition (BP_ARDevice_Wall_Projectile_Equipment_C)",
+    "classes": "JSGA_AR_Wall 12900; Wall_TargetingState 12681; Wall_FindSplinePointsState 12795; Wall_SpawnARWallState 12825; UARWallSM 12875; wall actor JS_AR_WallSpline 9931 with WallActiveState 9742, WallWindDownState 9784; JS_ARWall_Projectile 67725 (present, not used by this ability's script)",
+    "mechanism": "READ. Machine starts in WallTargeting: preview by SpawnTemporaryLocalActorOperation (12687). Fire, or the slot key if the item is offhand (12703-12710), -> 'CreateSpline' (native spline path op) -> points stored -> 'SpawnWall': spawn op with bServerOnly=true and bNoOwnerActor=true (12828-12829); onActorSpawned -> commitAbility -> spawnedActor.WallSM.setWallSplinePoints + activateStateMachine (12839-12844). Wall: active for WallLifetime, wind-down, destroy (9808-9811). Inputs suppressed before combat (12688).",
+    "serverPieces": "1) bServerOnly on the spawn: READ native 0x338a1d0-0x338a205, passes when the world has no net driver. 2) Server_OnBeginWindingDown (Blueprint event, declared 10310) has no caller left in the bundle; the client twin is called at 9799 under IS_CLIENT: INFERRED stripped server branch. Its Blueprint body is not on disk. 3) Preview actor is skipped when IsCosmetic && IsAuthority() (75152): IsAuthority in standalone not established.",
+    "prediction": "Wall appears after slot key then Fire if combat has started. Preview may be missing. Wind-down server hook never runs (effect unknown, Blueprint). Overlap risk as for Hidden Grasp (wall is a JS_SpectreOverlapActor). INFERRED.",
+    "repair": "Wind-down hook: the actor's own Server_OnBeginWindingDown() could be called where the client twin is called (9799); game's own code, the placement of the call is INFERRED from the twin. Otherwise cannot tell without the running game.",
+    "measure": "UARWallSM state names; SpawnWallOp.bServerOnly, .GetSpawnedActor(); K2_CommitAbility count; new JS_AR_WallSpline-class actor with Role; preview op's SpawnedActor during targeting; HasCombatStarted. Present pattern exercises it.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Ghostlink Collective",
+    "ability": "Dupe (BP_ARDevice_Clone_Equipment_C)",
+    "classes": "JSGA_AR_Passive_Clone 12570 (READ: commits with analytics name 'ability_use_dupe', 12514); SC_SpectreLocation 12451; SC_SpawnBotPassive 12486; USpawnBotPassSM 12536; native USpectreStateBotSpawnOperation; JS_CloneBot (CloneBot module 38220). Related but not this item: JSGA_SpawnBot 18033.",
+    "mechanism": "READ. No key activation. K2_ActivateAbilityFromEvent 12584 needs an event whose OptionalObject is a JS_DualityRedeployDisc -> 'SpectreLocation': waits for disc.OnRedeployFinished (12461-12471) -> 'SpawnBot': under IsAuthority() configures the bot spawner with the stored location, team and PawnToClone = GetNextUncontrolledAvatar() (12494-12505); on spawn commits and parks the clone (12507-12525). K2_CanActivateAbility requires item count > 0 (12577-12582).",
+    "serverPieces": "Sender of the triggering event: ABSENT from script. READ: 13 K2_HandleGameplayEvent senders in the bundle (1119, 7544, 20382, 25276, 32685, 39722, 39728, 47187, 51169, 51845, 52537, 80761, 81057), none passes a disc; only OptionalObject assignment is 25274. INFERRED it was in the stripped LibDuality.SpawnRedeployDiscForPlayer (70483, assert) or native. mod/restore-local-puck.js sends no event (READ: 0 occurrences). Also IsAuthority() gates 12494, 12509, 12539: value in standalone not established. Bot spawn operation: native, not examined.",
+    "prediction": "Nothing happens on the slot key or on a puck throw. INFERRED from the missing sender.",
+    "repair": "Nothing of the sender is left. A stand-in would be: after the puck stand-in creates the disc, deliver an event to the thrower's ability system with OptionalObject = the disc, using the game's own K2_HandleGameplayEvent (pattern READ at 25270-25276). The event tag is not in script: it is the ability Blueprint's trigger tag and must be read in the running game (ability.AbilityTriggers).",
+    "measure": "ability.AbilityTriggers (tag names), item count, PassiveBotSM running/state, IsAuthority() on the machine, ps.GetNextUncontrolledAvatar(), new JS_CloneBot actors. Input that should exercise it once a sender exists: throw the puck with a Dupe charge. Present pattern does not exercise it.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Ghostlink Collective",
+    "ability": "Dead Zone (BP_ARDevice_DistortionField_Equipment_C)",
+    "classes": "Actor JS_DistortionField_OverlapActor 10436 (Active 10381, WindingDown 10401). Ability and projectile: not found in script.",
+    "mechanism": "READ actor only: active for TotalDuration - WindDownDuration, then winding down, then destroy (10383-10407). INFERRED: thrown grenade whose ExplosionActorClass is this actor.",
+    "serverPieces": "INFERRED: JS_BaseProjectile.SpawnExplosionActor 67805-67811 (stripped body, assert) for a class the bridge does not hand to the factory (tools/LocalRangeBridge.cpp 338 lists three classes).",
+    "prediction": "Thrown and lands; no field. INFERRED. Thrown-projectile colleague's ground.",
+    "repair": "The general explosion-actor factory (mod/candidate/general-explosion-actors.js) if the class default confirms it; cannot tell without the running game.",
+    "measure": "Thrown projectile class, its ExplosionActorClass, bExploded; new JS_DistortionField-class actor.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Umbra Reconnaissance",
+    "ability": "Recon Wing (BP_Recon_Enhanced_Secondary_Reveal_Equipment_C)",
+    "classes": "Selector JSGA_Recon_Sensor_Selector 29040 with FindPingState 28911; thrown form JSGA_Recon_Reveal 29335 and JS_Recon_Reveal_Projectile 28572 (dagger projectile 67941); placed form JSGA_Recon_Reveal_Enhanced 29702 on USpawnObjectAtLocationStateMachine 10526-10660; reveal actor JS_Recon_Reveal 31049 (RevealBladeSM 31020). Which of these the item's primary ability is: INFERRED the selector.",
+    "mechanism": "READ. Selector auto-activates on grant (29052); every tick it looks for a JS_Recon_Sensor_Ping whose instigator is a team pawn other than the owner (28943-28955) near the view line; found -> PayloadTransform set (28979), item.SetSelectorAbilityActive(true) (28984). Native item code then picks FoundPingAbility or NoPingFoundAbility (LockActivationStatus 29057, ConsumeSelection 29135 have no script caller). Thrown form: throw machine 'Equipping' (29392), Fire throws. Placed form: montage, anim event, spawn op at PayloadTransform (10547-10549), commit (10624). Reveal actor: ChargingUp -> Revealing: overlap applies RevealEffect (30969-30974) -> ShuttingDown.",
+    "serverPieces": "Thrown form: nothing in script turns the stuck dagger into the reveal actor; INFERRED ExplosionActorClass -> stripped SpawnExplosionActor 67805. Dagger's ReceiveBeginPlay 67954 is its own function, not one of the four the bridge hooks (tools/LocalProjectilePresentation.h line 8).",
+    "prediction": "Slot key then Fire throws the projectile; it sticks; no reveal actor. Enhanced form unreachable without pings from the other body's Pulsefinder. INFERRED.",
+    "repair": "General explosion-actor factory if ExplosionActorClass confirms; otherwise cannot tell without the running game.",
+    "measure": "Ability printed (selector or not), FoundPingAbility / NoPingFoundAbility, ThrowProjectileSM state, projectile class, its ExplosionActorClass and bExploded, new JS_Recon_Reveal-class actor, dummy tags. Present pattern exercises the thrown form.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Umbra Reconnaissance",
+    "ability": "Pulsefinder (BP_Primary_Recon_HeartbeatSensor_Equipment_C)",
+    "classes": "JSGA_Recon_Sensor 30114; SensorActiveGroup 29793; SensorIdleState 29995; SpawnSensorProjectileState 30031; SensorStateMachine 30090; wave JS_Recon_Sensor_Projectile 28602; ping JS_Recon_Sensor_Ping 31311",
+    "mechanism": "READ. No K2_ActivateAbility of its own: base activation of all machines (77288). Group enter: SetIsInActivatedPeriod, commitAbility 29833, duration timer 30 s (30117), cancel timer 2 s. Idle state fires the spawn state after 0.4 s and then every 2 s (30119-30120): spawn op with ProjectileClassToUse at the eye point, shot forward at 1800 (30040-30065). Slot key again cancels (29813). Wave overlap with an enemy pawn in the 2D cone: two effects forced on it and a ping actor spawned (28636-28640).",
+    "serverPieces": "LibSpectreGameplay.SpawnActorFromClassOnServer 28639: native, not examined; if it returns null in standalone, 28640 (SpawnedPing.setTeam) throws. Wave's ReceiveBeginPlay 28651 is not bridge-hooked.",
+    "prediction": "Activates on the slot key and sends waves; dummy receives DetectionEffect and VisualizeEffect if on the enemy team; ping uncertain. INFERRED.",
+    "repair": "Cannot tell without the running game (depends on the native on-server spawn).",
+    "measure": "Machine state names, K2_CommitAbility count, new wave-class actors every 2 s (Role, location), new JS_Recon_Sensor_Ping actors, script errors, dummy's owned tags. Input: slot key only; a second slot press after 2 s to test cancel. The Fire tap is irrelevant. 5 s shows two or three waves.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Umbra Reconnaissance",
+    "ability": "Glare Burst (BP_Recon_Tertiary_ChargeFlash_Equipment_ts_C)",
+    "classes": "JSGA_Recon_ChargeFlash 28816 (constructor only; SpawnReconAtLocationSM, PlacedActor, PayloadTransform); drone JS_Recon_ChargeFlash 30365 (ChargeFlashSM 30339); JS_Recon_ChargeFlash_Projectile 28406; JS_Recon_ChargeFlash_Strike 30591",
+    "mechanism": "READ. Not a thrown grenade: the ability places PlacedActor at PayloadTransform through the spawn-at-location machine. Drone: ChargingUp (ChargeUpTime) -> Flashing: spawn op fires the flash projectile (30287); its overlap applies FlashEffect under HasAuthority() (28425-28429) -> FlyingOff -> destroy. Strike actor: ApplyBlind under HasAuthority() 30717-30725.",
+    "serverPieces": "Script: authority tests only (pass for locally spawned actors, INFERRED from measured role 3 on grenades). PayloadTransform is written only by the Recon selector (28979, 29137); whether this item has a selector is Blueprint-only. If not, the default is identity (28820).",
+    "prediction": "Cannot tell: either it needs a ping like Recon Wing's enhanced form, or it spawns the drone at the identity transform (world origin). INFERRED.",
+    "repair": "cannot tell without the running game",
+    "measure": "Ability printed with parents; PayloadTransform before and after the key; PlacedActor; new drone-class actor and its location; drone machine states; flash projectile; dummy tags. Input: slot key (base activation); left mouse probably irrelevant.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Vector Dynamics",
+    "ability": "Dual Amp (BP_Momentum_Reflection_Equipment_C)",
+    "classes": "JSGA_Reflection 25235; ActivatingState 24621; SpawningMarkerState 24682; ReactivateAllowedOnFirstBodyState 24775; ReactivatingOnFirstBodyState 24827; WaitingState 24927; second-body states 24996-25121; UReflectionSM 25179; marker JS_ReflectionPointActor 26367",
+    "mechanism": "READ. Slot key -> 'Activating': montage, on its event commitAbility('initial') 24638; second body present -> 'SpawningMarker': spawn op places DummyActor at the owner's feet (24684-24688), stored, lifespan set -> 'ReactivateAllowedOnFirstBody': slot key again -> if CanPawnTeleportToLocation, 'ReactivatingOnFirstBody' (24795-24810). No second body -> 'Waiting' (24646-24648). Hand-over to the other body by K2_HandleGameplayEvent on its ability system (25270-25276, intact), triggers 25241, 25254-25265.",
+    "serverPieces": "None found in script. Hazard READ: 24793 reads GetNextUncontrolledAvatar().OnPawnDeath with no null test; with one body this throws when the machine is configured.",
+    "prediction": "With two bodies: marker placed, second press teleports the other body. With one body: commit then 'Waiting', or a script error at 24793. INFERRED.",
+    "repair": "none needed if a second body exists; otherwise cannot tell without the running game",
+    "measure": "Number of avatar states, GetNextUncontrolledAvatar(); ReflectionSM state names; K2_CommitAbility count; new JS_ReflectionPointActor; script errors. Input: slot key; second slot press 1 s or more after the marker. Fire is not used, so the present pattern only exercises the first half.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Vector Dynamics",
+    "ability": "Vector Wall (BP_Momentum_Secondary_LightWall_Equipment_C)",
+    "classes": "JSGA_Moving_Wall 24509; Wall_ChooseWallState 24358; Wall_SpawnWallState 24397; UMovingWallSM 24495; wall JS_MovingWall 26199 (a JS_BaseProjectile)",
+    "mechanism": "READ. Equipped state: Fire -> commitAbility('slow'), AltFire -> commitAbility('fast') (24377-24388) -> 'SpawnWall': spawn op with WallTargetActor 175 units ahead, pitch and roll zero (24424-24433); onActorSpawned sets lifespan and shoots it as a projectile (24437-24455). Inputs suppressed before combat (24360).",
+    "serverPieces": "None in script. JS_MovingWall.ReceiveBeginPlay 26216 is its own function, not one of the four the bridge hooks: its display copy is not installed (INFERRED from tools/LocalProjectilePresentation.h line 8).",
+    "prediction": "Wall spawns and moves if combat has started; its drawn position may be wrong or frozen like un-hooked projectiles were before the display fix. INFERRED.",
+    "repair": "If the display is wrong: add the class to the bridge's begin-play list (game's own display code, as for grenades). Cannot tell without the running game.",
+    "measure": "UMovingWallSM state, K2_CommitAbility count, SpawnWallOp.GetSpawnedActor(), new JS_MovingWall-class actor: Role, location in successive samples (does it move). Present pattern exercises the slow wall; right mouse instead of left for the fast wall.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Vector Dynamics",
+    "ability": "Nano Sphere (BP_Momentum_Tertiary_LightningBall_Equipment_C)",
+    "classes": "JS_Momentum_SeekerProjectile 25978 with SeekerProjectileSM 25906 (Startup 25668, Seeking 25692, Draining 25816, ShuttingDown 25867); JS_Momentum_Projectile 25511 (grenade projectile, HasAuthority at 25538)",
+    "mechanism": "READ outline only: a thrown projectile with its own actor machine. Thrown-projectile colleague's ground; not read in depth.",
+    "serverPieces": "Not examined in depth. Its begin-play is not one of the four hooked.",
+    "prediction": "Not assessed here.",
+    "repair": "cannot tell without the running game",
+    "measure": "Projectile class, Role, machine state names, dummy tags and health.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Ryker Industries",
+    "ability": "Wave Scan (BP_Lookout_Primary_PulseScan_Equipment_C)",
+    "classes": "Thrown JS_PulseScanner_Projectile 36543 with PulseScanner_Projectile_SM 36520 (Waiting 36473, SpawnDevice 36489); planted JS_PulseScanner_PlantedActor 36191 with PulseScanner_SM 36118 (Deploying 35928, ChargingUp 35975, FireWave 36019, Deployed 35952, ShuttingDown 36080); wave JS_PulseScanWave_Projectile 35659",
+    "mechanism": "READ. Thrown as a dagger projectile. On the native OnProjectileExploded delegate (36478-36482) -> 'SpawnDevice': spawn op with bServerOnly=true, PlantedDeviceClass, OverrideInstigatorPawn, team (36491-36499) -> OnPlantedActorSpawned (36502); projectile destroyed after ShutdownDuration. Device begin-play destroys itself if the instigator pawn has no player state (36230-36233); then Deploying -> ChargingUp -> FireWave (spawn op with WaveClass, 36025) -> Deployed, repeating, -> ShuttingDown.",
+    "serverPieces": "None found: this chain uses the spawn operation, not ExplosionActorClass. bServerOnly passes in standalone (READ native). Depends on the native delegate firing when the dagger sticks: not examined. Dagger begin-play not bridge-hooked.",
+    "prediction": "Most likely of the Ryker three to work end to end. INFERRED.",
+    "repair": "none expected; cannot confirm without the running game",
+    "measure": "Projectile class, Role, bExploded; projectile machine state; SpawnDevice.GetSpawnedActor(); new planted-device actor (Role, Instigator, machine state); new wave actors; dummy tags. Input: slot key, view resting on a surface in throw range, left mouse. Watch longer than 5 s (deploy plus charge-up).",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Ryker Industries",
+    "ability": "Hull Mine (BP_Lookout_Secondary_ProxMine_Equipment_C)",
+    "classes": "Thrown JS_ProxMine_Projectile 35105 (grenade projectile); mine JS_ProxMine_Mine 35330 with ProxMineSM 35298 (Arming 35149, Armed 35187, Detonating 35214, ShuttingDown 35274)",
+    "mechanism": "READ. Projectile begin-play turns off its automatic overlap update and takes the instigator's team (35108-35109). Mine: begin-play starts 'Arming' (35373) -> Armed: enemy overlap, clones ignored (35200-35203) -> Detonating: after DetonationDelay, DealEquipmentDamage to each overlapped actor with line of sight, per shockwave (35232-35240) -> ShuttingDown.",
+    "serverPieces": "Nothing in script creates the mine from the projectile: INFERRED ExplosionActorClass -> stripped SpawnExplosionActor 67805. The projectile overrides ReceiveBeginPlay (35106), so the bridge's hook on JS_GrenadeProjectile's function is not reached (INFERRED: an override has its own function object) and the factory is never offered it; the class is not among the bridge's three anyway.",
+    "prediction": "Thrown, lands, no mine. INFERRED.",
+    "repair": "General explosion-actor factory plus the class added to the bridge's hand-over, if ExplosionActorClass confirms. The factory part is the existing stand-in (LibSpectre.SpectreSpawnActor with the projectile's own class and data).",
+    "measure": "Projectile class, ExplosionActorClass, Role, bExploded; new JS_ProxMine_Mine-class actor and its machine state; dummy health. Present pattern exercises the throw.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Ryker Industries",
+    "ability": "Arc Sentry (BP_Lookout_Tertiary_WatcherSentry_Equipment_C)",
+    "classes": "Actor JS_WatcherSentryActor 36801 with WatcherSentryActorSM 36780 (Deploying 36633, Searching 36672, ShuttingDown 36748, Destroyed 36764). Ability and any projectile: not found in script.",
+    "mechanism": "READ actor outline only: Deploying -> Searching -> ShuttingDown -> Destroyed. How it is deployed is Blueprint-only (PlaceObject with this actor, or a throw with ExplosionActorClass).",
+    "serverPieces": "Not established. No authority marker in the module (READ census).",
+    "prediction": "cannot tell",
+    "repair": "cannot tell without the running game",
+    "measure": "Ability printed with parents; PlacedActor or thrown projectile class and its ExplosionActorClass; machine states; new sentry-class actor.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Muu Robotics",
+    "ability": "Patches (BP_Vanguard_Primary_Equipment_C)",
+    "classes": "JS_Vanguard_Primary_Moving 23519; Vanguard_Primary_Static 23706; robot JS_Kit8_HealingRobot 22755 with HealingBotSM 22729; also JSGA_Kit8_Aura 22461 (SpawnAuraState 22352) whose use by the shipped item is unknown",
+    "mechanism": "READ. Static projectile: OnExplode 23745-23765 spawns HealBotClass with LibSpectre.SpectreSpawnActor, sets team, stores AuraActor. Moving projectile: ReceiveBeginPlay 23557-23568 returns early when IS_CLIENT && GetLocalRole()===3; otherwise computes the owner pawn and a transform and ends. Robot: WindUp -> Active -> WindDown -> ShutDown (22556-22706). Aura ability: slot key commits, two aura actors attached to both bodies, slot key again cancels (22367-22411).",
+    "serverPieces": "Moving: the robot spawn after 23567 is gone (stripped body; INFERRED from two unused locals and the replicated AuraActor with OnRep_AuraActor 23526). In standalone the early return at 23560 is taken anyway. IsRelevantToRewind 23573 reads AuraActor.SphereOverlap with no null test.",
+    "prediction": "Depends on the projectile class the item throws (Blueprint): Static -> robot appears and gets the overlap guard (it goes through the wrapped spawn function); Moving -> no robot. INFERRED.",
+    "repair": "For Moving, the Static class's own OnExplode spawn (23747-23764) is the surviving original of the same step and is what a stand-in would be based on; where in the Moving projectile's life it ran is not left.",
+    "measure": "Thrown projectile class; HealBotClass; AuraActor after landing; new JS_Kit8_HealingRobot-class actor and machine state; own health change; script errors. Present pattern exercises a throw.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Muu Robotics",
+    "ability": "Dazzler (BP_Vanguard_Secondary_Equipment_C)",
+    "classes": "GAP_Vanguard_Secondary 22201 (child of JS_Soldier_FlashProjectile) with GAP_VanguardSecondarySM 22188 (StartupDash 22120, ActiveGroup 22130)",
+    "mechanism": "READ outline: a thrown projectile with its own machine. READ logs/range-objects.tsv: its default object has a SpectreAbilityOverlapComponent, three sphere components and a StateReplicationComponent. Thrown-projectile colleague's ground.",
+    "serverPieces": "Flash base explodes under HasAuthority() (68358). Overlap component without the identity guard (INFERRED, tools/LocalOverlapIdentity.h 41-67).",
+    "prediction": "Not assessed here beyond the overlap risk.",
+    "repair": "cannot tell without the running game",
+    "measure": "Projectile class and Role, machine state names, bExploded, dummy tags; whether the game survives two pawns inside its overlap.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Muu Robotics",
+    "ability": "Hyper Dome (BP_Vanguard_Tertiary_Pathmaker_Equipment_C)",
+    "classes": "Actor JS_Kit8_RecallShield 23273 (overlap actor, health 150 at 23300) with SheildRecallSM 23247 (Grow 23127, Active 23174, ShuttingDown 23205, Destroyed 23226). Ability: not found in script.",
+    "mechanism": "READ actor outline only. Deployment is Blueprint-only.",
+    "serverPieces": "Not established. Overlap guard not applied if spawned by the spawn operation (INFERRED).",
+    "prediction": "cannot tell",
+    "repair": "cannot tell without the running game",
+    "measure": "Ability printed with parents; PlacedActor or projectile and ExplosionActorClass; new shield-class actor, Role, machine state.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Monark Tactical",
+    "ability": "Forcefield (BP_Forcefield_Equipment_C)",
+    "classes": "JSGA_IceBlock 32408 (READ: loop sound 'Remnant_Forcefield', 32106); IceBlock_BarrierUp_Group 31956; Applying 32051; Active 32099; Destroyed 32163; WindingDown 32188, 32221; IceBlockStateMachine 32270; barrier JS_IceBlock_Barrier 33543",
+    "mechanism": "READ. Slot key -> K2_ActivateAbility 32424 -> 'Applying' -> barrier group: spawn op with IceBlockBarrierActor (31958), commitAbility 31967 -> 'Active': holsters the item (32113-32116); slot key again ends it (32107-32108); planting or defusing ends it (32120-32121) -> winding down -> endAbility, last weapon re-equipped (32241-32248).",
+    "serverPieces": "None found. `IS_SERVER ||` at 32114 is true in standalone.",
+    "prediction": "Works. INFERRED.",
+    "repair": "none expected",
+    "measure": "IceBlockSM state names, K2_CommitAbility count, SpawnBarrierOp.GetSpawnedActor(), new JS_IceBlock_Barrier-class actor, own tags. Input: slot key only; second slot press to end. Fire is not used.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Monark Tactical",
+    "ability": "Prepared Wall (BP_PrepWall_Equipment_C)",
+    "classes": "JSGA_PreparedWall 1247; PreparedWall_TargetingState 787; FindSplinePoints 995; SpawnStandardWallState 1040; SpawnSpectreWallState 1095; Finishing 1149; UPreparedWallSM 1157; PreparedWall_Spline 1368 (child of JS_AR_WallSpline); PreparedWall_EndWall 751",
+    "mechanism": "READ. Targeting with two preview actors (793-794); Fire, or slot key if offhand (798-803): under IS_CLIENT calls sm.Server_SetWallSegmentLength (806), commitAbility 809 -> 'CreateSpline' -> spawn state: spawn op bServerOnly, bNoOwnerActor (1047-1048); onActorSpawned -> WallSM.setWallSplinePoints + activate (1061-1064) -> 'Finishing' ends. The other body's form starts from the event PreparedWall.ActivateOnSpectre (796; sender 1119 intact). Inputs suppressed before combat (795).",
+    "serverPieces": "1) Server_SetWallSegmentLength: script server function (1238 'Server','Reliable') on a state-machine object, body intact 1158-1161. Whether such an object routes through its owner actor's callspace was not read: it either runs or is absorbed. 2) Server_OnBeginWindingDown override 1479-1482 (tells the end wall to wind down) has no caller left: INFERRED stripped server branch. 3) bServerOnly: passes (READ native).",
+    "prediction": "Wall appears after slot key then Fire if combat has started; segment length is the default if the call is absorbed; end wall is never told to wind down. INFERRED.",
+    "repair": "If absorbed: name Server_SetWallSegmentLength on the bridge's allow list (tools/LocalServerCalls.h) so the game's own body runs. Wind-down: as for Partition.",
+    "measure": "sm.targetingWallSegmentLength and sm.CreateSpline.SplinePathOp.DistanceBetweenSplinePoints after Fire; bridge census line for Server_SetWallSegmentLength; machine states; K2_CommitAbility count; new wall and end-wall actors. Present pattern exercises it.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Monark Tactical",
+    "ability": "Siphon Wave (BP_SiphonWave_Equipment_C)",
+    "classes": "JSGA_SiphonWave 33309; SiphonWave_PredictionGroup 33066; EquippedState 33125; FiringGroup 33151; WaitingToSpawnState 33185; SpawnState 33200; USiphonWaveSM 33241; wave actor in GAP_SiphonArea_Collider.ts (SiphonActor_Active 31523, JS_SiphonGeoOverlapActor ending 31522). Related: JSGA_Siphon 32869, JS_SiphonArea_Device 33878.",
+    "mechanism": "READ. K2_ActivateAbility 33319 -> 'Equipped' with a prediction spline preview (33073); Fire -> commitAbility -> 'WaitingToSpawn' (33132-33134) -> 'SpawnWave': spawn op with WaveActor at the release point, shot as a projectile (33206-33226). Wave: active for ActiveTimer; heals the owner's bodies for enemies hit (31537-31538); on exit plays hit or miss sound under IS_SERVER (31541).",
+    "serverPieces": "Authority branch that will not run: onFixedTick 31549-31566 starts with `if (IS_CLIENT) return;`, true in standalone, so the ground decal actors (GeoOverlapActorClass via LibSpectre.SpectreSpawnActor 31561) are never made.",
+    "prediction": "Wave flies and heals on hit; no ground decals; preview may be missing. INFERRED.",
+    "repair": "The decal step is the game's own code at 31553-31566; running it needs that early return not taken for the locally owned wave. Whether that is wanted depends on what the decals do (Blueprint); cannot tell without the running game.",
+    "measure": "USiphonWaveSM states, K2_CommitAbility count, SpawnSiphonWave.GetSpawnedActor(), new wave-class actor (Role, movement across samples), EnemiesHitByProjectile on its state, own health, new geo-overlap actors (expected none). Present pattern exercises it.",
+    "confidence": "medium"
+   }
+  ],
+  "crossCutting": [
+   {
+    "topic": "Native spawn operation",
+    "finding": "No server call, no role test on the spawn path; one net test that passes without a net driver. Not the blocker for placed objects.",
+    "evidence": "READ image: class vtable image+0x76a4f80 from the default object in runtime/spawn-operation-objects-v42d.json; spawn 0x338a1a0-0x338a983; net test 0x338a1d0-0x338a205 (flag this+0x169; world+0x48 / world+0xf0 driver; vcall +0x388, the same call the actor net-mode routine 0x55e00b0 uses); spawn call 0x5981600 at 0x338a653; identity registration only when a driver exists (0x338a6f0); finish 0x338a9b0 reached from the reflected native 0x378b220 (jmp); full call list of 0x338a1a0-0x338b522 has no 0x55e02e0 and no 0x3bbb2b0. Saved range instances show class, team 0 and finished flag set on thrown-projectile operations. INFERRED: +0x169 is bServerOnly; holder byte +0x220e (required on every spawning path) is set for the local player's machines because grenade spawns were measured working.",
+    "proposal": "No change. Record in the probe, per spawn operation reachable from the current state: ActorClass, bServerOnly, GetSpawnedActor()."
+   },
+   {
+    "topic": "Server-prefixed calls in ability scripts",
+    "finding": "Exactly one in the nine kits: Server_SetWallSegmentLength (Prepared Wall). Everything else Server-prefixed is shop, sponsor select, map placement, pings, surrender, tutorial or anti-cheat.",
+    "evidence": "READ: grep of `.Server[A-Z_]...(` over the whole bundle: 44 call sites, 25 names; ability-module sites 806, 1480 (super call of a Blueprint event), 2396/2402/2408 (developer kit), 28212 (ping actor, has authority). Declarations with 'Server' in ability modules: 1238, 2970, 28251 only.",
+    "proposal": "Bind the bridge's existing census (tools/LocalServerCalls.h) to pawn, controller, player state and avatar state during the probe so the engine's own absorbed ability calls are named; add Server_SetWallSegmentLength to its allow list only if the census shows it absorbed."
+   },
+   {
+    "topic": "Overlap guard does not reach natively spawned actors",
+    "finding": "Crash risk for placed actors and projectiles that carry the two overlap component types.",
+    "evidence": "READ tools/LocalOverlapIdentity.h: installOriginalOverlapComponents is called at setup (line 115) and from localOriginalSpawnComplete (61-67), the wrapper of the 0x88-parameter function at 0x35e0e70 of SpectreFunctionLibrary; mod/restore-local-grenades.js line 32 spawns through LibSpectre.SpectreSpawnActor, so that is the wrapped function. The native spawn operation calls 0x5981600 directly. SPECTRE-MERGED.md line 50 records the v37 crash cause. INFERRED: Hidden Grasp trap, Partition wall, Prepared Wall and end wall, Hyper Dome shield, Dead Zone field, Dazzler projectile, Hull Mine are unguarded.",
+    "proposal": "In the bridge, initialise overlap components for the actor a spawn operation has just finished (after 0x338a9b0 returns), exactly as is done after SpectreSpawnActor. Before that, have the probe note whether any new actor owns a component of class SpectreOverlapComponent or SpectreAbilityOverlapComponent."
+   },
+   {
+    "topic": "Projectile begin-play hook covers four classes",
+    "finding": "Projectile script classes that override ReceiveBeginPlay are not covered: no display copy, never offered to the factory.",
+    "evidence": "READ tools/LocalProjectilePresentation.h line 8 (four class names). Overrides READ at 67954 (dagger: Recon Wing, Wave Scan), 26216 (moving wall), 28651 (sensor wave), 28433 (charge flash projectile), 35106 (prox mine), 35677 (scan wave), 23557 (Patches moving). INFERRED: an override has its own function object, so the hook on the parent's is not reached.",
+    "proposal": "Record location of each new projectile in successive samples (does the drawn actor move) and extend the class list only for classes measured wrong."
+   },
+   {
+    "topic": "Standalone is both client and server",
+    "finding": "One kit path is cut by a client early return; one takes the client branch on a role test.",
+    "evidence": "READ: `if (Entry_1.IS_CLIENT) { return; }` sites in the bundle: 5816, 5889, 31550, 45229, 64479, 67626, 67636; only 31550 (Siphon Wave) is in the nine kits. `GetLocalRole() === 3` as 'owning client' at 23560 (Patches moving projectile). SpawnTemporaryLocalActorOperation refuses when IsCosmetic && IsAuthority() (75152), which may remove targeting previews.",
+    "proposal": "Probe: IsAuthority() and IsLocalStateHolder() on each ability machine; SpawnedActor of preview operations during targeting."
+   },
+   {
+    "topic": "Probe corrections",
+    "finding": "The commit counter is on the wrong object; machine lookup uses two property names only; actor watch covers three kinds.",
+    "evidence": "READ mod/probe/ability-check.js (counters on ability.commitAbility; machines 'ThrowSM' and 'StateMachine'; kinds projectiles/overlaps/shields) against bundle 76335-76336 (state method calling OwnerAbility.K2_CommitAbility()) and 77251/77288 (ability.StateMachines.forEach). Machine property names READ: PlaceSM 15034, AdrenalineSM 17549, ReflectionSM 25252, IceBlockSM 32425, SiphonWaveSM 33320, PassiveBotSM 12587, SpawnBotSM 18046, FindPingSM 29058, ThrowProjectileSM 29392, SpawnReconAtLocationSM.",
+    "proposal": "Count K2_CommitAbility on the ability object; iterate ability.StateMachines; list every new actor by class each sample; keep result labels unlike reflected names."
+   },
+   {
+    "topic": "Charges not consumed",
+    "finding": "Very likely the range's own rule.",
+    "evidence": "READ 51848-51853: JS_ShootingRangeGameMode.setPlayersInfiniteAmmo calls PC.SetInfiniteAmmo(true,'ShootingRangeInfiniteAmmo',true) for every controller; match rule uses two arguments (50501, 50602). INFERRED: the third argument extends it to equipment; native, not read.",
+    "proposal": "Probe: item.HasInfiniteAmmo() if it is a function on the equipment item (name READ on weapons at 21605), and K2_CommitAbility's return value."
+   },
+   {
+    "topic": "Second body",
+    "finding": "Seven of the twenty abilities read the other body.",
+    "evidence": "READ GetNextUncontrolledAvatar uses: 12458, 12497 (Dupe), 17681, 17694 (Adrena-Link), 22400 (Patches aura), 24643, 24786-24797 (Dual Amp); selector skips pings instigated by the owner pawn (28947); events ActivateOnSpectre at 1119 and 32685.",
+    "proposal": "Probe once per run: ps.GetAvatarStates().length and ps.GetNextUncontrolledAvatar()."
+   }
+  ],
+  "openQuestions": [
+   "Are IsLocalStateHolder() and IsAuthority() true for an ability state machine whose pawn carries the client role? Their native bodies are outside the image (entries 0x3782d80, 0x3782da0, 0x3782dc0 jump through a table). Read both on each machine in ability.StateMachines.",
+   "What sets the state-holder byte at +0x220e that every spawning path of the native operation requires (0x338a235, 0x338a441, 0x338a54c)?",
+   "Is +0x169 of the spawn operation really bServerOnly, and what are +0x31, +0x32, +0x168 and machine+0x2d6? Read op.bServerOnly on a Partition or Wave Scan operation against the saved layout.",
+   "Does a server function declared on a state-machine object (Server_SetWallSegmentLength, 1238) go through an actor's callspace and get absorbed, or run locally?",
+   "What does LibSpectreGameplay.SpawnActorFromClassOnServer (28639, 18758) do in standalone? Count JS_Recon_Sensor_Ping actors after a Pulsefinder wave crosses the dummy.",
+   "Which ability class does each of these items carry (Blueprint-only): Hidden Grasp, Dead Zone, Arc Sentry, Hyper Dome, Patches, Glare Burst, Recon Wing? Read item.GetPrimaryAbilityInstance() and its script parents.",
+   "ExplosionActorClass of each thrown projectile class (Hull Mine, Dead Zone, Recon Wing dagger, Arc Sentry and Hyper Dome if thrown).",
+   "What sent the gameplay event that starts Dupe, and with which tag? Read ability.AbilityTriggers on the Dupe ability.",
+   "What does the third argument of SetInfiniteAmmo (51853) do, and does it cover equipment charges?",
+   "Has combat started (HasCombatStarted) in the range when the probe runs? Partition, Prepared Wall, Vector Wall and any PlaceObject ability with bSuppressInputsBeforeCombat ignore input before it.",
+   "Roles of the avatar state and player state (owner of the ability system) in standalone: they decide whether the engine's own try-activate, target-data, end and cancel calls are sent as server calls and absorbed.",
+   "How many bodies does the local player have in the range (GetAvatarStates().length)?",
+   "What does the Blueprint do in Server_OnBeginWindingDown of the Partition wall (10097 is an empty script declaration of a Blueprint event)?"
+  ],
+  "reportFile": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\pending\\abilities2\\placed-and-targeted.md"
+ },
+ "3": {
+  "summary": "1. SpawnExplosionActor (67805) has no caller left in the bundle, and the grenade template Blueprint's OnExplode graph does not reference it (logs/smoke-blueprint-v33a.txt): both the caller that built the transform and the body are gone. Where the place came from is not recoverable.\n2. Server code is also stripped silently, not only to asserts (36054-36055 read fields nothing assigns; 23566-23567; emptied else at 33932, 35689). In standalone IS_CLIENT is also true (7982), so \"if client ... else server\" code never runs its server half: Glare Burst's device never starts (30425), Nano Sphere never attaches (25770), Siphon's floor trace returns (31550).\n3. 18 script classes own a ReceiveBeginPlay; the bridge hooks 4. Unhooked: Dagger family, Hull Mine, Dazzler, Vector Wall, Nano Sphere, Pulsefinder, Glare Burst wave, Siphon Wave, Patches (moving). Partition's and Patches' static class have no script ReceiveBeginPlay at all. The hook also rejects device-owned projectiles.\n4. Flash: nothing in the script starts its explosion; native FuzeTimer (INFERRED). Nov 3 it exploded 1.59 s after first sight with a zero normal. Today's probe could not have seen it either way.\n5. Charges: paid natively through K2_CommitAbility; the decision is ShouldItemConsumeAmmoOnActivate (22059). The range sets infinite ammo permanently (51853). But on Nov 3 (v32b) a smoke charge was consumed and recharged. Cannot tell range rule from authority branch without one read in the game.\n6. The candidate is right on the guard, spawn function and identity rotation; it goes beyond evidence on location, owner and team; it breaks on device-owned projectiles, an all-zero hit, and stops after 90 s.\n7. Proposal: replace JS_BaseProjectile.prototype.OnExplode (original, then the spawn) instead of a per-class hand-off; unmeasured.\n8. Native code was not disassembled; no projectile function is in the symbol map.",
+  "abilities": [
+   {
+    "sponsor": "Bloom Technologies (Sponsor_Guardian)",
+    "ability": "Hex Barrier - BP_Guardian_Bee_Barrier_Equipment_TS_C (GA_Guardian_Bee_Medic_Shield_TS_C)",
+    "classes": "JS_MedicShieldActor 24080, JS_MedicShieldSection 24192; ability script class not identifiable by name",
+    "mechanism": "No projectile is evidenced in the script (READ: the shield actor extends AMedicShieldActor 24080, not the projectile base). The ability class is Blueprint; which script state machine it uses is not readable from files.",
+    "serverPieces": "Not examined here (placement, not a projectile). INFERRED nothing of the projectile path applies.",
+    "prediction": "Outside the projectile mechanism; cannot tell from this investigation.",
+    "repair": "cannot tell without the running game",
+    "measure": "Class chain of the ability instance; whether any actor deriving from AAbilityProjectile appears after the slot key and Fire.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Bloom Technologies (Sponsor_Guardian)",
+    "ability": "Twin Mend - BP_Guardian_Bee_Heal_Equipment_TS_C (GA_Guardian_Bee_Medic_Heal_C)",
+    "classes": "JSGA_MedicHeal 14072",
+    "mechanism": "No projectile (READ 13805-14146: targeting and effect application only).",
+    "serverPieces": "None in the projectile path.",
+    "prediction": "Not a projectile matter (earlier notes: refused at full health by the game's own rule).",
+    "repair": "none needed for projectiles",
+    "measure": "none for this topic",
+    "confidence": "high"
+   },
+   {
+    "sponsor": "Bloom Technologies (Sponsor_Guardian)",
+    "ability": "Swarm Grenade - BP_Guardian_Bee_Toxin_Equipment_C (GA_Guardian_Bee_ToxinGrenade_Instant_C)",
+    "classes": "No script class by name; tags 54861, 55415, 55995; generic JSGA_ThrowProjectile 20014, TP_ProjectileThrowState 11417, JS_BaseProjectile.SpawnExplosionActor 67805",
+    "mechanism": "INFERRED (no Guardian module exists in the script, so the ability is Blueprint on the generic throw ability): slot key -> Equipping -> Equipped (20066-20068); Fire -> wind-up -> native spawn operation -> onActorSpawned commits and calls Shoot (11459-11482); the Blueprint or native fuse explodes it; the toxin cloud would be its ExplosionActorClass.",
+    "serverPieces": "SpawnExplosionActor body stripped (67805-67811, READ) and its caller gone (READ: no call site). The projectile and effect class names are not on disk.",
+    "prediction": "Thrown and flies (the player's session logged two hook lines and no hand-off, logs/investigation-2026-11-27-abilities.txt section 4), explodes, leaves nothing: INFERRED, if its class names an explosion actor.",
+    "repair": "The general explosion-actor stand-in (see crossCutting). Stand-in part: the one spawn call, based on 31561 and 68670 and three measured classes.",
+    "measure": "Projectile class and parent chain; on its class default object ExplosionActorClass, both rotation switches, ExplosionActorOverrideValues, ExplosionGameplayCueTag, FuzeTimer; whether String(p.SpawnExplosionActor) is script text; OnProjectileExploded time, hit location and normal.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Pinnacle International (Sponsor_Soldier)",
+    "ability": "Splinter Grenade - BP_Soldier_SplinterGrenade_Equipment_C",
+    "classes": "GAP_Soldier_Splinter_C; JS_Soldier_SplinterSpawner 68726; SpawnSplinterProjectileState 68659; JS_Soldier_SplinterSubProjectile 68474",
+    "mechanism": "Throw as generic (11417-11498). Explosion -> spawner actor (restore-local-grenades.js stands in for 67805) -> spawner's machine spawns eight sub-projectiles under IsAuthority (68662-68676) -> each rests, SetExplodeTimer 2.5 s (68563), OnExplode deals damage ungated (68494-68551).",
+    "serverPieces": "SpawnExplosionActor (stripped body, READ 67805); served by the three-class factory.",
+    "prediction": "Works: measured today (dummy 100/50 to 86/24, eight sub-projectiles exploded).",
+    "repair": "none needed",
+    "measure": "none new; keep as the regression case for any general factory (exactly one spawner per throw).",
+    "confidence": "high"
+   },
+   {
+    "sponsor": "Pinnacle International (Sponsor_Soldier)",
+    "ability": "Adrena-Link - BP_Soldier_Stim_Equipment_Offhand_C",
+    "classes": "JSGA_Soldier_Adrenaline 17774",
+    "mechanism": "No projectile (READ 17519-17847).",
+    "serverPieces": "None in the projectile path.",
+    "prediction": "Works: measured today.",
+    "repair": "none needed",
+    "measure": "none for this topic",
+    "confidence": "high"
+   },
+   {
+    "sponsor": "Pinnacle International (Sponsor_Soldier)",
+    "ability": "Flash Grenade - BP_Soldier_FlashGrenade_Equipment_C",
+    "classes": "GAP_Soldier_Flash_C; JS_Soldier_FlashProjectile 68347-68409",
+    "mechanism": "Throw as generic. Nothing in the script starts the explosion (READ: the only SetExplodeTimer call is 68563, the splinter child). INFERRED native fuse on the FuzeTimer property (11055, 22144). OnExplode 68356: super, then under HasAuthority (68358) overlap of ExplosionCollisionComp, line of sight, duration from two curves, flash effect applied (68401). No actor is spawned; ExplosionActorClass is null (measured).",
+    "serverPieces": "Authority branch 68358: runs, the projectile has role 3 (measured). Native fuse: not examined.",
+    "prediction": "Probably still explodes: the hook fired for it today (logs/hands-off-ver60.txt 145-156, ten lines for ten projectiles) and on Nov 3 it exploded 1.59 s after first sight with both flags true and the owner got Effect.Flashed (logs/pinnacle-flash-v47a.txt). Not established for v60.",
+    "repair": "none needed if the measurement confirms it; otherwise cannot tell without the running game",
+    "measure": "From the projectile's first moment: FuzeTimer, GetLifeSpan(); listener on OnProjectileExploded (time, hit location, normal, bExploded, bProcessedExplodeLocally) and on OnDestroyed; owner's and dummy's owned tags every 100 ms for 4 s after Fire.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Morrgen United (Sponsor_AreaControl)",
+    "ability": "Smoke Shift - BP_AreaControl_VisionBlocker_Equipment_C",
+    "classes": "JSGA_AreaControl_VisionBlockerAndPuck 13000; GAP_AreaControl_VisionBlocker_C; GAP_AreaControl_SmokeAndPuck_C; JS_AreaControl_VisionBlockerOverlap (12299-12426)",
+    "mechanism": "Overhand: grenade; its Blueprint calls native Explode on a floor bounce or stop (logs/smoke-blueprint-v33a.txt); explosion actor BP_AreaControl_VisionBlockerOverlap_C (logs/morrgen-projectile-contracts-v41b.txt) starts growing in its own begin (12335-12346). Underhand: GAP_AreaControl_SmokeAndPuck_C, a puck (cast at 13013) that names the same smoke class.",
+    "serverPieces": "SpawnExplosionActor (stripped body); for the puck also LibDuality.SpawnRedeployDiscForPlayer (stripped, served by restore-local-puck.js).",
+    "prediction": "Overhand works (measured v34 to v41). Underhand leaves no smoke: the bridge passes three class names only (tools/LocalRangeBridge.cpp 338) and SmokeAndPuck is not one (READ).",
+    "repair": "General explosion-actor stand-in keyed on ExplosionActorClass, not on names.",
+    "measure": "Underhand throw: whether an overlap actor appears; SmokeAndPuck's rotation switches and override values (the Nov 3 log shows overrides empty).",
+    "confidence": "high"
+   },
+   {
+    "sponsor": "Morrgen United (Sponsor_AreaControl)",
+    "ability": "Meltdown - BP_AreaControl_Secondary_Equipment_C",
+    "classes": "GAP_AreaControl_Secondary_C -> BP_AreaControl_Secondary_AcidPuddle_C",
+    "mechanism": "Grenade; explosion actor is the acid puddle, spawned without rotation (bSpawnExplosionActorWithoutRotation true, logs/morrgen-projectile-contracts-v41b.txt).",
+    "serverPieces": "SpawnExplosionActor (stripped body); served by the three-class factory.",
+    "prediction": "Works (measured v42 to v45).",
+    "repair": "none needed",
+    "measure": "none new; regression case.",
+    "confidence": "high"
+   },
+   {
+    "sponsor": "Morrgen United (Sponsor_AreaControl)",
+    "ability": "Hidden Grasp - BP_AreaControl_Tertiary_Duality_SlowTrap_Equipment_C",
+    "classes": "JS_AreaControl_SlowTrap_Placeable 11666-12299 (begin at 11994)",
+    "mechanism": "The trap actor exists in the script; no spawn site names it (READ: only its declaration at 12293). So it is spawned by a class property: either a placement ability or a projectile's ExplosionActorClass. Which: not on disk.",
+    "serverPieces": "If thrown: SpawnExplosionActor. If placed: the native spawn operation, not examined.",
+    "prediction": "Cannot tell.",
+    "repair": "cannot tell without the running game",
+    "measure": "Ability class chain; whether a projectile appears; if so its ExplosionActorClass.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Ghostlink Collective (Sponsor_AugmentedReality)",
+    "ability": "Partition - BP_ARDevice_Wall_Projectile_Equipment_C",
+    "classes": "JS_ARWall_Projectile 67725-67749; JSGA_AR_Wall 12900; Wall_SpawnARWallState 12825",
+    "mechanism": "INFERRED from the item name: a projectile on JS_ARWall_Projectile (gravity 0, no code that makes a wall), so the wall is its explosion actor. The other wall ability spawns a spline actor with a server-only operation (12828) and commits in onActorSpawned (12840).",
+    "serverPieces": "SpawnExplosionActor (stripped). No script ReceiveBeginPlay anywhere in this class's chain (READ), so no rule on script ReceiveBeginPlay can reach it: neither display selection nor hand-off.",
+    "prediction": "Projectile flies, possibly at a wrong displayed position, and no wall appears. INFERRED.",
+    "repair": "General stand-in; this class needs a route that does not depend on the bridge's ReceiveBeginPlay hook (see the OnExplode proposal).",
+    "measure": "Which ability class the item has; projectile class; ExplosionActorClass; actor location against the movement state location in flight.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Ghostlink Collective (Sponsor_AugmentedReality)",
+    "ability": "Dupe - BP_ARDevice_Clone_Equipment_C",
+    "classes": "JSGA_AR_Passive_Clone 12570",
+    "mechanism": "No projectile (READ 12426-12653: spawns a bot).",
+    "serverPieces": "None in the projectile path.",
+    "prediction": "Not a projectile matter.",
+    "repair": "none needed for projectiles",
+    "measure": "none for this topic",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Ghostlink Collective (Sponsor_AugmentedReality)",
+    "ability": "Dead Zone - BP_ARDevice_DistortionField_Equipment_C",
+    "classes": "JS_DistortionField_OverlapActor 10436 (begin 10444 only calls super)",
+    "mechanism": "The field is an overlap actor with a state machine that nothing in the script activates (READ: no use of DistortionFieldSM besides its declaration). Whether it is thrown or placed is not on disk.",
+    "serverPieces": "If thrown: SpawnExplosionActor. The machine's activation is missing from the script (INFERRED stripped, or done in Blueprint).",
+    "prediction": "Cannot tell.",
+    "repair": "cannot tell without the running game",
+    "measure": "Whether a projectile appears; its ExplosionActorClass; after the field exists, its machine's IsActive() and state name.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Umbra Reconnaissance (Sponsor_Recon)",
+    "ability": "Recon Wing - BP_Recon_Enhanced_Secondary_Reveal_Equipment_C",
+    "classes": "JSGA_Recon_Reveal_Enhanced 29702 (placement); JSGA_Recon_Reveal 29335 with JS_Recon_Reveal_Projectile 28572 (Dagger family); device JS_Recon_Reveal 31049",
+    "mechanism": "Two candidates in the script: placed directly (29702-29711) or thrown as a Dagger projectile whose device would be the explosion actor. The device starts its own machine in its begin, unconditionally (31097).",
+    "serverPieces": "If thrown: SpawnExplosionActor; and the projectile's entry is JS_DaggerProjectile.ReceiveBeginPlay (67954), not hooked.",
+    "prediction": "Cannot tell which path the item uses. If thrown: no device appears.",
+    "repair": "If thrown: general stand-in plus hook coverage for the Dagger family.",
+    "measure": "Ability class chain; whether a projectile appears and its ExplosionActorClass; device machine state.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Umbra Reconnaissance (Sponsor_Recon)",
+    "ability": "Pulsefinder - BP_Primary_Recon_HeartbeatSensor_Equipment_C",
+    "classes": "JSGA_Recon_Sensor 30114; SpawnSensorProjectileState 30031; JS_Recon_Sensor_Projectile 28602-28699",
+    "mechanism": "State spawns the wave projectile and shoots it at 1800 flat (30055-30065), enabling its overlap box when it has a team (30058-30060). The wave's begin binds the overlap (28656); on an enemy it applies two effects and spawns a ping with SpawnActorFromClassOnServer (28637-28640). No explosion.",
+    "serverPieces": "None stripped in what was read. The native 'OnServer' spawn: not examined. The class owns its ReceiveBeginPlay (28781) and is not hooked.",
+    "prediction": "Wave is spawned; its displayed or actual position may be wrong as the flash's was before it was hooked (logs/pinnacle-flash-v45c.txt). INFERRED.",
+    "repair": "Hook coverage; nothing else evidenced.",
+    "measure": "Wave actor location against movement state location; whether a ping actor appears when it crosses the dummy.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Umbra Reconnaissance (Sponsor_Recon)",
+    "ability": "Glare Burst - BP_Recon_Tertiary_ChargeFlash_Equipment_ts_C",
+    "classes": "JSGA_Recon_ChargeFlash 28816; device JS_Recon_ChargeFlash 30365; ChargeFlash_Flashing 30280; wave JS_Recon_ChargeFlash_Projectile 28406",
+    "mechanism": "Device is placed; its begin (30405-30428) does minimap work when IS_CLIENT and activates its machine at 'ChargingUp' only in the else branch (30425-30427). The Flashing state spawns the wave and shoots it (30287-30301); the wave flashes pawns it overlaps under HasAuthority (28425-28429).",
+    "serverPieces": "Authority branch that will NOT run: 30425-30427, because IS_CLIENT is true in standalone (READ 7982). The code itself is intact.",
+    "prediction": "Device appears and never charges; no wave. If it did fire, the wave is device-owned and the hook would reject it.",
+    "repair": "The game's own line: activate the device's machine at 'ChargingUp' when it begins. No stand-in needed, the original statement is there.",
+    "measure": "Device machine IsActive() and state name one second after placing; whether a wave projectile appears.",
+    "confidence": "high"
+   },
+   {
+    "sponsor": "Vector Dynamics (Sponsor_Momentum)",
+    "ability": "Dual Amp - BP_Momentum_Reflection_Equipment_C",
+    "classes": "JSGA_Reflection 25235; JS_ReflectionPointActor 26367",
+    "mechanism": "No projectile (READ 24585-25491).",
+    "serverPieces": "None in the projectile path.",
+    "prediction": "Not a projectile matter.",
+    "repair": "none needed for projectiles",
+    "measure": "none for this topic",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Vector Dynamics (Sponsor_Momentum)",
+    "ability": "Vector Wall - BP_Momentum_Secondary_LightWall_Equipment_C",
+    "classes": "JSGA_Moving_Wall 24509; Wall_ChooseWallState 24358; Wall_SpawnWallState 24397; JS_MovingWall 26199-26267",
+    "mechanism": "Fire or AltFire commits (24378, 24384) and enters SpawnWall; the native spawn operation creates the wall, onActorSpawned sets its lifespan and shoots it (24443-24455). The wall is the projectile; no explosion.",
+    "serverPieces": "None stripped in what was read. Class owns its ReceiveBeginPlay (26309): not hooked.",
+    "prediction": "Wall spawns and moves; position possibly wrong without the display selection. INFERRED.",
+    "repair": "Hook coverage.",
+    "measure": "Wall actor location against movement state location; count before and after.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Vector Dynamics (Sponsor_Momentum)",
+    "ability": "Nano Sphere - BP_Momentum_Tertiary_LightningBall_Equipment_C",
+    "classes": "JS_Momentum_SeekerProjectile 25978-26043; states 25630-25905; SeekerProjectileSM 25906",
+    "mechanism": "Class identified by its sound name 'Momentum_LightningBall' (25633). Its machine has Startup -> Seeking -> Draining -> ShuttingDown; attaching to a target happens in the overlap handler (25769-25781) and the fixed tick (25772-25784).",
+    "serverPieces": "Machine never activated in the script (READ: no activation of SeekerSM). Overlap handler returns at once when IS_CLIENT (25770): will not run. Not hooked (own ReceiveBeginPlay 26115).",
+    "prediction": "Ball flies and does nothing.",
+    "repair": "Game's own code: activate the machine and let the overlap handler run on authority. The activation call itself is a stand-in (its original place is not in the file), based on the Scout seeker's intact one at 6172.",
+    "measure": "Machine IsActive() and state; trackedPawn; whether the dummy gets an effect.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Ryker Industries (Sponsor_Lookout)",
+    "ability": "Wave Scan - BP_Lookout_Primary_PulseScan_Equipment_C",
+    "classes": "JS_PulseScanner_Projectile 36543; its machine 36473-36541; JS_PulseScanner_PlantedActor 36191; PulseScanner_FireWave_State 36019; JS_PulseScanWave_Projectile 35659",
+    "mechanism": "Dagger projectile; a Waiting state listens to OnProjectileExploded, stores the impact and moves to SpawnDevice (36478-36483), which spawns PlantedDeviceClass with a server-only operation and the pawn as instigator (36491-36499). The device later fires wave projectiles (36019-36058).",
+    "serverPieces": "Projectile machine never activated in the script (READ). Wave firing wiring stripped silently: storedDirection and storedLifetime are read (36054-36055) and never assigned; onActorSpawned (36048) is never registered. Wave's server half emptied (35689-35690) and its overlap handler never bound. Projectile not hooked.",
+    "prediction": "Projectile flies and sticks; no device; nothing scans.",
+    "repair": "Device: activating the projectile's machine uses the game's own states. The wave firing has nothing left to run: a stand-in would be based on the Glare Burst device's intact twin (30287-30301).",
+    "measure": "Projectile machine state; whether a planted actor appears; projectile's ExplosionActorClass (must be null if the machine is the original route).",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Ryker Industries (Sponsor_Lookout)",
+    "ability": "Hull Mine - BP_Lookout_Secondary_ProxMine_Equipment_C",
+    "classes": "JS_ProxMine_Projectile 35105-35111; JS_ProxMine_Mine 35330; mine states 35122-35297",
+    "mechanism": "Grenade-family projectile; its begin turns off automatic overlap updates and sets its team from the instigator (35108-35109). The mine has no spawn site in the script (READ), so INFERRED it is the projectile's explosion actor; its own begin arms it (35373) and its states are intact.",
+    "serverPieces": "SpawnExplosionActor (stripped). Projectile owns its ReceiveBeginPlay (35117): not hooked.",
+    "prediction": "Projectile flies, possibly misplaced, lands, no mine.",
+    "repair": "General stand-in plus hook coverage.",
+    "measure": "Projectile's ExplosionActorClass and rotation switches; after a stand-in spawn: mine machine state, and that its source item is set (35234 asserts it).",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Ryker Industries (Sponsor_Lookout)",
+    "ability": "Arc Sentry - BP_Lookout_Tertiary_WatcherSentry_Equipment_C",
+    "classes": "JS_WatcherSentryActor (module 36607; begin 36857)",
+    "mechanism": "Sentry actor reads this.Instigator as the player's pawn in its begin (36861). No spawn site names it; thrown or placed is not on disk.",
+    "serverPieces": "If thrown: SpawnExplosionActor.",
+    "prediction": "Cannot tell.",
+    "repair": "cannot tell without the running game",
+    "measure": "Ability class chain; whether a projectile appears; its ExplosionActorClass.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Muu Robotics (Sponsor_Kit8)",
+    "ability": "Patches - BP_Vanguard_Primary_Equipment_C",
+    "classes": "Vanguard_Primary_Static 23706-23791; JS_Vanguard_Primary_Moving 23519-23590; JS_Kit8_HealingRobot 22755; JSGA_Kit8_Aura 22461",
+    "mechanism": "Static: OnExplode spawns HealBotClass itself through SpectreSpawnActor with the pawn's ability system and team (23745-23761), no authority gate. Moving: its begin takes the client branch for role 3 and returns (23559-23564); what follows is two unused locals (23566-23567).",
+    "serverPieces": "Moving: server spawn of the robot stripped silently (23566-23567). Static: nothing stripped, but no script ReceiveBeginPlay in its chain, so outside the hook. Which class the shipped item throws: not on disk.",
+    "prediction": "If Static: robot appears where it explodes. If Moving: no robot.",
+    "repair": "Static: none needed beyond display. Moving: a stand-in based on Static's intact call at 23755.",
+    "measure": "Projectile class; whether a JS_Kit8_HealingRobot appears; AuraActor on the projectile.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Muu Robotics (Sponsor_Kit8)",
+    "ability": "Dazzler - BP_Vanguard_Secondary_Equipment_C",
+    "classes": "GAP_Vanguard_Secondary 22201-22257; its machine 22120-22200; JS_Soldier_FlashProjectile.OnExplode 68356",
+    "mechanism": "A flash projectile that is steered: begin sets team, disables the explosion collision and starts its machine (22217-22224); each fixed tick sets velocity from the owner's view and a speed curve over FuzeTimer (22136-22145). Explodes by the native fuse (INFERRED), then the flash's OnExplode applies the effect on authority.",
+    "serverPieces": "None stripped in what was read. Owns its ReceiveBeginPlay (22307): not hooked, although its parent and grandparent are.",
+    "prediction": "Flies under control; position possibly wrong; flash effect as for the flash grenade.",
+    "repair": "Hook coverage.",
+    "measure": "As for the flash, plus actor location against movement state location.",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Muu Robotics (Sponsor_Kit8)",
+    "ability": "Hyper Dome - BP_Vanguard_Tertiary_Pathmaker_Equipment_C",
+    "classes": "JS_Kit8_RecallShield 23273",
+    "mechanism": "Shield overlap actor with its own machine; thrown or placed is not on disk.",
+    "serverPieces": "If thrown: SpawnExplosionActor.",
+    "prediction": "Cannot tell.",
+    "repair": "cannot tell without the running game",
+    "measure": "Ability class chain; whether a projectile appears; its ExplosionActorClass.",
+    "confidence": "low"
+   },
+   {
+    "sponsor": "Monark Tactical (Sponsor_Remnant)",
+    "ability": "Forcefield - BP_Forcefield_Equipment_C",
+    "classes": "JSGA_IceBlock 32408; JS_IceBlock_Barrier 33543",
+    "mechanism": "No projectile (READ 31925-32533).",
+    "serverPieces": "None in the projectile path.",
+    "prediction": "Not a projectile matter.",
+    "repair": "none needed for projectiles",
+    "measure": "none for this topic",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Monark Tactical (Sponsor_Remnant)",
+    "ability": "Prepared Wall - BP_PrepWall_Equipment_C",
+    "classes": "JSGA_PreparedWall 1247; spawn states 1040-1148",
+    "mechanism": "No projectile; walls are spawned by a server-only spawn operation (1047).",
+    "serverPieces": "Server-only operation flag: whether it runs in standalone is native, not examined.",
+    "prediction": "Not a projectile matter.",
+    "repair": "none needed for projectiles",
+    "measure": "none for this topic",
+    "confidence": "medium"
+   },
+   {
+    "sponsor": "Monark Tactical (Sponsor_Remnant)",
+    "ability": "Siphon Wave - BP_SiphonWave_Equipment_C",
+    "classes": "JSGA_SiphonWave 33309; SiphonWave_SpawnState 33200; JSGAP_SiphonArea_Overlap 31699-31781; SiphonActor_Active 31523; JS_SiphonGeoOverlapActor 31448",
+    "mechanism": "State spawns the wave actor and shoots it from the weapon socket (33215-33226). The wave's Active state holds the drain and heal logic in an overlap handler (31572-31640) and a floor trace that spawns decal actors (31549-31568).",
+    "serverPieces": "Wave machine never activated in the script and the overlap handler never bound (READ: no activation, no Add). Floor trace returns when IS_CLIENT (31550): will not run. Not hooked (own ReceiveBeginPlay 31891).",
+    "prediction": "Wave flies and drains nothing.",
+    "repair": "The states are the game's own; starting the machine and binding the handler would be a stand-in for two lost lines, based on the Glare Burst wave's intact binding at 28436.",
+    "measure": "Wave machine IsActive() and state; dummy health after the wave crosses it.",
+    "confidence": "medium"
+   }
+  ],
+  "crossCutting": [
+   {
+    "topic": "6a. Which ReceiveBeginPlay functions to hook, and whether the general rule is safe",
+    "finding": "Eighteen script classes deriving from the projectile base own a ReceiveBeginPlay: JS_DaggerProjectile, JS_GrenadeProjectile, JS_RedeployThrow_Projectile, JS_Soldier_FlashProjectile, JS_Soldier_SplinterSubProjectile, JS_ProxMine_Projectile, GAP_Vanguard_Secondary, JS_Vanguard_Primary_Moving, JS_Momentum_SeekerProjectile, JS_MovingWall, JS_Recon_ChargeFlash_Projectile, JS_Recon_Sensor_Projectile, JSGAP_SiphonArea_Overlap, JS_PulseScanWave_Projectile, JS_PulseScanner_Projectile, JS_BombTosser_ThrownProjectile, JS_Scout_Flash_Projectile, JS_Scout_SeekerProjectile. The rule selects exactly these and is safe as a selector. It cannot reach Blueprint children of JS_ARWall_Projectile and Vanguard_Primary_Static, which have no script ReceiveBeginPlay in their chain.",
+    "evidence": "READ: decorator lines 67990, 68043, 68287, 68435, 68602, 35117, 22307, 23650, 26115, 26309, 28535, 28781, 31891, 35772, 36592, 4766, 5405, 6316. READ: 0x22fded0 is the entry of script-implemented functions in general (symbol-map: SpawnActorOperation.OnConstructOperationBP; Blueprint functions have 0x3bb9ad0). READ: SPECTRE-MERGED.md line 25, the flash and splinter child had to be added although JS_GrenadeProjectile was hooked, so a script super call does not pass through the hooked function object and one actor triggers one hook. INFERRED from that: no double run; and the body is harmless on a second run anyway (LocalProjectilePresentation.h 33-34 returns before the hand-off).",
+    "proposal": "Use the rule with: the class-chain test of LocalAimPresentation.h 121-122 instead of names; no fixed count of four (lines 9, 64, 84), capacity at least 32; test the Owner's class before reading the pawn field at line 21; decide ownership through the Instigator so device-owned projectiles (Glare Burst wave, Siphon device wave, Wave Scan wave) are admitted. Display selection for the fourteen newly covered classes is unmeasured: stage it and record a bridge line per class."
+   },
+   {
+    "topic": "6b. What the hand-off should carry",
+    "finding": "The actor only, for every class. Source data is not yet filled at BeginPlay, so the script must validate at the explosion; the owner may be a device, so the script must take the player from the Instigator.",
+    "evidence": "READ: LocalRangeBridge.cpp 336-338 filters three names before calling the script; restore-local-grenades.js 17-19 (deferred spawning fills source data after BeginPlay); 36226, 36861, 68126 read the Instigator as the pawn; 30294, 33803 device-spawned projectiles.",
+    "proposal": "Drop the three-name test; call one general bind(actor). Keep exposing the actor under the same name. Nothing about the hit needs to come from native code: OnProjectileExploded is bindable from script."
+   },
+   {
+    "topic": "6c. Which projectiles must not get an explosion actor from a general factory",
+    "finding": "No class needs excluding by name. Exclude: the three classes while restore-local-grenades.js serves them; any projectile with no ExplosionActorClass; any projectile whose SpawnExplosionActor is no longer the script's function.",
+    "evidence": "READ: the surviving guard asks only whether the class is set (67806) and sits in the base class, so the original applied to every subclass alike. READ: sub-projectiles named none today (logs/feel-ver60-abilities-as-is.json, effect none). READ: Vanguard_Primary_Static spawns its robot itself (23755), Wave Scan spawns its device through its machine (36491), the puck spawns its disc (68200): each would additionally get an explosion actor only if its Blueprint names one, as in the original. READ: GAP_AreaControl_SmokeAndPuck_C does name one (logs/morrgen-projectile-contracts-v41b.txt).",
+    "proposal": "Key the factory on ExplosionActorClass alone and record, per class, the class default's value in the test run so that Patches, Wave Scan and the plain puck are known before the build is promoted."
+   },
+   {
+    "topic": "2. The contract of SpawnExplosionActor, and the candidate against it",
+    "finding": "Left: signature (FTransform in, nothing out), the guard, ExplosionActorClass typed as any actor, the override values, two rotation switches with the authors' comments, a cue tag with no reader, and the spawn function's ten-argument form. Lost: the caller, where the location came from, anything done after the spawn. The candidate matches the guard, the spawn function, the argument order, identity rotation and air bursts. It goes beyond the evidence on location (hit.Location), Owner (the pawn; both intact analogues pass the spawning actor), team (local player's), and local-player-only. It is wrong or incomplete on: device-owned projectiles (line 109 throws), an all-zero hit (would spawn at the origin), mesh rotation (refused although this.Mesh is readable), the cue tag (ignored), and its 90 s scan window.",
+    "evidence": "READ: 67805-67811, 67842-67847, 67887-67907, 67913; no call site (grep: 3 hits, all the definition); logs/smoke-blueprint-v33a.txt (template OnExplode graph does not reference it); spawn calls 6706, 23755, 31561, 68670, 81038; spawned actors' needs 68665-68668, 35234, 36226-36233, 33803; zero-hit handling 68165-68167 and 5311; Mesh at 67949, 68107; candidate lines 109, 115-123, 149.",
+    "proposal": "For the general factory: player from the Instigator; team from LibSpectre.GetTeamNumber(instigator) as 68670 does; when the hit's location and normal are both zero use the actor's location as the game does at 68167; serve mesh rotation from p.Mesh; leave Owner as measured (the pawn) and say so; report the cue tag per class without executing it until one is seen set. All of it is a stand-in for one lost call; the classes, values and everything the spawned actor does are the game's."
+   },
+   {
+    "topic": "Server code stripped silently, and the client flag in standalone",
+    "finding": "Server-only statements were also removed without leaving an assert, and IS_CLIENT is true in standalone, so code shaped 'client, else server' or 'if client return' never runs its server half. This, not the explosion actor, is what stops Glare Burst, Nano Sphere, Siphon Wave and Wave Scan.",
+    "evidence": "READ: 7981-7983; 36054-36055 with no assignment anywhere; 36048 never registered; 23566-23567; else emptied at 33932 and 35689; server half skipped at 30425-30427, 25770, 31550; machines with no activation in the script: SeekerSM, SiphonWaveActorSM, PulseScanner projectile machine, DistortionFieldSM (grep of every activateStateMachine call between 22000 and 37200).",
+    "proposal": "Treat these as a second worklist beside the 25 asserts. Where the server line is intact (30426) run it; where it is gone, say so and base the stand-in on the nearest intact twin (30287-30301 for device waves, 6172 for a seeker's start, 28436 for an overlap binding). First measure whether a Blueprint starts the machines anyway."
+   },
+   {
+    "topic": "4. The flash grenade",
+    "finding": "The script contains the effect, gated by authority, which the role-3 projectile passes. It contains nothing that triggers the explosion: the fuse is native (FuzeTimer property) or in the Blueprint. On Nov 3 it was a timed air burst 1.59 s after first sight. Today's probe was blind to it.",
+    "evidence": "READ: 68356-68408; 68563 is the only SetExplodeTimer call; FuzeTimer at 11055, 22144, 22163; logs/pinnacle-flash-v47a.txt (seen 2312 ms, event 3899 ms with zero normal and real position, gone by 4106 ms, owner tags Effect.Flashed until before 6505 ms); mod/probe/ability-check.js 229 (flag read only on listed actors) and 298 (last read 5.4 s after Fire); logs/hands-off-ver60.txt 145-156. Native fuse not examined.",
+    "proposal": "Settle by measurement before any change: explosion and destruction listeners from the first moment, tags every 100 ms for 4 s. If it does not explode, the next read is the native fuse (which clock, which role test)."
+   },
+   {
+    "topic": "5. Charges",
+    "finding": "A thrown ability pays in native code when the throw state commits; the script decides nothing except forcing consumption for tagged abilities in the buy phase. The range's game mode gives permanent infinite ammo with a third argument used nowhere else. No unlimited-utility cheat exists. But a charge was consumed and recharged on Nov 3 (v32b) and never since v33a, and weapon reserves went down on Nov 2 and 3. So: not an absorbed server call; either the range's rule now taking effect, or a native authority branch. Cannot tell from files.",
+    "evidence": "READ: 11459-11461, 76305-76306, 20056, 22059-22065, 50501, 50602, 51820-51856, 55076-55080, 18196-18212, 32906; logs/smoke-projectile-v32b.txt (1 -> 0 -> 1), logs/smoke-state-v32b.txt (2 -> 1), logs/smoke-state-v33a.txt (2 -> 2), flash logs v45c to v47a (2 -> 2), SPECTRE-MERGED.md lines 55 and 99 (reserves consumed), 21605.",
+    "proposal": "Record before each throw: ability.ShouldItemConsumeAmmoOnActivate(), weapon HasInfiniteAmmo() and HasInfiniteClip(), GetRoundState(); during: a listener on the item's count-changed event and the return of ability.ThrowSM.ThrowProjectile.commitAbility(). If the first read is false and infinite ammo is true, it is the range's own rule and nothing should be changed."
+   },
+   {
+    "topic": "One mechanism without per-class hand-off (proposal, unmeasured)",
+    "finding": "Every script OnExplode calls super.OnExplode first and the template Blueprint calls the parent, so the base OnExplode is the one place every exploding projectile passes with the hit in hand. Replacing JS_BaseProjectile.prototype.OnExplode by 'the original, then on authority and with a class set, the spawn' covers every class and every player, including the two classes the hook cannot reach, and needs no scan and no bridge filter.",
+    "evidence": "READ: 4750, 23746, 25537, 68160, 68357, 68495; logs/smoke-blueprint-v33a.txt (reference to the parent OnExplode at offset 0xb); mod/candidate/arm-practice-readiness.js line 27 wraps a prototype function of a script class the same way. INFERRED: that the engine's call picks up a replaced prototype function for projectiles too.",
+    "proposal": "Test with one counter first. If it is called, build the general factory there and keep the bridge hook for display selection only. If not, fall back to the widened hook plus hand-off."
+   },
+   {
+    "topic": "What the next unattended probe must record",
+    "finding": "One run that walks all nine sponsors through the selection request already served, presses each slot, and for every projectile records class, parent chain, role, owner and instigator classes, the explosion properties from the class default, FuzeTimer, whether SpawnExplosionActor and OnExplode print as script or native, explosion and destruction events with times, location against movement state location, state machine activity of device actors, and the charge reads above.",
+    "evidence": "READ: today's probe samples every 500 ms and reads the flag on live actors only (mod/probe/ability-check.js 69, 229); the candidate's scan found 10 projectiles, none to serve, for the one kit measured (logs/feel-ver60-explosion-candidate.json).",
+    "proposal": "Bind listeners at first sight on a 50 ms scan (or from the hand-off once widened). Labels in the result must not be spelled like reflected names, since the engine rewrites those in script text."
+   }
+  ],
+  "openQuestions": [
+   "Does the flash grenade still explode on v60? Read: OnProjectileExploded and OnDestroyed listeners from the projectile's first moment, FuzeTimer, and the owner's tags every 100 ms for 4 s after Fire.",
+   "Why is no charge consumed? Read: ability.ShouldItemConsumeAmmoOnActivate(), weapon HasInfiniteAmmo() and HasInfiniteClip(), GetRoundState(), a listener on the item's count-changed event, the return of ability.ThrowSM.ThrowProjectile.commitAbility(), ability.RechargeEffectClass. Unexplained: v32b consumed and recharged a smoke charge on Nov 3; nothing since v33a has.",
+   "For each of the 27 items: which projectile class, and on its class default ExplosionActorClass, both rotation switches, override values, ExplosionGameplayCueTag, FuzeTimer. Not on disk for Swarm Grenade, Hidden Grasp, Partition, Dead Zone, Recon Wing, Arc Sentry, Patches, Hyper Dome, Hull Mine.",
+   "Who called SpawnExplosionActor and where the transform's location came from. Not recoverable from the files; four encrypted references in the grenade template Blueprint's OnExplode graph were not resolved.",
+   "Do the unhooked projectile classes have the garbage-position fault the hooked four had? Read: actor location against ProjectileMovementComp.GetMovementStateLocation() during flight, per class.",
+   "Do the state machines the script never activates (Nano Sphere, Wave Scan projectile, Siphon Wave, Dead Zone) run anyway because a Blueprint starts them? Read: IsActive() and state name one second after spawn.",
+   "Does the engine call a replaced JS_BaseProjectile.prototype.OnExplode? One counter decides whether the hand-off-free mechanism is possible.",
+   "What the seventh argument of LibSpectre.SpectreSpawnActor means (pawn at 23755, projectile at 31561, item at 68670, null at 81038), and whether Owner should be the projectile as in the two intact analogues or the pawn as the measured factory passes.",
+   "Native, not examined: the fuse (which clock, which role test), the body behind ShouldItemConsumeAmmoOnActivate, the third argument of SetInfiniteAmmo, whether a server-only spawn operation runs in standalone.",
+   "Whether any Blueprint replaces SpawnExplosionActor or skips the parent OnExplode. Read: String(p.SpawnExplosionActor) and String(p.OnExplode) per class."
+  ],
+  "reportFile": "C:\\Users\\FLP02\\Documents\\MineScape\\SpectreMerge\\tools\\pending\\abilities2\\projectiles.md"
+ }
+}

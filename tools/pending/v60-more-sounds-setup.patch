@@ -1,0 +1,81 @@
+--- a/tools/range-setup-manifest.ps1
++++ b/tools/range-setup-manifest.ps1
+@@ -75,6 +75,11 @@
+         # written in FIRST-PRINCIPLES.md.
+         if ($step[2] -eq 'mod/restore-local-screen-effects.js') {
+             [void]$more.Add(@('S','0','mod/restore-local-world-sounds.js',$installed))
++            # Also from v60, directly after it: sounds for one viewer or team, team voice lines and
++            # the kit's sound set, whose script functions are empty in the client; the script plays
++            # them through the client's own receiving ends. What the unattended run with this step
++            # showed is written in FIRST-PRINCIPLES.md.
++            [void]$more.Add(@('S','0','mod/restore-local-more-sounds.js',$installed))
+         }
+     }
+     return $more.ToArray()
+--- a/mod/restore-local-navigation.js
++++ b/mod/restore-local-navigation.js
+@@ -18,6 +18,7 @@
+   if(global.localDamageFeedback){global.localDamageFeedback.dispose();global.localDamageFeedback=null;}
+   if(global.localExplosionActors){global.localExplosionActors.dispose();global.localExplosionActors=null;}
+   if(global.localWorldSounds){global.localWorldSounds.dispose();global.localWorldSounds=null;}
++  if(global.localMoreSounds){global.localMoreSounds.dispose();global.localMoreSounds=null;}
+   if(global.localBuying){global.debug._ShopEconomy.GiveWeaponToPawn=global.localBuying.originalFactory;global.localBuying=null;}
+   if(global.localPuckFactory){LibDuality.SpawnRedeployDiscForPlayer=global.localPuckFactory.original;global.localPuckFactory=null;}
+  };
+--- a/tools/test-range-setup-manifest.ps1
++++ b/tools/test-range-setup-manifest.ps1
+@@ -77,6 +77,8 @@
+ $explosions = 'mod/restore-local-explosion-actors.js'
+ # And the world-sounds step, directly after the screen effects' step.
+ $sounds = 'mod/restore-local-world-sounds.js'
++# And the more-sounds step, directly after the world-sounds step.
++$moreSounds = 'mod/restore-local-more-sounds.js'
+ foreach ($version in 59, 60) {
+     $later = Read-Manifest $version
+     $laterSummary = Test-Lines $later
+@@ -84,11 +86,12 @@
+     $at = [array]::IndexOf($targets, $feedback)
+     Require ($at -gt 0 -and $targets[$at - 1] -eq 'mod/restore-local-dummy-lifecycle.js') "v${version}: the damage feedback step must follow the dummy's step."
+     Require ($at -lt [array]::IndexOf($targets, 'mod/restore-local-navigation.js')) "v${version}: the damage feedback step must come before the leave handler's step."
+-    Require ((@($later | Where-Object { ($_ -split "`t")[2] -notin @($feedback, $explosions, $sounds) }) -join "`n") -ceq ($base -join "`n")) "v${version}: the list differs from the earlier one by more than the steps added for later builds."
++    Require ((@($later | Where-Object { ($_ -split "`t")[2] -notin @($feedback, $explosions, $sounds, $moreSounds) }) -join "`n") -ceq ($base -join "`n")) "v${version}: the list differs from the earlier one by more than the steps added for later builds."
+     Require ($later[$at] -ceq ("S`t0`t$feedback`t" + '"installed":true' + "`t" + '"hooked":true')) "v${version}: unexpected damage feedback step: $($later[$at])"
+     $boom = [array]::IndexOf($targets, $explosions)
+     if ($version -lt 60) {
+         Require ([array]::IndexOf($targets, $sounds) -lt 0) "v${version}: this build passed without the world-sounds step and must not get it."
++        Require ([array]::IndexOf($targets, $moreSounds) -lt 0) "v${version}: this build passed without the more-sounds step and must not get it."
+         Require ($boom -lt 0) "v${version}: this build passed without the explosion-actor step and must not get it."
+         Require ($later.Count -eq $base.Count + 1) "v${version}: unexpected number of steps: $($later.Count)"
+     } else {
+@@ -99,7 +102,11 @@
+         Require ($loud -gt 0 -and $targets[$loud - 1] -eq 'mod/restore-local-screen-effects.js') "v${version}: the world-sounds step must follow the screen effects' step."
+         Require ($loud -lt [array]::IndexOf($targets, 'mod/restore-local-navigation.js')) "v${version}: the world-sounds step must come before the leave handler's step."
+         Require ($later[$loud] -ceq ("S`t0`t$sounds`t" + '"installed":true')) "v${version}: unexpected world-sounds step: $($later[$loud])"
+-        Require ($later.Count -eq $base.Count + 3) "v${version}: unexpected number of steps: $($later.Count)"
++        $after = [array]::IndexOf($targets, $moreSounds)
++        Require ($after -gt 0 -and $targets[$after - 1] -eq $sounds) "v${version}: the more-sounds step must follow the world-sounds step."
++        Require ($after -lt [array]::IndexOf($targets, 'mod/restore-local-navigation.js')) "v${version}: the more-sounds step must come before the leave handler's step."
++        Require ($later[$after] -ceq ("S`t0`t$moreSounds`t" + '"installed":true')) "v${version}: unexpected more-sounds step: $($later[$after])"
++        Require ($later.Count -eq $base.Count + 4) "v${version}: unexpected number of steps: $($later.Count)"
+     }
+ }
+ # The leave handler removes what that step installs.
+@@ -107,6 +114,7 @@
+ Require ($navigation.Contains('if(global.localDamageFeedback){global.localDamageFeedback.dispose();global.localDamageFeedback=null;}')) 'The leave handler does not remove the damage feedback adapter.'
+ Require ($navigation.Contains('if(global.localExplosionActors){global.localExplosionActors.dispose();global.localExplosionActors=null;}')) 'The leave handler does not remove the explosion-actor adapter.'
+ Require ($navigation.Contains('if(global.localWorldSounds){global.localWorldSounds.dispose();global.localWorldSounds=null;}')) 'The leave handler does not remove the world-sounds adapter.'
++Require ($navigation.Contains('if(global.localMoreSounds){global.localMoreSounds.dispose();global.localMoreSounds=null;}')) 'The leave handler does not remove the more-sounds adapter.'
+ # The launcher passes the selected build's version to the list.
+ Require ($launcher.Contains("Write-RangeSetupManifest (Join-Path `$runtime 'range-setup-manifest.txt') ([int]`$selectedBuild.version)")) 'The launcher does not pass the build version to the setup list.'
+ Write-Output "PASS: $summary without a version and for v51 to v58; v59 one step more (damage feedback); from v60 $laterSummary; bridge limits, script presence, returned keys, parity with the step-by-step path, removal on leaving. No game launched."
+--- a/tools/test-range-leave.cjs
++++ b/tools/test-range-leave.cjs
+@@ -15,7 +15,7 @@
+  const adapter=name=>({dispose(){calls.push(name);}});
+  return {context,pc,calls,adapter,run:()=>JSON.parse(vm.runInContext(source,context))};
+ }
+-const disposable=['localInputPreferences','localDummyLifecycle','localScreenEffects','localSwapQueue','localGrenadeFactory','localSponsors','localDamageFeedback','localExplosionActors','localWorldSounds'];
++const disposable=['localInputPreferences','localDummyLifecycle','localScreenEffects','localSwapQueue','localGrenadeFactory','localSponsors','localDamageFeedback','localExplosionActors','localWorldSounds','localMoreSounds'];
+ 
+ test('leaving removes every adapter the setup installed, the damage feedback one included',()=>{
+  const f=fixture();

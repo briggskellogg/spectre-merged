@@ -57,7 +57,32 @@ function Get-RangeSetupSteps([int]$BuildVersion = 0) {
             [void]$with.Add(@('S','0','mod/restore-local-damage-feedback.js',$installed,(T 'hooked')))
         }
     }
-    return $with.ToArray()
+    if ($BuildVersion -lt 60) { return $with.ToArray() }
+    # From v60: when a projectile whose class names an explosion actor explodes, that
+    # actor is spawned through the game's own spawn function, for every projectile
+    # class and not only the three the grenade factory serves. The script stands in
+    # for the one spawn call the dedicated server made. What the unattended run
+    # with this step showed is written in FIRST-PRINCIPLES.md, seventh session.
+    $more = New-Object System.Collections.ArrayList
+    foreach ($step in $with) {
+        [void]$more.Add($step)
+        if ($step[2] -eq 'mod/restore-local-grenades.js') {
+            [void]$more.Add(@('S','0','mod/restore-local-explosion-actors.js',$installed))
+        }
+        # Also from v60: world and ability sounds. The game's script plays them through the
+        # vision manager as "server", which in the client does nothing; the script makes those
+        # calls as a client makes them. What the unattended run with this step showed is
+        # written in FIRST-PRINCIPLES.md.
+        if ($step[2] -eq 'mod/restore-local-screen-effects.js') {
+            [void]$more.Add(@('S','0','mod/restore-local-world-sounds.js',$installed))
+            # Also from v60, directly after it: sounds for one viewer or team, team voice lines and
+            # the kit's sound set, whose script functions are empty in the client; the script plays
+            # them through the client's own receiving ends. What the unattended run with this step
+            # showed is written in FIRST-PRINCIPLES.md.
+            [void]$more.Add(@('S','0','mod/restore-local-more-sounds.js',$installed))
+        }
+    }
+    return $more.ToArray()
 }
 
 function Write-RangeSetupManifest([string]$Path, [int]$BuildVersion = 0) {

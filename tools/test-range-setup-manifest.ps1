@@ -73,6 +73,12 @@ foreach ($version in 51, 58) {
 # From v59 one step is added, directly after the dummy's own step and before the
 # step that installs the leave handler which removes it again.
 $feedback = 'mod/restore-local-damage-feedback.js'
+# From v60 a second one: the explosion-actor step, directly after the grenade factory's step.
+$explosions = 'mod/restore-local-explosion-actors.js'
+# And the world-sounds step, directly after the screen effects' step.
+$sounds = 'mod/restore-local-world-sounds.js'
+# And the more-sounds step, directly after the world-sounds step.
+$moreSounds = 'mod/restore-local-more-sounds.js'
 foreach ($version in 59, 60) {
     $later = Read-Manifest $version
     $laterSummary = Test-Lines $later
@@ -80,12 +86,35 @@ foreach ($version in 59, 60) {
     $at = [array]::IndexOf($targets, $feedback)
     Require ($at -gt 0 -and $targets[$at - 1] -eq 'mod/restore-local-dummy-lifecycle.js') "v${version}: the damage feedback step must follow the dummy's step."
     Require ($at -lt [array]::IndexOf($targets, 'mod/restore-local-navigation.js')) "v${version}: the damage feedback step must come before the leave handler's step."
-    Require ((@($later | Where-Object { ($_ -split "`t")[2] -ne $feedback }) -join "`n") -ceq ($base -join "`n")) "v${version}: the list differs from the earlier one by more than the damage feedback step."
+    Require ((@($later | Where-Object { ($_ -split "`t")[2] -notin @($feedback, $explosions, $sounds, $moreSounds) }) -join "`n") -ceq ($base -join "`n")) "v${version}: the list differs from the earlier one by more than the steps added for later builds."
     Require ($later[$at] -ceq ("S`t0`t$feedback`t" + '"installed":true' + "`t" + '"hooked":true')) "v${version}: unexpected damage feedback step: $($later[$at])"
+    $boom = [array]::IndexOf($targets, $explosions)
+    if ($version -lt 60) {
+        Require ([array]::IndexOf($targets, $sounds) -lt 0) "v${version}: this build passed without the world-sounds step and must not get it."
+        Require ([array]::IndexOf($targets, $moreSounds) -lt 0) "v${version}: this build passed without the more-sounds step and must not get it."
+        Require ($boom -lt 0) "v${version}: this build passed without the explosion-actor step and must not get it."
+        Require ($later.Count -eq $base.Count + 1) "v${version}: unexpected number of steps: $($later.Count)"
+    } else {
+        Require ($boom -gt 0 -and $targets[$boom - 1] -eq 'mod/restore-local-grenades.js') "v${version}: the explosion-actor step must follow the grenade factory's step."
+        Require ($boom -lt [array]::IndexOf($targets, 'mod/restore-local-navigation.js')) "v${version}: the explosion-actor step must come before the leave handler's step."
+        Require ($later[$boom] -ceq ("S`t0`t$explosions`t" + '"installed":true')) "v${version}: unexpected explosion-actor step: $($later[$boom])"
+        $loud = [array]::IndexOf($targets, $sounds)
+        Require ($loud -gt 0 -and $targets[$loud - 1] -eq 'mod/restore-local-screen-effects.js') "v${version}: the world-sounds step must follow the screen effects' step."
+        Require ($loud -lt [array]::IndexOf($targets, 'mod/restore-local-navigation.js')) "v${version}: the world-sounds step must come before the leave handler's step."
+        Require ($later[$loud] -ceq ("S`t0`t$sounds`t" + '"installed":true')) "v${version}: unexpected world-sounds step: $($later[$loud])"
+        $after = [array]::IndexOf($targets, $moreSounds)
+        Require ($after -gt 0 -and $targets[$after - 1] -eq $sounds) "v${version}: the more-sounds step must follow the world-sounds step."
+        Require ($after -lt [array]::IndexOf($targets, 'mod/restore-local-navigation.js')) "v${version}: the more-sounds step must come before the leave handler's step."
+        Require ($later[$after] -ceq ("S`t0`t$moreSounds`t" + '"installed":true')) "v${version}: unexpected more-sounds step: $($later[$after])"
+        Require ($later.Count -eq $base.Count + 4) "v${version}: unexpected number of steps: $($later.Count)"
+    }
 }
 # The leave handler removes what that step installs.
 $navigation = Get-Content -LiteralPath (Join-Path $root 'mod/restore-local-navigation.js') -Raw
 Require ($navigation.Contains('if(global.localDamageFeedback){global.localDamageFeedback.dispose();global.localDamageFeedback=null;}')) 'The leave handler does not remove the damage feedback adapter.'
+Require ($navigation.Contains('if(global.localExplosionActors){global.localExplosionActors.dispose();global.localExplosionActors=null;}')) 'The leave handler does not remove the explosion-actor adapter.'
+Require ($navigation.Contains('if(global.localWorldSounds){global.localWorldSounds.dispose();global.localWorldSounds=null;}')) 'The leave handler does not remove the world-sounds adapter.'
+Require ($navigation.Contains('if(global.localMoreSounds){global.localMoreSounds.dispose();global.localMoreSounds=null;}')) 'The leave handler does not remove the more-sounds adapter.'
 # The launcher passes the selected build's version to the list.
 Require ($launcher.Contains("Write-RangeSetupManifest (Join-Path `$runtime 'range-setup-manifest.txt') ([int]`$selectedBuild.version)")) 'The launcher does not pass the build version to the setup list.'
-Write-Output "PASS: $summary without a version and for v51 to v58; from v59 $laterSummary; bridge limits, script presence, returned keys, parity with the step-by-step path, removal on leaving. No game launched."
+Write-Output "PASS: $summary without a version and for v51 to v58; v59 one step more (damage feedback); from v60 $laterSummary; bridge limits, script presence, returned keys, parity with the step-by-step path, removal on leaving. No game launched."

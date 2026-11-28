@@ -10,7 +10,8 @@
 // those are read from the adapter's counters in a live run.
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
-const adapter=fs.readFileSync(path.join(root,'mod/restore-local-damage-feedback.js'),'utf8');
+// DAMAGE_FEEDBACK_SOURCE (a path from the project root) lets tools/test-damage-feedback-v4.cjs run these checks on the candidate copy.
+const adapter=fs.readFileSync(path.join(root,process.env.DAMAGE_FEEDBACK_SOURCE||'mod/restore-local-damage-feedback.js'),'utf8');
 const modulePath=path.join(root,'runtime/ArmorExecution.original.js');
 const originalModule=fs.existsSync(modulePath)?fs.readFileSync(modulePath,'utf8'):null;
 // Values made inside the stand-in's script context carry that context's prototypes.

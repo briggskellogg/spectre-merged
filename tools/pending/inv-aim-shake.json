@@ -1,0 +1,76 @@
+{
+ "answer": "Proven: GetADSFrac (image+0x32e1f10) returns x^3 + w*(1-(1-x)^3-x^3) from the view-state component, x at +0x1b4, w at +0x1b8. Both are written once per rendered frame by the component's Interpolate (image+0x34557f0), driven by the manager's presentation phase with the engine frame delta and the simulation frame number. x is always read from the presentation copy (holder+0x38), never the holder. w is direction-sensitive: a frame where x is below the previous frame pulls it toward the aim-out curve. Proven from the recording: the formula fits every frame to 0.0002 except the first rendered frame after each step, where x does not advance and w is knocked back. Inferred: that per-step knock, one rendered frame long, is the drop-back and the frame-time dependence. Not established: why the copy does not rise on that frame, and what an original predicting client had there. The bridge's hooks are not doubled.",
+ "findings": [
+  {
+   "title": "GetADSFrac is a two-input ease on the view-state component",
+   "detail": "Pawn thunk 0x36c75a0 calls 0x32e1f10, which returns x^3 + w*(1-(1-x)^3-x^3) with x = component+0x1b4 and w = component+0x1b8 (component = pawn+0x520). 0x3458120 is an identical copy used by camera and mesh code. The thunk-to-name mapping is by elimination; the recording fit supports it.",
+   "evidence": "image+0x32e1f3e: movss xmm1,[rdi+0x1b4] ... mulss xmm0,[rdi+0x1b8]; addss xmm0,xmm3. Inverting logs/feel-ver59-aim-toggle with this formula leaves residual 0.0000-0.0002 on non-first frames.",
+   "confidence": "proven"
+  },
+  {
+   "title": "The value is written each rendered frame from the presentation copy only",
+   "detail": "Component fixed-tick table 0x76b3d30 slot +0x40 is 0x34557f0 (Interpolate). It sets x = [[holder+0x38]+0x118]+8 with no test of holder+0x31, +0x32 or group+0xb9. The getters 0x34580a0 and 0x345c880, and the sibling slot +0x30 routine 0x3454df0, do test those flags and return the holder here (authority 1).",
+   "evidence": "0x3455b34 mov rax,[rbx+0x30]; mov rdi,[rax+0x38]; call 0x381d610; 0x3455b70 mov rax,[rdi+0x118]; movss xmm6,[rax+8]; 0x3455ba8 movss [rbx+0xfc],xmm6. Log: 'holder authority(+0x31)=1 local(+0x32)=0 group(+0xb8,+0xb9)=1,0'.",
+   "confidence": "proven"
+  },
+  {
+   "title": "The blend weight w is a direction detector driven by frame delta",
+   "detail": "Helper 0x309c0b0: w += (target-w)*(1-exp(-ln10*dt/time)), dt = Interpolate's frame delta. x above the previous frame: target 1, time (1-x)*0.15 s. x below: target 0, time x*0.15 s. x equal: unchanged. At x = 0 or 1: time 0.0333 s. A single non-rising frame during aim-in pulls the output back.",
+   "evidence": "0x3455bed comiss xmm6,xmm8; jbe/jae branches; call 0x309c0b0 at 0x3455c23. Constants read from image: 0x7d75940 = 2.3025851, 0x7d75184 = 0.15, 0x7d74ff4 = 0.0333333.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Clock: the forced presentation phase uses simulation frame, remaining time and raw frame delta",
+   "detail": "Manager tick phase 6 is skipped on authority at 0x2272744; the bridge's tick copy removes that jump. For groups with +0xb8 or +0xb9 set it passes frame = manager+0x1e0, remaining = manager+0x1d8 and the raw delta; otherwise the dilated clock from 0x2281600 (manager+0x204, +0x218). The bridge sets +0xb8 = 1, +0xb9 = 0 on all groups.",
+   "evidence": "0x2272994 cmp byte [rdi+0xb8],0; 0x2272a18..0x2272a8b call 0x2261d80. tools/NativeCopyMetadata.h:437 LocalTickGates[]={0x176e,0x1eb4}. tools/LocalRangeBridge.cpp:367-368 and 677-678.",
+   "confidence": "proven"
+  },
+  {
+   "title": "History lookup has a once-per-step snap path",
+   "detail": "0x22a4f40 picks 'to' = oldest history entry with number >= requested frame and 'from' = newest entry below it. With no such pair it applies the newest entry at weight 1.0, and only when its number differs from holder+0x1a50, so once per simulation frame. I did not read how the weight is formed on the two-entry path.",
+   "evidence": "0x22a5020-0x22a5049 entry search; 0x22a895a mov r14,[rax+rcx*8-8]; 0x22a898a mov qword [rcx+8],0x3f800000; 0x22a8997 cmp [r12+0x1a50],r9d; je 0x22a9874.",
+   "confidence": "proven"
+  },
+  {
+   "title": "The fault sits on the first rendered frame after each step",
+   "detail": "On that frame the formula cannot be met by one Interpolate call with a full frame delta. The recorded value matches x not advanced and w multiplied by about 0.90-0.93. Recovered x per frame within a step at 240: +0, +0.5, +0.25, +0.25 steps, about one step behind live progress. Recovered x values are approximate.",
+   "evidence": "invert.py on feel-ver59-aim-toggle: residual 0.013-0.019 on first frames (0.014-0.041 at 144), 0.0000-0.0002 elsewhere. Example at=810: x 0.406, w 0.531 -> 0.478 needed for adsFrac 0.413.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Reading of the measured pattern",
+   "detail": "One knock on w per step, lasting one rendered frame, then recovery plus a double advance of x: this gives forward-forward-forward-back, a start-of-step lag that grows with frame time, and no drop at about 1,160 a second. I did not reproduce the lag figures quantitatively. The uncapped file holds about four rows per step, so it could not be inverted.",
+   "evidence": "Decay per first frame = exp(-ln10*dt/(0.15*x)) from 0x309c0b0; logs/feel-ver57b-aim-fps0 rows are 4 ms apart at the same 'frame' value.",
+   "confidence": "likely"
+  },
+  {
+   "title": "Why the copy does not rise on that frame is not established",
+   "detail": "Three candidates fit: the snap path at 0x22a895a, a missing history entry for the new frame number, or a second Interpolate call in frames that run a step. The bridge log shows 257 entries retained, which suggests an entry for the current frame exists, but that was read at timer time, not inside the tick.",
+   "evidence": "logs/range-bridge.log: 'Local history recycled=1316 maxRetained=257 frame=3825'. No mid-transition 'View state' line exists in the log.",
+   "confidence": "possible"
+  },
+  {
+   "title": "What the original predicting client had is not found",
+   "detail": "Natively group+0xb8 mirrors the history holder's +0x220f, so +0xb8 = 1 matches a predicting client. There the state holder would be local (+0x32 = 1) and not authority; here it is authority 1, local 0. Whether a local holder has a copy at +0x38, and what feeds it, was not found.",
+   "evidence": "0x22a2e35 mov byte [rax+0xb8],r12b after cmp [r14+0x220f]; 0x22a994a mov byte [rax+0xb8],dil. 0x3455b3f je skips the block when holder+0x38 is null.",
+   "confidence": "possible"
+  },
+  {
+   "title": "Bridge hooks are not doubled",
+   "detail": "Only the verified tick copy is installed in recent sessions. The older collectLocalInput hook, which would run input phase 2 a second time, is not installed. The frame limiter byte only changes how many rendered frames fall inside a step.",
+   "evidence": "logs/range-bridge.log has 'Local original-function copies installed states=92' and no recent 'Installed local input phase' line; LocalRangeBridge.cpp:547 and 586 are alternative branches.",
+   "confidence": "likely"
+  }
+ ],
+ "measure_next": [
+  "Per rendered frame during aim-in at 240: component (pawn+0x520) +0x1b4, +0x1b8, +0x1bc as floats.",
+  "Same frames: holder = [component+0xe8]; log holder+0x31, +0x32, pointer holder+0x38, and floats [[holder+0x118]+8] and [[copy+0x118]+8].",
+  "Same frames: manager +0x1e0 (frame), +0x1d8 (remaining), +0x1cc, +0x204, +0x218, +0x248, and the delta passed to the tick.",
+  "Same frames: history holder = [group+0x128] where group = [[holder+0x78]+0x158]; log +0xcc, +0xd0, float at +0xe0, +0x1a4c, +0x1a50, +0x1e8, and the frame number of the newest entry ([[+0x1e0]+8*(count-1)] first dword).",
+  "Count calls of image+0x34557f0 per engine frame for the local pawn's component, with its xmm1 (delta) and stack frame argument, to see whether step frames call it twice.",
+  "Record whether image+0x22a4f40 leaves through 0x22a895a (snap) or the two-entry path on the first frame after each step.",
+  "On the same run log [[holder+0x148]+8] (accumulator) and whether x read at 0x3455b90 is below the previous x on first-after-step frames."
+ ],
+ "smallest_fix": "Not established. The producer is known (image+0x34557f0 reading the copy, with the direction-sensitive weight), but two things are missing: why the copy's value fails to rise on the first rendered frame after each step, and whether an original client predicting its own player has a copy at holder+0x38 or feeds component+0x1b4 from the live holder (as the flag-testing routine 0x3454df0 does). The per-frame log in measure_next decides both. No flag change is proposed until then.",
+ "report_file": "C:\\Users\\FLP02\\AppData\\Local\\Temp\\claude\\eaf2278394e6d9d9\\7a7ce3dc-e4a5-47d3-bf39-a703a4c0dd28\\scratchpad\\inv-aim\\NOTES-aim-presentation.md"
+}

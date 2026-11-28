@@ -1,0 +1,102 @@
+{
+ "answer": "Proven from files: the client script still contains the complete game-mode classes (match, shooting range, defusal, deathmatch) and treats standalone as server and client at once (IS_SERVER is true for net mode 0). Only 25 script functions are stripped, against 85 intact authority-gated branches and over 300 intact game-mode methods. The senders of the kill, death and damage gameplay events are not in the script at all; only listeners are, and their payload contract is readable. The reflected entries for the death broadcast, kill notification, damage bookkeeping and ability grant are in the image, but they are thunks into virtual calls, so the bodies are unverified. Inferred: the kill count is advanced by native scoring code that never runs locally. Not found: why abilities do nothing; no file records a measurement. The two census tools were not run because they write inside the project; their saved outputs were read.",
+ "findings": [
+  {
+   "title": "Standalone counts as server in the script",
+   "detail": "The script sets its server flag for net mode 0, so intact server branches gated on IS_SERVER or HasAuthority already pass locally. Only 20 IS_SERVER uses remain against 262 IS_CLIENT, which suggests most server branches were removed at build time (inference).",
+   "evidence": "Bundle 7981-7983: `exports.IS_SERVER = (netMode === 0 || netMode === 2 || netMode === 1);` `exports.IS_STANDALONE = (netMode === 0);`. grep -c: Entry_1.IS_SERVER 20, Entry_1.IS_CLIENT 262.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Game mode classes are intact in the client script",
+   "detail": "JS_MatchGameMode has 143 methods (17 empty), JS_ShootingRangeGameMode 15 (0 empty), JS_DefusalGameMode 26 (1 empty), JS_MatchGameState 121 (6 empty). Round machine, respawn, combat initialisation, ability reset, elimination check and ReceiveKilled are all present. Whether native code calls them locally is not measured.",
+   "evidence": "Module headers at bundle lines 49631, 51772, 49019, 46791, 7466. ReceiveKilled 50954-50972, respawnPlayer 50381, initializePlayerForCombat 50577, resetPlayerAbilities 50850, checkForEliminationWin 50900. Method counts from my own bounded scan.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Intact against stripped: 85 authority branches against 25 stripped functions",
+   "detail": "HasAuthority() appears 85 times in 25 modules (bomb zone 18, player state 11, CloneBot 9). The saved census lists 25 stripped functions: 21 empty Server* endpoints, 2 rejected, 2 asserted. That 25 is a floor; code removed from inside a function leaves no trace.",
+   "evidence": "runtime/offline-restoration/script-stub-census.json: `'total': 25, 'byKind': {'empty': 21, 'rejected': 2, 'asserted': 2}`. grep -c 'HasAuthority()' = 85. Census tools not run (they write into the project).",
+   "confidence": "proven"
+  },
+  {
+   "title": "Kill, death and damage gameplay events have no sender in the script",
+   "detail": "PlayerKilled.Killer/.Assister, Died, PlayerDamaged.Attacker/.Victim are only listened for. The server sent them natively. The script's own delivery pattern exists and can be reused: K2_HandleGameplayEvent on the player state's ability system.",
+   "evidence": "Mentions only at 17195-17206, 18402-18404, 32664, 46306, 81755, 204581-204583 (all listeners). `SendGameplayEventToActor(` 0 hits. Delivery pattern at 80757-80761: `AbilitySystem.K2_HandleGameplayEvent(EventPayload.EventTag, EventPayload)`.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Combat report payload contract is readable",
+   "detail": "The damage listener reads Target and Instigator as avatar states, the location from InstigatorTags, the weapon tag, and EventMagnitude as the amount. A stand-in sender has a sourced specification; the damage-feedback stand-in already observes all of these values.",
+   "evidence": "Bundle 17222-17256 HandlePlayerDealtDamage: `ASpectreAvatarState.Cast(Payload.Target)`, `TEMP_HasTag(Payload.InstigatorTags, 'Effect.Damage.Head')`, `damageEvent.value += Payload.EventMagnitude`. HandleDeath 17317.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Kill count has no script writer",
+   "detail": "NumKillsThisRound is read in ten places and written in none. The game mode's ProcessKillScore only calls the native parent. The counter is therefore advanced natively, most likely in native kill scoring that does not run locally (inference).",
+   "evidence": "grep for assignments or ++ on NumKillsThisRound: 0. Bundle 50977-50978: `ProcessKillScore(...) { super.ProcessKillScore(...); }`. Reads at 39100, 47885, 81016, 81809, 101250.",
+   "confidence": "likely"
+  },
+  {
+   "title": "BP_HandleKill body is gone; only its receivers remain",
+   "detail": "The player state's kill handler is an assert. What it called can only be guessed from intact neighbours: BP_InformAboutKill, AnnounceKillstreaks (reads the kill count, broadcasts the streak), HUD ShowKillEvent. No source states what the body did.",
+   "evidence": "Bundle 80829-80833: `BP_HandleKill(Victim, VictimAvatarState, Points) { { (0, Assert_1.assert)(false); } }`. AnnounceKillstreaks 81015-81018; ShowKillEvent 101237-101256.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Native death, kill and damage entries exist but are thunks",
+   "detail": "The reflected entries are in the image, but each unpacks parameters and ends in a virtual call, so the implementation bodies are not verified to be in the image. The table has no rows for game mode, game state or the ability system component.",
+   "evidence": "native-symbols.tsv: NetMulticastBroadcastDeath 36dc100 parms d8; NetMulticastBroadcastAvatarDeath 3549b30; NetMulticastHandleGameplayEvents 36d7c40; AddOutgoingDamage 354d790. image-dis fn 36dcb30: `call qword ptr [rax + 0x820]`; fn 36d7c40: `call qword ptr [rax + 0x790]`.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Ability-related native entries and stripped endpoints",
+   "detail": "The controller has ServerRequestGiveAbility, ServerDumpAbilityState and SetAbilityInputAllowed. Two ability endpoints are stripped in script: ServerExecuteAtLocation and ServerCancelSkySmokeAbility. The game mode enables ability input at round start and combat start. Why abilities do nothing is not found in any file.",
+   "evidence": "native-symbols.tsv: ServerRequestGiveAbility 36a6950 parms 10; ServerDumpAbilityState 36a2aa0. Census lines 79397, 79382. Bundle 50499 and 50603: `SetAbilityInputAllowed(true, 'RuleSetBlockAbility')`. `GiveAbilit` 0 script hits.",
+   "confidence": "proven"
+  },
+  {
+   "title": "A client-only branch is now blocked by having authority",
+   "detail": "The took-damage sound and controller vibration run only when the player state lacks authority. In standalone the local player has authority, so this never runs. This is a gate to cross, not a missing sender.",
+   "evidence": "Bundle 81755-81757: `if (EventTag.equals(...PlayerDamaged.Victim)) { if (!playerState.HasAuthority()) { HandlePlayerTookDamageSounds(playerState, Payload);`",
+   "confidence": "proven"
+  },
+  {
+   "title": "Shooting range game mode sets unlimited health and armour tags",
+   "detail": "On match start the range game mode adds unlimited health and armour cheat tags to every avatar of every player state, and gives max money and infinite ammo. Whether the dummy's avatar is covered is not measured; earlier logs show the dummy reaching zero health.",
+   "evidence": "Bundle 51820-51824 K2_OnHandleMatchHasStarted; 51866: `SpectreAS.addGameplayTag(GameplayTags_1.GameplayTags.Cheat.UnlimitedHealth);`. 51804-51805: bCanRecycleExistingAvatars true, bShouldDestroyAndTearOffPawnsOnDeath false.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Three-character pieces: spawning intact, placement endpoints stripped",
+   "detail": "SpawnAvatarsForPlayer exists in deathmatch and range game modes (range caps AI controllers at one). Bot spawning ability and CloneBot are intact. The second-body placement endpoints ServerSetAvatarPawnLocation and ServerSetAvatarPawnRotate are empty; their validation neighbours remain.",
+   "evidence": "Bundle 7680, 51880-51885; GA_SpawnBot 17847 (`BotSpawner.ControllerToSpawn`), CloneBot 38220; census lines 80865, 80885; canPawnBePlaced 80856; GetNextUncontrolledAvatar entry 36d6c60.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Stand-ins: original receivers, project-written triggers",
+   "detail": "Buying, puck and grenades rebuild a missing factory around original logic. Sponsors, input preferences and swap queue reconnect original functions. Dummy lifecycle and damage feedback call original handlers from a project-written trigger. setup-squad, local-combat, local-controls, local-armory, squad-pucks and squad-labels are project-written and outside the range setup.",
+   "evidence": "Headers: restore-local-puck.js `Reconstructs the missing standard-puck actor factory`; restore-local-dummy-lifecycle.js `dummy.OnDeathBP()` and `nativeDeathPresentationVerified:false`; local-combat.js `resolve a map collision trace with the original damage table`. tools/range-setup-manifest.ps1 step list.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Ranked next steps",
+   "detail": "1 Abilities: measure first, nothing to write yet. 2 Death: find whether ReceiveKilled or OnPawnDeath fires; the native death broadcast needs its 0xd8-byte layout. 3 Kill feed and report: write one sender of five gameplay events from the existing observation point; smallest and best sourced. 4 Three bodies: try the game mode's own SpawnAvatarsForPlayer.",
+   "evidence": "Pieces cited above: 50577, 50954, 36dc100, 17222, 80757-80761, 51880. Full list with pieces to write in the notes file, section 5.",
+   "confidence": "likely"
+  }
+ ],
+ "measure_next": [
+  "On ability key press: read item.GetPrimaryAbilityInstance() on the equipped ability item, the controller's ability-input-allowed state, and gameState.RoundState.",
+  "Wrap gameMode.ReceiveKilled and gameMode.ProcessKillScore (counting only) and kill the dummy: does either fire.",
+  "Wrap playerState.BP_HandleKill and OnPawnDeath (counting only) on local and dummy player states during a kill.",
+  "Read killer playerState.NumKillsThisRound before and after a kill, and whether a script assignment to it sticks.",
+  "Bind playerState.EventReceived on the local player state and log every EventTag.TagName during hits and a kill.",
+  "Read whether the dummy's avatar has the tag Cheat.UnlimitedHealth and whether gameState.getPlayerStates() includes the dummy's player state.",
+  "Read gameState.GetMaxAvatarsPerPlayer(), gameMode.InitialAvatarsPerPlayer, and playerState.GetAvatarStates().length.",
+  "Call ps.K2_GetAbilitySystemComponent().K2_HandleGameplayEvent with PlayerDamaged.Attacker once and read the combat report ability's combatReportMap size.",
+  "Dump the bodies behind virtual slots 0x820 (ClientInformAboutKill) and 0x790 (NetMulticastHandleGameplayEvents) with the dumpcode diagnostic."
+ ],
+ "smallest_fix": "No single cause is established. Best-sourced small step: extend the existing observation point in mod/restore-local-damage-feedback.js to deliver GameplayEvent.PlayerDamaged.Attacker and Died to the local player state through K2_HandleGameplayEvent, filling Target, Instigator, InstigatorTags and EventMagnitude as bundle 17222-17256 reads them. Still missing: who advances NumKillsThisRound, whether ReceiveKilled or OnPawnDeath fire locally, the layout of the death broadcast's parameters, and any measurement of why abilities fail.",
+ "report_file": "C:\\Users\\FLP02\\AppData\\Local\\Temp\\claude\\eaf2278394e6d9d9\\7a7ce3dc-e4a5-47d3-bf39-a703a4c0dd28\\scratchpad\\inv-server\\INVENTORY.md"
+}

@@ -1,0 +1,112 @@
+{
+ "answer": "Cause found in code and supported by the saved recording, not yet measured live. The history lookup is not at fault: the frame number is raised before the step, the new entry is appended in phase 5, and phase 6 then interpolates entry N to N+1 by remaining/step. What is stale is the \"previous x\" field. The component's step-start routine (image+0x3454df0, slot +0x30, phase 3) stores the holder's own progress into component+0x1b4 when holder+0x31 is set; Interpolate then compares the lagging copy against it and pulls w the wrong way for one frame. Re-solving feel-ver59-aim-toggle with that reading drops the step-frame residual from 0.0127 to 0.0004 and x advances about 0.25 step on every frame. Drafted: aimtrace.h (reads plus optional call counting), a harness built with the bridge's compiler, and read-aim-trace.py with tests; all pass offline. Undecided: what pawn+0xc10 is on an owning client, and the exact stored value.",
+ "files": [
+  {
+   "path": "C:\\Users\\FLP02\\AppData\\Local\\Temp\\claude\\eaf2278394e6d9d9\\7a7ce3dc-e4a5-47d3-bf39-a703a4c0dd28\\scratchpad\\draft-aim\\aimtrace.h",
+   "purpose": "Draft bridge diagnostic `aimtrace [frames] [calls]`: one row per rendered frame into logs/aim-trace.tsv. Part A reads only. Part B (word `calls`) swaps the traced component's interface-table pointer (instance data, not game code) to count and observe slot +0x30 and +0x40.",
+   "checked": "Compiled with the project's zig cc (-x c++ -O2 -fms-extensions -fno-exceptions -Wall, caches in scratch), no warnings; harness run: 'all checks passed', exit 0 (harness-output.txt). Not built into the bridge, not run in the game."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\AppData\\Local\\Temp\\claude\\eaf2278394e6d9d9\\7a7ce3dc-e4a5-47d3-bf39-a703a4c0dd28\\scratchpad\\draft-aim\\test-aimtrace.cpp",
+   "purpose": "Offline harness: fake manager, pawn, component, holder, copy, history; two tiny routines at the game's RVAs in a reserved range; checks rows, argument pass-through, restore, refusal, fault bit.",
+   "checked": "Built and run: exit 0, 'all checks passed'. First version (reads directly inside __try) crashed with exit 139 on the unreadable-address case."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\AppData\\Local\\Temp\\claude\\eaf2278394e6d9d9\\7a7ce3dc-e4a5-47d3-bf39-a703a4c0dd28\\scratchpad\\draft-aim\\read-aim-trace.py",
+   "purpose": "Reader: per simulation step the per-frame advance of x, flags NO-ADVANCE / BACKWARD / W-KNOCK / NO-ENTRY / COPY!=X, replays the w rule under 'previous-x' and 'step-start' readings and states which reproduces the recorded w.",
+   "checked": "test-read-aim-trace.py: 'Ran 7 tests ... OK' (reader-test-output.txt); also read the TSV the C++ harness wrote."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\AppData\\Local\\Temp\\claude\\eaf2278394e6d9d9\\7a7ce3dc-e4a5-47d3-bf39-a703a4c0dd28\\scratchpad\\draft-aim\\test-read-aim-trace.py",
+   "purpose": "unittest for the reader: synthetic knock, sound and stalled traces (with and without call counting), plus the harness file.",
+   "checked": "Run with Python 3.12: 7 tests OK, exit 0."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\AppData\\Local\\Temp\\claude\\eaf2278394e6d9d9\\7a7ce3dc-e4a5-47d3-bf39-a703a4c0dd28\\scratchpad\\draft-aim\\invert-hyp.py",
+   "purpose": "File-only re-inversion of the saved recording under the two readings of the comparison value; output saved in recording-check-output.txt beside it.",
+   "checked": "Run on logs/feel-ver59-aim-toggle: step frames n=111 residual mean 0.0127 (previous-x) against 0.0004 (holder progress on step frames)."
+  },
+  {
+   "path": "C:\\Users\\FLP02\\AppData\\Local\\Temp\\claude\\eaf2278394e6d9d9\\7a7ce3dc-e4a5-47d3-bf39-a703a4c0dd28\\scratchpad\\draft-aim\\aim-cause-details.txt",
+   "purpose": "Details with addresses: order of operations in the tick, the lookup's weight, the two writers of component+0x1b4, the recording check, what is undecided, the candidate change. Listings (tick.asm, group.asm, objloops.asm, append.asm, lookup-*.asm, comp.asm) and scan-writers.py are beside it.",
+   "checked": "Each statement taken from the listings in the same folder; not independently reviewed."
+  }
+ ],
+ "findings": [
+  {
+   "title": "Order inside one engine frame",
+   "detail": "Accumulate; phase 2; then per step: accumulator minus step, frame number +1 (before simulating), phase 3 (slot +0x30), phase 4 (slot +0x38), phase 5 (slot +0x48 and history append with the new number); after the loop phase 6 (lookup, then slot +0x40). So on the first rendered frame after a step, phase 6 already has the new frame number, a small remaining and the new entry. The delta phase 6 passes is the tick's own measurement (manager+0x2a8), not the argument.",
+   "evidence": "tick.asm: 227214c-2272154 inc [rbx+0x1e0]; 22721d5 phase byte 3, call 0x2261d10; 22722cd 4, 0x2277840; 2272428 5, 0x2261ff0 -> 0x22a2ee0 (group.asm 226208d); 227276b phase 6; 2270b70-85 xmm12 -> [rbx+0x2a8]. objloops.asm: slots +0x30/+0x38/+0x48/+0x40.",
+   "confidence": "proven"
+  },
+  {
+   "title": "The history lookup is not stale on that frame",
+   "detail": "0x22a4f40 picks to = oldest entry numbered >= requested and from = newest below it; the weight is the percent argument (remaining/step) unless the two entries are more than one frame apart. With requested N+1 and entries N, N+1 it returns lerp(N, N+1, percent), ahead of the previous frame. One branch (history+0x20d0 below from's number, to 0x22a7cf5, applies without interpolating) was not read through.",
+   "evidence": "lookup-head.asm 22a5020-22a505a (entry walk); lookup-body.asm 22a5b12-22a5b7c (weight: percent, or (requested-from-1+percent)/gap when gap>1); 22a5613 jl 0x22a7cf5 unread. Append gating: append.asm 22a2ef0-22a30ab.",
+   "confidence": "likely"
+  },
+  {
+   "title": "The stale input is the 'previous x' field, overwritten once per step",
+   "detail": "component+0x1b4 has two writers: Interpolate (0x34557f0), which first reads it as the previous value, and the step-start routine 0x3454df0 (slot +0x30, phase 3). The latter stores the holder's own progress when holder+0x31 is set. Standalone holders are authority 1, local 0, so every step replaces the presented x with the holder's value, about a step ahead; the next Interpolate sees x 'going down' in an aim-in (up in an aim-out) and moves w toward the opposite curve for a whole frame.",
+   "evidence": "image-dis: 3454e55 cmp byte [rax+0x31],0; 3454e59 jne 0x3454ea9; 3454eac-3454eb8 movss [rdi+0xfc]. comp.asm 3455b98 movss xmm8,[rbx+0xfc] ... 3455bed comiss xmm6,xmm8. scan-writers-output.txt: stores to +0xfc only at 0x3454eb8 and 0x3455ba8 (unprefixed movss forms). range-bridge.log: 'holder authority(+0x31)=1 local(+0x32)=0'.",
+   "confidence": "proven"
+  },
+  {
+   "title": "The saved recording fits this and contradicts a stalled x",
+   "detail": "Re-solving adsFrac for x in feel-ver59-aim-toggle (240 a second): with the comparison value taken as the holder's progress on step frames, the residual on the 111 step frames falls from mean 0.0127 to 0.0004 and x advances 0.18 to 0.28 step on every frame, step frames included. The earlier '+0, +0.5' pattern was an artefact of assuming the previous x. Any stored value beyond x gives the same w, so the exact stored number is not shown; a few larger residuals (max 0.0168) were not examined.",
+   "evidence": "recording-check-output.txt: 'mode prev: step frames n=111 residual mean=0.0127 max=0.0300'; 'mode live: step frames n=111 residual mean=0.0004 max=0.0168 | other frames ... max=0.0011'. Rows at=777..872 show x advance 0.22-0.28 on STEP rows in mode live.",
+   "confidence": "likely"
+  },
+  {
+   "title": "What differs on a real client, and what is undecided",
+   "detail": "0x3454df0 returns without writing when the holder at pawn+0xc10 has +0x32 (local) set; for a body that is neither local nor authority it stores the copy's value, which is what Interpolate last wrote. Either way a client never puts a value ahead of the copy into that field. Also, without authority phases 2 and 6 run natively. Undecided: which holder pawn+0xc10 is and its flag on an owning client; whether a local holder has a copy at +0x38; who advances the holder's progress every rendered frame.",
+   "evidence": "image-dis: 3454e35 mov rax,[rbx+0xc10]; 3454e41 cmp byte [rax+0x32],0; 3454e45 jne 0x3454ed0; 3454e79 mov rbx,[rax+0x38] (copy path). tick.asm 2271ffe and 2272744 authority jumps. No file names pawn+0xc10 (grep of tools found none).",
+   "confidence": "likely"
+  },
+  {
+   "title": "Candidate smallest change (not built, not tried)",
+   "detail": "Give view-state components a slot +0x30 that is a verified copy of 0x3454df0 with the two-byte jump at function offset 0x69 (0x3454e59, bytes 75 4e: 'authority, use the holder') removed. The routine then takes the copy path as it does on a client, so the comparison is against the previous rendered frame again. No constant changes. LocalNativeCopy.h only removes six-byte 0f 85/0f 84 gates today, so its gate check needs extending. Confirm with the trace first.",
+   "evidence": "Bytes at 0x3454e3c: 4885c0740a807832000f8585000000488b473080783200755480783100754e48. tools/LocalNativeCopy.h lines 91-97: 'original[off]!=0x0f||original[off+1]!=...0x85' then memset(code+off,0x90,6). Function ends 0x3454eda (ret).",
+   "confidence": "possible"
+  },
+  {
+   "title": "Where the sampling call goes in the bridge",
+   "detail": "The per-rendered-frame point is localManagerTickRecorded(manager, delta, tickType, tickFunction), tools/LocalRangeBridge.cpp lines 215-218, installed in nativeLocalTable[110]. aimTraceSample(manager, delta, tickType) goes after the tick-copy call there. The manager is the `manager` argument (equal to nativeLocalManager). The controlled pawn is the local `pawn` in command() (invoke(f.pc,f.getPawn,&pawn,8)), handed over by startAimTrace(pawn, ...) inside the diagnostics block beside ':aimstate' (line 646), which already requires pawn, local and nativeLocalManager==f.manager.",
+   "evidence": "LocalRangeBridge.cpp 215-218 (blackBoxFrame; localTickCopy.rawAddress() call); 228 nativeLocalTable[110]=localManagerTickRecorded; 485 `const bool diagnostic=strstr(text,\":symbols\")||...`; 631 `if(diagnostic&&pawn&&local&&nativeLocalManager==f.manager)`; 646 `:aimstate` -> logViewState.",
+   "confidence": "proven"
+  },
+  {
+   "title": "Guarded reads may not be guarded with the bridge's compiler",
+   "detail": "In the harness, built with the same compiler and flags as the bridge, a read of an unreadable address written directly inside __try ended the process. After moving the reads into noinline functions and guarding the call, the same case set the fault bit. aimtrace.h uses the second form throughout. One harness and one build; whether the bridge's and LocalDiagnostics.h's existing direct reads inside __try are caught was not examined.",
+   "evidence": "First run: 'Segmentation fault ... exit=139' at the case aimTraceSample(base+0x1000,...) with reads inside __try. After restructuring: harness-output.txt ends 'all checks passed', exit 0. Flags: zig cc -x c++ -O2 -fms-extensions -fno-exceptions (as tools/build-recovery.ps1 line 11).",
+   "confidence": "likely"
+  }
+ ],
+ "risks": [
+  "Part B (`calls`) replaces the traced component's interface-table pointer at component+0xb8 for the length of the trace; if anything in the game compares that pointer with image+0x76b3d30 it will see a difference. Part A alone has no such effect.",
+  "If the bridge is unloaded or the range is left while a `calls` trace is running and aimTraceAbort() is not wired into removeNativeLocal(), the component keeps pointing at a table inside the DLL.",
+  "The table copy takes 40 slots after image+0x76b3d30 and one before; the real length of that table is not established. Extra slots are copied unchanged, so calls through them behave as before.",
+  "The wrapper signatures (slot +0x30: interface, frame, flag; slot +0x40: interface, delta, remaining, percent, frame on the stack) were read from the call sites 0x2261d37, 0x22777c3, 0x2261dca, 0x2277c9c, 0x2277ddb and checked only against stand-in routines in the harness, never against the game.",
+  "The trace file is written from inside the tick on the frame after the last row (one hitch at the end of the capture; recorded rows are not affected).",
+  "The row is taken after the whole tick, so without `calls` the value the step-start routine stored is inferred (previous row's holder progress), not measured. A frame with two or more simulation steps is counted but only the last stored value is kept.",
+  "holder+0x78 is taken to be the history holder (its +0x158 is the group in 0x3454e64 and 0x22a2f14); the column groupOwnsHistory says whether group+0x128 points back to it. If it is 0, the history columns describe the wrong object.",
+  "The cause rests on code plus a fit to one saved recording at 240 a second; the 144 and uncapped recordings were not re-checked, and aim-out rows were only covered by the all-rows statistic.",
+  "scan-writers.py looks for unprefixed movss stores to +0xfc in 0x3450000..0x3460000 only; a store through an extended register or from elsewhere would not be found.",
+  "The reader's verdict uses a tolerance of 0.0005 on replayed w; float rounding in the game is far below that, but frames where x is exactly 0 or 1 are left out of the replay.",
+  "I ran `git status --short` once in the project by mistake; .git/index kept its earlier time (14:34:15), so nothing was written, but it was outside the stated limits.",
+  "The compiler used for the harness was the project's runtime/zig executable with both cache folders redirected to scratch; no file in the project was created or changed."
+ ],
+ "integrate": [
+  "Copy scratch draft-aim\\aimtrace.h to tools\\aimtrace.h (or tools\\LocalAimTrace.h) and add `#include \"aimtrace.h\"` in tools/LocalRangeBridge.cpp directly after liveObject() (line 78), before `#include \"LocalWeaponPresentation.h\"`; it needs only base, root, log() and liveObject().",
+  "In localManagerTickRecorded (LocalRangeBridge.cpp lines 215-218) add `aimTraceSample(manager,delta,tickType);` as the last line, after the call through localTickCopy.rawAddress().",
+  "In removeNativeLocal() (line 128) add `aimTraceAbort();` as the first line.",
+  "Line 485: add `||strstr(text,\":aimtrace\")` to `const bool diagnostic=...` so the diagnostics block runs for the command.",
+  "Beside the `:aimstate` line (646) add: `if(const char* trace=strstr(text,\":aimtrace\")){blackBoxMark(\"diagnostic aimtrace\");startAimTrace(pawn,trace+9);}` (the block sets commandOk=true itself; the log line 'Aim trace started ...' tells whether it started and whether call counting was accepted).",
+  "Add a line for `aimtrace` to the command list at the top of tools/LocalDiagnostics.h, and build a staged candidate bridge the usual way.",
+  "In the unattended session send `aimtrace 2000 calls` (Send-BridgeCommand waits 1.8 s) immediately before the aim-toggle probe at the 240 cap; 2000 frames is about 8.3 s there. Run a second session with `aimtrace 2000` (no `calls`) to confirm the knock is the same without the table swap.",
+  "Afterwards: python read-aim-trace.py <project>\\logs\\aim-trace.tsv (add --limit 40 for a short listing). Expect, if the cause is right: W-KNOCK only on first frames after a step, NO-ADVANCE 0, 'step-start' replay near 0 on step frames, and with `calls` interpolateOldX different from the previous x on step frames only.",
+  "Read gateLocal, gatePresent, copyPresent and groupOwnsHistory in the first rows: they settle what pawn+0xc10's flag is in the standalone and whether the history columns can be trusted.",
+  "Only if the trace confirms it: consider the candidate change in aim-cause-details.txt section 7 as a separate, staged build with its own unattended check; it is not drafted here.",
+  "Optional: rerun the offline checks from scratch draft-aim: test-aimtrace.exe <folder>/ and python test-read-aim-trace.py."
+ ]
+}

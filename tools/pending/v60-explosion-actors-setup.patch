@@ -1,0 +1,82 @@
+--- a/tools/range-setup-manifest.ps1
++++ b/tools/range-setup-manifest.ps1
+@@ -57,7 +57,20 @@
+             [void]$with.Add(@('S','0','mod/restore-local-damage-feedback.js',$installed,(T 'hooked')))
+         }
+     }
+-    return $with.ToArray()
++    if ($BuildVersion -lt 60) { return $with.ToArray() }
++    # From v60: when a projectile whose class names an explosion actor explodes, that
++    # actor is spawned through the game's own spawn function, for every projectile
++    # class and not only the three the grenade factory serves. The script stands in
++    # for the one spawn call the dedicated server made. What the unattended run
++    # with this step showed is written in FIRST-PRINCIPLES.md, seventh session.
++    $more = New-Object System.Collections.ArrayList
++    foreach ($step in $with) {
++        [void]$more.Add($step)
++        if ($step[2] -eq 'mod/restore-local-grenades.js') {
++            [void]$more.Add(@('S','0','mod/restore-local-explosion-actors.js',$installed))
++        }
++    }
++    return $more.ToArray()
+ }
+ 
+ function Write-RangeSetupManifest([string]$Path, [int]$BuildVersion = 0) {
+--- a/mod/restore-local-navigation.js
++++ b/mod/restore-local-navigation.js
+@@ -16,6 +16,7 @@
+   if(global.localGrenadeFactory){global.localGrenadeFactory.dispose();global.localGrenadeFactory=null;}
+   if(global.localSponsors){global.localSponsors.dispose();global.localSponsors=null;}
+   if(global.localDamageFeedback){global.localDamageFeedback.dispose();global.localDamageFeedback=null;}
++  if(global.localExplosionActors){global.localExplosionActors.dispose();global.localExplosionActors=null;}
+   if(global.localBuying){global.debug._ShopEconomy.GiveWeaponToPawn=global.localBuying.originalFactory;global.localBuying=null;}
+   if(global.localPuckFactory){LibDuality.SpawnRedeployDiscForPlayer=global.localPuckFactory.original;global.localPuckFactory=null;}
+  };
+--- a/tools/test-range-setup-manifest.ps1
++++ b/tools/test-range-setup-manifest.ps1
+@@ -73,6 +73,8 @@
+ # From v59 one step is added, directly after the dummy's own step and before the
+ # step that installs the leave handler which removes it again.
+ $feedback = 'mod/restore-local-damage-feedback.js'
++# From v60 a second one: the explosion-actor step, directly after the grenade factory's step.
++$explosions = 'mod/restore-local-explosion-actors.js'
+ foreach ($version in 59, 60) {
+     $later = Read-Manifest $version
+     $laterSummary = Test-Lines $later
+@@ -80,12 +82,23 @@
+     $at = [array]::IndexOf($targets, $feedback)
+     Require ($at -gt 0 -and $targets[$at - 1] -eq 'mod/restore-local-dummy-lifecycle.js') "v${version}: the damage feedback step must follow the dummy's step."
+     Require ($at -lt [array]::IndexOf($targets, 'mod/restore-local-navigation.js')) "v${version}: the damage feedback step must come before the leave handler's step."
+-    Require ((@($later | Where-Object { ($_ -split "`t")[2] -ne $feedback }) -join "`n") -ceq ($base -join "`n")) "v${version}: the list differs from the earlier one by more than the damage feedback step."
++    Require ((@($later | Where-Object { ($_ -split "`t")[2] -notin @($feedback, $explosions) }) -join "`n") -ceq ($base -join "`n")) "v${version}: the list differs from the earlier one by more than the steps added for later builds."
+     Require ($later[$at] -ceq ("S`t0`t$feedback`t" + '"installed":true' + "`t" + '"hooked":true')) "v${version}: unexpected damage feedback step: $($later[$at])"
++    $boom = [array]::IndexOf($targets, $explosions)
++    if ($version -lt 60) {
++        Require ($boom -lt 0) "v${version}: this build passed without the explosion-actor step and must not get it."
++        Require ($later.Count -eq $base.Count + 1) "v${version}: unexpected number of steps: $($later.Count)"
++    } else {
++        Require ($boom -gt 0 -and $targets[$boom - 1] -eq 'mod/restore-local-grenades.js') "v${version}: the explosion-actor step must follow the grenade factory's step."
++        Require ($boom -lt [array]::IndexOf($targets, 'mod/restore-local-navigation.js')) "v${version}: the explosion-actor step must come before the leave handler's step."
++        Require ($later[$boom] -ceq ("S`t0`t$explosions`t" + '"installed":true')) "v${version}: unexpected explosion-actor step: $($later[$boom])"
++        Require ($later.Count -eq $base.Count + 2) "v${version}: unexpected number of steps: $($later.Count)"
++    }
+ }
+ # The leave handler removes what that step installs.
+ $navigation = Get-Content -LiteralPath (Join-Path $root 'mod/restore-local-navigation.js') -Raw
+ Require ($navigation.Contains('if(global.localDamageFeedback){global.localDamageFeedback.dispose();global.localDamageFeedback=null;}')) 'The leave handler does not remove the damage feedback adapter.'
++Require ($navigation.Contains('if(global.localExplosionActors){global.localExplosionActors.dispose();global.localExplosionActors=null;}')) 'The leave handler does not remove the explosion-actor adapter.'
+ # The launcher passes the selected build's version to the list.
+ Require ($launcher.Contains("Write-RangeSetupManifest (Join-Path `$runtime 'range-setup-manifest.txt') ([int]`$selectedBuild.version)")) 'The launcher does not pass the build version to the setup list.'
+-Write-Output "PASS: $summary without a version and for v51 to v58; from v59 $laterSummary; bridge limits, script presence, returned keys, parity with the step-by-step path, removal on leaving. No game launched."
++Write-Output "PASS: $summary without a version and for v51 to v58; v59 one step more (damage feedback); from v60 $laterSummary; bridge limits, script presence, returned keys, parity with the step-by-step path, removal on leaving. No game launched."
+--- a/tools/test-range-leave.cjs
++++ b/tools/test-range-leave.cjs
+@@ -15,7 +15,7 @@
+  const adapter=name=>({dispose(){calls.push(name);}});
+  return {context,pc,calls,adapter,run:()=>JSON.parse(vm.runInContext(source,context))};
+ }
+-const disposable=['localInputPreferences','localDummyLifecycle','localScreenEffects','localSwapQueue','localGrenadeFactory','localSponsors','localDamageFeedback'];
++const disposable=['localInputPreferences','localDummyLifecycle','localScreenEffects','localSwapQueue','localGrenadeFactory','localSponsors','localDamageFeedback','localExplosionActors'];
+ 
+ test('leaving removes every adapter the setup installed, the damage feedback one included',()=>{
+  const f=fixture();

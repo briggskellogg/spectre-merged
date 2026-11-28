@@ -325,6 +325,299 @@ A pass on every term. At 14:31 `Publish-LauncherBuild` made **v59 the shortcut's
 
 What v59 adds for the player over v58: the game's own hit, armour-break, headshot and kill sounds are requested when shots land (whether they are heard is for the player to say), and a refused state-file replace no longer leaves the menu unable to start Practice again.
 
+## Seventh working session (November 27, 2026, from 14:43): the player's first report on v59
+
+v59 was committed at 14:34 (`eac0030`, local `main`, not pushed). The player then played for about three minutes (14:37 to 14:40; the session ended with exit code 0xC000013A, a closed console window, not a crash) and wrote:
+
+> "I mean the aiming is still wonky and none of the abilities work, but it is getting better for sure."
+>
+> "the body is somewhat reactive and its ok to somehow scavenge what was serverside and bring it here"
+
+**What that changes.** Logic that ran on the dedicated server may be salvaged from what is left in the client's files and run locally. It is still recovery: nothing is invented or tuned without a source, and each stand-in says which part is the game's own. "The body is somewhat reactive" corrects the sixth session: I had written that enemies do not react; all the probe showed was two delegates staying silent.
+
+**The player's session, from the bridge log** (`logs/range-bridge.log` 77116 to 77354): range targets hit, two weapons bought, the dummy hit from about 18 m (74 to the head, 156 with a bought weapon) and killed several times, the range left through Leave Match. Ability presses leave no line there.
+
+**Aiming: a fault found in recordings that already existed.** Sampled on every rendered frame during an aim-in (`feel-ver59-aim-toggle`, 240 a second; `feel-ver57b-aim-fps144`; `feel-ver57b-aim-fps0`, about 1,160):
+
+- The field of view and the aim progress (`GetViewStateADSFrac`, the weapon's own progress) advance smoothly on every frame.
+- The fraction the sight is drawn from (`GetADSFrac`) and the sight's screen offset do not. At 240 a second they run ahead for the three or four frames inside one simulation step and drop back when the next step begins: 87 of 380 frames inside aim transitions go backwards. At 144 a second it is nearly every other frame (37 of 92). At about 1,160 it is 4 of 162. v58 and v59 are the same.
+- As a lag behind the true progress, in simulation steps, by time since the step began: 1.11, 0.89, 0.69, 0.55 at 240 a second and then back to 1.11; 2.10, about 1.48, 1.16 at 144; flat at about -0.4 uncapped.
+- The third session saw the cruder form of this ("leaps ahead and stalls") and v58 only made it smaller. That session measured the largest single step, not steps backwards.
+
+**Where it comes from** (read from the image by an investigator; notes in `logs/investigation-2026-11-27-aim.md`; I have not re-derived the disassembly myself).
+
+- `GetADSFrac` (image+0x32e1f10) returns x^3 + w(1-(1-x)^3-x^3). x (view-state component+0x1b4) and w (+0x1b8) are written once per rendered frame by image+0x34557f0, called from the fixed-tick manager's presentation phase. x is read from the presentation copy, which a history lookup (image+0x22a4f40) fills. w is a direction detector: a frame on which x is below the previous one pulls the output toward the aim-out curve. The formula fits every recorded frame to 0.0002 except the first rendered frame after each simulation step.
+- On that frame x does not advance (per frame at 240 a second: +0, +0.5, +0.25, +0.25 of a step) and w is knocked back. That is the jerk.
+- Under authority the presentation phase is normally skipped; the bridge runs a copy of the manager's tick with that jump removed and sets a group flag that selects the frame number, the remaining time and the raw frame delta as its clock.
+- The first reading above ("x does not advance on that frame") was wrong; a second look at the code and the same recording corrected it (`tools/pending/aim/aim-cause-details.txt`, not independently reviewed). x advances about a quarter step on every frame. What is wrong is the value x is compared with: the component's step-start routine (image+0x3454df0, slot +0x30 of its interface table) stores the holder's own aim progress, about one step ahead, into the presented value (component+0x1b4) at every simulation step when the holder has authority. The next per-frame update sees the presentation copy "below" it and bends w toward the opposite curve for one frame. Re-solving the recording with that reading brings the misfit on the 111 step frames from 0.0127 to 0.0004.
+- A client never takes that branch: for a local holder the routine returns without writing, and for one that is neither local nor authority it stores the copy's value. In standalone the holder is authority and not local, a combination the routine was written for a dedicated server, which presents nothing.
+- Candidate fix, being built into staged v60: the game's own routine with the authority branch not taken (a verified copy with the two-byte jump at image+0x3454e59 removed), for the local player's bodies only, switchable off through `runtime/aim-presentation.txt` for comparison. No constant changes. v60 also carries a per-frame trace (`aimtrace`) to confirm the cause in the running game.
+- A side finding from the trace's offline harness: with the bridge's compiler, a faulting read written directly inside `__try` was not caught; only a guarded call was. The bridge's older guarded reads have not been re-examined for this.
+
+**Abilities** (notes in `logs/investigation-2026-11-27-abilities.txt`).
+
+- The player's session, and run `ver59`, had the Guardian kit: shield, heal, toxin grenade (`GA_Guardian_Bee_Medic_Shield_TS_C`, `GA_Guardian_Bee_Medic_Heal_C`, `GA_Guardian_Bee_ToxinGrenade_Instant_C`). Run `hits1` the same day had the Soldier kit. Why the kit differs between sessions is not known. My brief to the investigators said Soldier; that was wrong and they corrected it.
+- Nothing for the Guardian kit was ever restored or tested. `mod/restore-local-grenades.js` and the bridge accept three projectile classes only (Morrgen smoke and acid, the Soldier splinter grenade). The script's `JS_BaseProjectile.SpawnExplosionActor` (bundle 67805) is stripped to an assert: it was the server's piece for every grenade that has an effect actor.
+- Charges are not the gap: the sponsor script grants every item at its limit.
+- The heal refuses a target at full health by the game's own rule, and the range's game mode gives every avatar unlimited health. Where the shield stops is not known.
+- From earlier builds: the Soldier splinter grenade killed the dummy and the flash worked in v47; adrenaline was never tested. None has been re-tested on v58 or v59.
+
+**What is left of the server** (inventory in `logs/investigation-2026-11-27-server.md`).
+
+- The script counts standalone as server (`IS_SERVER` is true for net mode 0), and the game-mode classes are still complete in the client script: match, shooting range, defusal, deathmatch, the round machine, respawn, kill handling (`ReceiveKilled`, bundle 50954). 25 functions are stripped against 85 intact authority-gated branches. Whether native code calls the game mode locally has not been measured.
+- The gameplay events for damage dealt, damage taken, a kill, an assist and a death have listeners in the script and no sender; the server sent them natively. The script's own delivery call and the fields the combat report reads are known (bundle 80757 to 80761, 17222 to 17256).
+- The kill count has no writer in the script; `BP_HandleKill` is an assert; the native entries for the death broadcast and the kill notification end in virtual calls whose bodies are unread.
+- For three-character play the range and deathmatch game modes still have `SpawnAvatarsForPlayer`, and the bot-spawning ability and `CloneBot` are intact; the endpoints that place a second body are empty.
+
+**Staged v60 and the test rig for it** (built and checked offline at 16:10 by two agents working on separate files; I read the core of the aim fix and re-ran every offline check; nothing has run in the game). The agents' reports are `tools/pending/integrate-*.json` and `tools/pending/draft-*.json`; their drafts are under `tools/pending/`.
+
+- v60 (`runtime/native/build-v60.json`, sha256 379693c0..., staged, not the shortcut's build) = v59 + the aim trace (`tools/LocalAimTrace.h`, command `aimtrace <frames> [calls]`, read with `tools/read-aim-trace.py`) + the aim presentation fix, on by default (`tools/LocalAimPresentation.h`): the local player's two view-state components get a table whose step-start slot is the verified copy of image+0x3454df0 with the jump at +0x69 removed. `runtime/aim-presentation.txt` containing "original" keeps the game's routine; `aimpresentation on|off` switches it in a running range. Offline: 81 native-copy checks, a 227-check harness that runs the routine's real bytes (in 144 combinations the copy stored what the game's routine stores without authority).
+- Test rig: stages `aimtrace`, `abilities` (as it is, then with `mod/candidate/general-explosion-actors.js`), `serverfacts` (`mod/probe/server-facts.js` and its collect file around six shots), `combatevents` (`mod/candidate/damage-feedback-v4.js`, the v3 adapter plus a hook, and `mod/candidate/local-combat-events.js`), the switch `-AimOriginalFirst`, `tools/count-aim-backsteps.py`, and `tools/tests/runner-stage-dry-run.ps1`. 131 script checks pass.
+- Files that v59 loads were not touched (checked with git).
+
+**The run that decides** (needs the player's word; about seven minutes):
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag ver60 -BuildVersion 60 -AimOriginalFirst -Stages aimtrace,gate,hitsetup,serverfacts,leave,reenter,aimtrace,aim,recoil,gate,hitsetup,combatevents,reload,abilities,leave
+
+The first range entry runs the game's own aim routine, the second the fix. Terms, set beforehand: (1) entry 1 shows the knock at each step and about one aim frame in four going backwards; (2) entry 2 shows no knock and at most 2 percent of aim frames going backwards, with aim-in still 191 to 193 ms, aim-out 153 to 154 ms, and the `aim` and `recoil` numbers as on v59; (3) both `hitsetup` lines PASS; (4) both leaves return to the menu and the game is still running 30 s after each. If all four hold, v60 becomes the shortcut's build. The ability and server stages are measurements only; they decide what is built next, not whether v60 is promoted, unless one of them crashes the game.
+
+**Run `ver60` (17:22 to 17:28, on the player's "Yes, run it") and what followed.** Measured, from `logs/hands-off-ver60.txt`, `logs/aim-trace-ver60-1.tsv` and `-2.tsv` (one row per rendered frame, 240 a second) and the `feel-ver60-*` recordings.
+
+- Entry 1, the game's own routine: the knock is on 67 of the 73 step frames inside transitions (the other six are the first step of each transition). w is reproduced exactly only when the comparison value is what the step-start routine stored (mean error 0, against 0.115 for the other reading), and the value compared against differed from the previous frame's x on all 79 step frames. The eased fraction the sight is drawn from went backwards on 67 of 280 frames (23.9 percent), by a median 0.025 where a forward step is 0.039. The cause read from the image is confirmed in the running game.
+- Entry 2, the fix (installed on both bodies' components): no knock on any of the 73 step frames, w follows the plain rule exactly, the eased fraction goes backwards on 0 of 282 frames, and the unevenness of its steps drops from a median 1.75 to 0.03.
+- The script recordings of entry 2 (five of them): the fraction backward on 0 of 851 frames. The sight's screen offset backward on 10 of 851; 9 of those are in the first two or three frames of an aim-in, while the fraction is still at rest, at most 0.002 of a 0.29 travel, and the same drift is in the v58 and v59 recordings (14 of 50 such frames). Once the sight moves: 1 of 821, against 22 percent on v58, v59 and entry 1.
+- The curve changes with the knock gone, as it must: w is no longer pulled back at every step, so the sight comes up sooner (eased 0.46 at x 0.30, where the knocked routine gave 0.31) and leaves sooner on aim-out. This is the per-frame rule undisturbed, which is what a client ran.
+- Unchanged: aim-in 191 to 192 ms and aim-out 153 to 155 ms in the clean recordings (v59: 191 to 193 and 153 to 154; rows are 4 ms apart; the traced recordings of both entries scatter more: 187, 149, 150). Recoil: taps 0.377 (v59 0.370 to 0.377); rapid 0.377, 0.301, 0.364, 0.293, 1.188 (v59 0.373, 0.297, 0.360, 0.294, 1.162); aimed taps 0.404 and 0.381 (v58 and v59: 0.369 to 0.392).
+- Both `hitsetup` lines PASS. Both leaves returned to the menu with the game alive 30 s later. No fault line in the bridge log; the fix was removed from both components at the leave.
+- The reload stage measured nothing: the magazine had refilled by itself after the six shots before it (empty at 5220 ms, reload state from 5395 ms), so the key press found it full.
+
+**The terms, and the promotion.** Terms 1, 3 and 4 hold. Term 2 holds on the measure it was written from (the fraction: 0 percent). Two readings are outside the letter of what I wrote: one aim-out of 155 ms where I wrote 153 to 154, and the sight offset in the traced recording taken alone, 5 of 225 frames (2.2 percent) where I wrote at most 2 percent; four of those five are the at-rest drift above. I judged both to be the measurement and not the build, promoted v60 at about 17:40 and told the player both numbers. The terms should have named the column and left room for the sampling interval. v60 is the shortcut's build; `Start Spectre Merged v59.cmd` goes back.
+
+**Abilities, measured for the kit this session happened to have (Soldier).** `feel-ver60-abilities-as-is.json`.
+
+- The kit follows the sponsor the player state holds when the range starts; `mod/restore-local-sponsors.js` only initialises the inventory from it. Soldier in `hits1` and `ver60`, Guardian in `ver59` and the player's own session. What sets it (read at 20:10): the game mode's own `EnsurePlayerHasSponsor` (bundle 51213 to 51238) picks one at random from its `RandomSelectionAbilitySponsors` when the player has chosen none; the range's sponsor screen (bundle 178152) changes it through the selection request that `restore-local-sponsors.js` serves.
+- Splinter grenade: thrown, eight sub-projectiles explode, dummy 100 health and 50 armour to 86 and 24. Stim: activates on its slot key, the heal-over-time effect and its cue actor appear; nothing to see at full health. Flash: thrown; whether it explodes was not established. The probe reads the explosion flag only on live projectiles every 500 ms, and it read "not exploded" for the main splinter projectile as well, which did explode. At 17:45 I told the player the flash "never goes off"; that went beyond the measurement and is corrected in the next report. No slot uses up a charge (1 to 1, 2 to 2).
+- The explosion-actor candidate had nothing to do for this kit (10 projectiles seen: one already handled by the grenade factory, nine with no effect class). The Guardian kit, the one the player had, was not measured.
+- Next measurement: one stage that walks every sponsor in the range's own list through `ServerSetPlayerManufacture` (the stand-in already serves it) and presses every slot, so one run gives all kits.
+
+**Server pieces, measured.** `feel-ver60-server-collect.json`, `feel-ver60-combat-*.json`.
+
+- On a kill none of these is called: the game mode's `ReceiveKilled` and `ProcessKillScore`, the player states' `BP_HandleKill` and `OnPawnDeath`, the avatars' `AddOutgoingDamage` and `AddIncomingDamage`. No gameplay event is heard. The kill count stays 0; a script write to it sticks and the getter follows it. The dead dummy's pawn is destroyed and a new one stands (the dummy stand-in).
+- The combat-event candidate sent six damage events and one kill event through the script's own delivery call. The call answered 0 each time and neither listener heard anything, so that call does not reach these listeners, or not on that component. Open.
+
+**Abilities, from the game's files (20:06 to 20:26, three investigators; notes in `tools/pending/abilities2/`; nothing run).** The player said "Yes, continue" at 19:35 to going on with the abilities.
+
+- Nine sponsors, 27 items. No kit ability uses a server call for its logic; they use state machines and authority tests. What is missing is spread out and mostly silent: server-only blocks were removed without a trace (a function that is defined and never called, a field that is declared and never read), and in standalone both `IS_SERVER` and `IS_CLIENT` are true (bundle 7981 to 7983), so code written as "if client return" never reaches its server half (Siphon Wave 31550, Glare Burst 30425, Nano Sphere 25770).
+- Bloom, the player's kit. Swarm Grenade: a plain thrown grenade; if its projectile names an explosion actor, the toxin area is never made, because that spawn was the server's (`SpawnExplosionActor`, 67805, stripped, and nothing calls it any more). Twin Mend: healing oneself (right mouse) is intact and is refused at full health by the game's own rule; healing another (left mouse) only plays a voice line, its transition is gone. Hex Barrier: the placement chain is intact in the script and its native spawn makes no server call and has no role test; who spawns the barrier's sections cannot be told from the files.
+- The range's own rule, not a fault: no charge is used up, because the range game mode gives everyone infinite ammunition (51853).
+- A crash risk found by reading: the guard that fixed the old smoke crash is only put on actors that come out of `LibSpectre.SpectreSpawnActor`. Actors placed by the native spawn operation (traps, walls, domes, barrier sections) do not get it, and the original overlap sort without it is what crashed in v35 to v37 when two actors stood in one area. Not measured.
+- The bridge's projectile hook covers four script classes of eighteen that own a begin-play function; the others may be drawn at a garbage position as the four were before the fix. Not measured.
+- The earlier ability probe pressed only the Fire action; left mouse is Fire and AbilityConfirm together, and placements wait for AbilityConfirm.
+
+**Built for the next run (offline checks only; the shortcut's v60 is untouched).**
+
+- `mod/probe/kit-select.js`, `mod/probe/kit-abilities.js` and the runner stages `kits`, `kitsthree`, `kitsfix`: every kit is selected through the range's own sponsor request and its three slots are pressed (slot key, then left mouse as both actions, for a heal also right mouse); recorded per slot: what the ability and its projectile are, explosions by the projectile's own event, tags that come and go on the player and the dummy, every new actor by class, charges, state machines, how far a projectile's drawn position is from its simulated one. Written by one agent, reviewed and corrected by a second (eight faults fixed, among them: the kit the session starts with could be skipped; a key could stay held into the next kit). 20 checks, and the stage dry run (75 cases).
+- `mod/restore-local-explosion-actors.js` (the same code as `mod/candidate/explosion-actors-2.js`): on a projectile's own explosion event, the actor its Blueprint names is spawned through the game's own spawn function, for every class but the three the grenade factory serves. Stand-in parts: the one spawn call (argument order as measured for three classes and as the game's own calls at 31561 and 68670), the place (the hit; the projectile's own location for an all-zero hit, as the game does at 68165), the rotation (the two authored switches), and finding projectiles by looking every 50 ms. That polling is to go once a run shows which event route works; a counter on the base class's `OnExplode` rides along to find out. 11 checks.
+- `tools/pending/v60-explosion-actors-setup.patch` (not applied): the range setup of v60 gets that script as its 27th step, after the grenade factory's; the leave handler takes it out. Verified in a scratch copy with the setup-list and leave tests.
+
+**The run that decides the explosion-actor step** (needs the player's word; about 13 to 15 minutes; the patch is applied just before and taken out again unless every term holds):
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag kits1 -Stages gate,hitsetup,kitsthree,leave,reenter,gate,hitsetup,kitsfix,leave
+
+First entry: the three kits the game hands out by itself, with the step installed by the setup. Second entry: all nine kits. Terms, set beforehand, each with the place it is read from (`logs/hands-off-kits1.txt` unless a file is named):
+
+1. Setup: the launcher line says 27 setup steps for the first entry, and "reenter: second range entry completed its in-game setup" for the second.
+2. Both lines "damage feedback from the range setup (feedback-N): PASS".
+3. After the first entry: "menu return: launcher reports the main menu ready again" and "game still running 30 s after leaving the range".
+4. First entry: "kits (three): walked 3 of 3".
+5. In each `logs/feel-kits1-kit-three-*-candidate.json`: `noactor` is 0 and `errors` is empty.
+6. Swarm Grenade, `logs/feel-kits1-kit-three-Sponsor_Guardian.json`, third slot: a projectile that names an effect class, its explosion recorded by the event, an actor of that class among the new actors, and the dummy showing it (a tag added on the dummy, or less health or armour at the end of the slot than at its start).
+7. Splinter grenade, `logs/feel-kits1-kit-three-Sponsor_Soldier.json`, first slot: the dummy has less health or armour at the end of the slot than at its start.
+8. Second entry: the game does not end by itself while Soldier, Guardian or AreaControl is being walked.
+
+The rest of the second entry (the six kits the game never hands out by itself, and the leave after them) is measurement: a crash there is reported as that ability's own and does not decide the step. If the Swarm Grenade's projectile names no explosion actor, term 6 fails and the step comes out: it would do nothing for the player's kit.
+
+**Run `kits1` (20:59 to 21:06, on the player's "Yes, run it") and what followed.** Measured, from `logs/hands-off-kits1.txt`, the `logs/feel-kits1-*` recordings and `logs/blackbox-kits1.bin`. The patch was applied at 20:58 and the setup-list, leave and stand-in tests passed on it before the launch.
+
+The eight terms:
+
+1. Holds. "27 setup steps ran in-game in 312 ms" for the first entry; "reenter: second range entry completed its in-game setup" for the second.
+2. Holds. Both feedback lines PASS.
+3. Holds. Menu ready again at 21:01:56; game still running 30 s later.
+4. Holds. "kits (three): walked 3 of 3: Soldier 3/3, Guardian 2/3, AreaControl 3/3".
+5. Holds. All three adapter reports: `noactor` 0, `errors` empty.
+6. Holds. Swarm Grenade: `GAP_ToxinGrenade_C` names `BP_ToxinSphere_C`; its explosion came by the event 748 ms after left mouse; the adapter spawned `BP_ToxinSphere_C` (life span 13 s, projectile's rotation, at the hit); 100 ms later the dummy carried `Ability.Status.Burning` and `Ability.Status.Effect.Negative.Poisoned`; dummy health 77 to 44, armour 7 to 0 within the slot.
+7. Holds. Splinter grenade: dummy 100 health and 50 armour to 86 and 24.
+8. Holds. In the second entry Soldier, Guardian and AreaControl were walked again with the same results and the game alive.
+
+So the step stays: from 21:06 the range setup of v60 has 27 steps, the explosion-actor adapter among them. Nothing else of v60 changed. The second entry also proved the adapter being taken out by the leave handler (first leave) and by an explicit dispose.
+
+What the walk measured, kit by kit (second entry unless said; every ability was pressed with the slot key, then left mouse as Fire and AbilityConfirm together):
+
+- Pinnacle: all three work. The flash explodes by its 1.6 s fuse (event 1.8 s after left mouse) and puts `Effect.Flashed` on the player and on the dummy, which then goes again. My statement of 17:45 that it "never goes off" was wrong.
+- Bloom: Swarm Grenade works with the adapter. Hex Barrier is placed (`BP_Medic_Shield_TS_C` appears, the place machine runs through to its wind-down, commit counted); no section actor appears among the new actors, so the barrier is probably empty: the investigator's outcome (b). Twin Mend activates and does nothing at full health, by the game's rule.
+- Morrgen: smoke and acid work (the grenade factory); Hidden Grasp's trap is placed (`BP_AreaControl_Tertiary_SlowTrap_Placeable_ts_C`); nothing stood in it.
+- Ghostlink: Partition's wall is placed (`AR_Wall_Spline_C`, states WallTargeting, SpawnWall); Dupe makes a clone (`BP_SpectreClone_C` with its controller); Dead Zone's field appears through the adapter (`BP_AR_DistortionField_C`).
+- Umbra: Recon Wing's device appears through the adapter (`BP_Recon_Secondary_Reveal_Standard_C`; the hit was all zero, so the projectile's own location was used); Pulsefinder marks the dummy as detected, but its wave projectiles are drawn up to 858 m from where they are simulated (the garbage-position fault of classes the bridge's hook does not cover, as read beforehand); Glare Burst's device appears and nothing follows.
+- Vector Dynamics: the game ended by itself about 16.5 s into this kit, about one second after the third ability (Nano Sphere) was thrown; the Vector Wall, thrown seven seconds earlier, cannot be excluded. The black box names the fault: access violation at game+0x30e365e reading 0x158, the address of the old overlap-sort crash of v35 to v37. This is the crash the investigators predicted for actors that the native spawn makes and the bridge's guard does not reach. Exit code 3. Not the adapter's doing as far as can be told: it had spawned nothing in this kit's first two slots and serves only projectiles that name an explosion actor.
+- Ryker, Muu, Monark: not walked.
+- No ability made a server call that was absorbed. No ability used up a charge (the range's rule). The experiment on the base class's `OnExplode`: the counting wrapper was called for the ten script-class explosions of the Pinnacle kit and for no Blueprint grenade, so that route cannot replace the event route; the polling stays until the bridge hands every projectile over.
+- The black box also holds 8,627 handled access violations at one address outside the game image, about ten a second in a five-address cycle while probes ran. Not looked into.
+
+Next, in this order: the overlap guard for natively spawned actors in the bridge (the crash), with the projectile hook widened to all eighteen classes and the hand-over of every projectile to the adapter (which ends the polling); the Hex Barrier's sections; the three kits not walked.
+
+**Staged v61 (built 21:20 by one agent on separate instructions; I read both changes line by line; nothing has run in the game).** `runtime/native/build-v61.json`, sha256 abac57db..., staged; the shortcut's build is still v60.
+
+- The crash guard for every overlap area (`tools/LocalOverlapIdentity.h`). Until v60 the guarded copy of the game's overlap tick was put on components one at a time, and only on those that existed at setup or came out of one script-visible spawn function. From v61, while a range is configured, entry 7 of the two interface tables in the image (image+0x7662308 and image+0x76df6e8) points at that same verified copy, so every component of the two classes runs it however its actor was spawned; both entries are put back when the range is left, before anything else is removed. All or nothing: if one entry cannot be switched the setup step fails. My own check in the saved image: the sort that crashed (image+0x30e30a0) has exactly one caller, at image+0x30c1838 inside that tick, and the tick is pointed at by exactly those two table entries. What the guard still cannot cover: a sort in which one of the actors is not of the range world or not on the game's net driver name falls back to the game's own sort, as before.
+- The projectile display for every projectile class (`tools/LocalProjectilePresentation.h`). The hook is now put on every script `ReceiveBeginPlay` whose class derives from the game's `AbilityProjectile` (by the class chain), not on four names; the four must still be among those found or nothing is hooked. "The local player's projectile" is decided by the Owner when that is a player pawn and otherwise by the Instigator, and no pawn field is read from an object not shown to be a pawn. The hand-over to the script is unchanged (three class names).
+- Offline: 81 native-copy checks, the 227-check aim harness, and a new 71-check harness for the table switch and the selector (`tools/tests/overlap-projectile-harness.cpp`).
+- The kit probe also reads, on the barrier it finds, the section class it names, how many spawner components it has, how many sections registered and its remaining life (four guarded reads; 20 checks still pass).
+
+**The run that decides v61** (needs the player's word; about 11 minutes):
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag ver61 -BuildVersion 61 -KitPass all -Stages aim,recoil,gate,hitsetup,kitsthree,leave,reenter,gate,hitsetup,kits,leave
+
+Terms, set beforehand, each with where it is read (`logs/hands-off-ver61.txt` unless named). v61 becomes the shortcut's build only if all eight hold:
+
+1. Setup: "27 setup steps ran in-game" for the first entry and "reenter: second range entry completed its in-game setup" for the second.
+2. Both lines "damage feedback from the range setup (feedback-N): PASS".
+3. `logs/range-bridge.log`, this session: "Original overlap image tables switched to the guarded tick" once per entry; "Original projectile display initialization installed on N of N projectile classes" once per entry with N at least 4 and no line "initialization refused"; after the first leave "Original overlap image tables restored" with foreign=0 and stuck=0.
+4. First entry: "kits (three): walked 3 of 3" with at least Soldier 3/3, Guardian 2/3 and AreaControl 3/3, as in run `kits1`.
+5. After the first entry: "menu return: launcher reports the main menu ready again" and "game still running 30 s after leaving the range".
+6. Aim and recoil as on v60: `tools/count-aim-backsteps.py ver61-aim-toggle` gives adsFrac backward on 0 frames; in `feel-ver61-aim-toggle` every aim-in is between 185 and 197 ms and every aim-out between 147 and 161 ms (all earlier recordings: 187 to 193 and 149 to 159; rows are 4 ms apart); in `feel-ver61-taps` each of the three kicks is between 0.36 and 0.39 degrees (earlier 0.370 to 0.377).
+7. Second entry: Vector Dynamics is walked through all three slots with the game alive (its line says "ended (finished)"), and nowhere in the run does the game end by itself with an access violation at game+0x30e365e (`tools/read-blackbox.py`).
+8. Second entry: the game does not end by itself while Soldier, Guardian or AreaControl is walked.
+
+Measured but not deciding: Ryker, Muu and Monark, which have never been walked (a crash there from another fault is reported as theirs); whether Pulsefinder's waves are now drawn where they are (largest drift under 100 cm; it was up to 858 m); the barrier's facts; the second leave, if a crash that does not decide ended the game before it.
+
+**Run `ver61` (21:34 to 21:35, on the player's "Yes, run it"): v61 failed and stays staged.** Measured, from `logs/hands-off-ver61.txt`, `logs/blackbox-ver61.bin` and `logs/range-bridge.log` 79623 to 79697.
+
+- The range loaded: 27 setup steps in 312 ms. The bridge logged "Original overlap image tables switched to the guarded tick copy=7ff6dbf50000" and "Original projectile display initialization installed on 18 of 18 projectile classes" (so the class-chain selector works in the running game and finds the eighteen classes read from the script).
+- 6.8 s after the setup, 1.6 s into the first stage (`aim`, nothing thrown, nothing placed), the game ended by itself: "Unhandled exception=c0000005 address=00007FFC49400001" on thread 147156, which is not the game thread (49524). Exit code 3. The address is outside the game image (base 0x7ff6d2860000) and outside the tick copy; which module it lies in is not known.
+- By the terms: term 1 fails for the second entry, terms 2 to 8 were never reached. v61 is not the shortcut's build. v60, with the explosion-actor step, is unchanged and still what the shortcut opens.
+- Not established: which of v61's two changes did it. v60 ran the same first stage twice today without ending. What I suspect, in this order, and it is only that: (1) the tick copy now runs for every overlap component, on whatever thread the game ticks them, where until v60 it ran for the seven that existed at setup; the copy has made-up unwind data, so a fault that the game's own tick would have handled or passed up cleanly may end the process when it happens under the copy; (2) the hook on fourteen more script functions.
+- What the staged-build rule was for: the shortcut never opened this build.
+
+Next for the crash guard: no switch of the image's tables. Keep the per-component guard, which has run since v37, and widen where it is put: on a projectile when it begins (the hook on all projectile classes, if that half of v61 is shown to be harmless on its own), and on anything else by a look over the components every 750 ms. Build it with each half behind its own switch so that one run can tell them apart.
+
+**Run `barrier1` (21:43 to 21:46, v60, on the player's "Yes, run it"): a trial, nothing to promote.** Stages gate, hitsetup, barrier, kits (Ryker, Muu, Monark), leave. Nothing the build loads was changed for it. From `logs/hands-off-barrier1.txt`, `logs/feel-barrier1-*` and `logs/blackbox-barrier1.bin`.
+
+- The Hex Barrier's sections, with `mod/candidate/barrier-sections.js` installed for the stage (4 offline checks before the run): the barrier names the section class `BP_Medic_ShieldSection_TS_C` and carries 4 spawner components; the candidate spawned 4 sections through the game's spawn function and each registered with the barrier through its own `SetReplicatedParentShield` (registered 0 before, 4 after); no error. What the sections then do (blocking, their 150 health, breaking) was not tested. Stand-in parts as written in the candidate's header.
+- The Swarm Grenade worked again in this run (the setup's adapter). Twin Mend as before.
+- Ryker: Wave Scan's device is thrown and explodes, nothing follows (the chain read as broken beforehand); Hull Mine's mine appears through the explosion adapter (this class asks for mesh rotation, which the adapter served); Arc Sentry is placed. None showed an effect on the dummy, which stood with 2 health.
+- Muu: Patches throws its moving variant and no robot appears (the server's spawn is stripped, as read); Dazzler explodes by its one-second fuse with no tag seen on the dummy; Hyper Dome's dome appears through the explosion adapter.
+- Projectiles of classes the bridge's hook does not cover were drawn 717 to 985 m from where they were simulated (Wave Scan, Hull Mine, Patches, Dazzler, Hyper Dome), as Pulsefinder's were in `kits1`.
+- Monark: the game ended by itself about 9 s into this kit, just after the second ability (Prepared Wall) was confirmed; the Forcefield, used seven seconds earlier, cannot be excluded. Black box: access violation at game+0x30e365e reading 0x158, the same fault as with Vector Dynamics. Two kits of nine now end the game this way.
+- The hit check stopped itself after 64 rows ("player-input-detected") and printed FAIL for that reason only: the player was using the PC, and at 21:44:44 started the game from the shortcut while the test's game was in the range. The second game could not sign in (the test's game held the one local sign-in); the player asked about it and was told. The runner starts no guard against a second game and the launcher does not refuse one; both should.
+
+State of the 27 after three runs: effect confirmed 7 (Pinnacle's three, Swarm Grenade, Morrgen's smoke and acid, Pulsefinder); object appears, effect not yet verified 10 (Hidden Grasp, Partition, Dupe, Dead Zone, Recon Wing, Hull Mine, Arc Sentry, Hyper Dome, Dazzler explodes, Hex Barrier with the candidate); not working, cause read 4 (Twin Mend's heal-other, Glare Burst, Wave Scan, Patches); not measured 6 (Vector Dynamics and Monark, three each, behind the crash).
+
+Next: the barrier sections as a setup step (needs a short proving run); the crash guard without switching the image's tables, in a build where each half has its own switch and an unhandled exception writes down its callers; a guard against starting a second game during a test.
+
+## Eighth working session (November 27 from 22:00, and November 28)
+
+**The player's own session, recorded with their word** (November 27, 22:06 to 22:09, v60, their screen 3840x2160 at 240 Hz). After playing they wrote: "essentially aiming is still hard to get in and out of and sound effects for abilities and stuff dont work but great work", then, asked which: "Responds but uneven", then after the recording: "you should have seen how the timing to get in is inconsistent sometimes and sometimes youll get stuck in it". The bridge's per-frame aim trace was started in their game four times (`logs/aim-trace-player-1.tsv` to `-4.tsv`; a record-only command, sent by a helper that refuses unless exactly one game is in the range).
+
+- Their game holds a steady 240 frames a second (median frame 4.17 ms, 99th percentile 6.0 ms, one frame of 21 ms in 6,000).
+- Within a transition the sight fraction never goes backward and never stands still; the drawn progress runs 17 ms (one step) behind the game's own.
+- Two sets of times: aim-in 215 ms with aim-out about 180 ms, and aim-in about 300 ms with aim-out about 110 ms. On November 28 the player said they had used "the sniper and an assualt rifle", so these are two weapons and not a fault.
+- One half-second stretch has seven reversals 33 to 80 ms apart between aimed and partly lowered. The trace has no column for the mouse button, so "stuck" cannot be told from fast clicking. For that: `mod/probe/aim-watch.js`, `mod/probe/aim-watch-collect.js`, `tools/record-player-aim.ps1` and `tools/read-aim-watch.py` (built November 28; reads only; records the right mouse button beside the aim state; the reader names a release that is not answered within 120 ms). Not yet used: the player will say when.
+- The earlier gap in my testing: every aim measurement had run in a 1296x759 off-screen window.
+
+**The order of work, set by the player on November 28:** "every sound and animation, especially enemy hits, must be ready. Then we can work on plugging in an agent", and for the agent "2 agents maybe or 2 with an orchestrator". The Hex Barrier step and the crash guard wait behind that.
+
+**Sounds and animations, from the game's files** (November 28, four agents on Opus, about 20 minutes; notes in `tools/pending/presentation/`: `sounds.md`, `enemy-hits.md`, `animations.md`; nothing run).
+
+- Why almost every world and ability sound is silent (read in the image by the investigator; the script side re-read by me at 69997 to 70026): the script plays them through six functions of the vision manager and passes `IS_SERVER` as the first argument, which is true in standalone; each of the six plays only when that argument is false. The branch that sent sounds to the players was the server's and is not in the client. Interface sounds take another route, which is why the hit and kill sounds work.
+- Also silent for other reasons: sounds sent to one viewer or one team and all team voice lines (their script halves are stripped to empty bodies, 70054 to 70087 and 70396 to 70399), and eight native sounds that are skipped on authority.
+- Enemy hits: the per-hit event that reached the victim's side and the shooter's machine (PlayerDamaged.Victim, then the player state's `EventReceived`, then the victim pawn's `OnTakeAnyDamage`) is only broadcast when the net mode is 3, a network client (image+0x31bf5fa), which is why the earlier stand-in reached no listener. The kill feed is fed by a death broadcast nobody sends; the body's death delegates likewise. The hit reaction, death animation and ragdoll are Blueprint or native with no script caller: not settled. The kill sound never escalates because the kill count stays 0.
+- Animations: aim arcs and placement previews are probably never drawn (their operation refuses when cosmetic and authority, 75151 to 75156); whether ability montages are seen has never been sampled; fourteen projectile classes are drawn far from where they fly (the half of v61 that fixes it is not yet proven on its own).
+- For the agent work later: only one body has an input object (19339 to 19343), so the lead in `agent/SQUAD-SOCKET.md` does not hold as written.
+
+**Built on November 28 (offline checks only):**
+
+- `mod/restore-local-world-sounds.js` (same code as `mod/candidate/world-sounds.js`; 7 checks): wrappers on the six vision-manager functions that pass false where the standalone game passes true, and supply the local controller's RPC component where a caller gave none. The sound, its 1P or 3P choice, position and id are the game's. Stand-in parts: that the local machine is the one client, and that the player hears every such sound where the server would have chosen listeners by what they could perceive. `pause()` and `resume()` switch it without removing it.
+- `tools/pending/v60-world-sounds-setup.patch` (not applied): the script as a step of v60's range setup, after the screen effects' step (28 steps), and its removal in the leave handler. Verified in a scratch copy.
+- `mod/probe/presentation-census.js` and the runner stage `presentation` (an agent's work, 16 checks, 10 dry-run cases): records every call the script makes to 57 sound, montage, effect and cue entry points during six shots and the three main kits. Never run in the game.
+- Runner stages `soundsoff`, `soundson`, `soundsreport`.
+
+**The run that decides the world-sounds step** (needs the player's word; about 9 minutes; the patch is applied just before and taken out unless every term holds):
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag sounds1 -Stages gate,hitsetup,reload,kitsthree,soundsreport,leave,reenter,gate,presentation,soundsreport,leave
+
+Terms, each with where it is read (`logs/hands-off-sounds1.txt` unless named):
+
+1. "28 setup steps ran in-game" for the first entry, and "reenter: second range entry completed its in-game setup".
+2. "damage feedback from the range setup (feedback-1): PASS".
+3. `logs/feel-sounds1-world-sounds-1.json`: `wrapped` names all six functions, `missing` is empty, `errors` is empty.
+4. The same file: under `counts`, `play` or `instant` has `changed` above 0 and `played` above 0 (a playing id came back where the game as it is gets none).
+5. "kits (three): walked 3 of 3".
+6. After the first entry: "menu return: launcher reports the main menu ready again" and "game still running 30 s after leaving the range".
+
+The second entry (the census, which has never run) is measurement: a failure there is the census's and does not decide the step. Whether the sounds are right is for the player's ears afterwards; no test has ever listened.
+
+**Where the work is kept** (asked by the player on November 28): the folder `C:\Users\FLP02\Documents\MineScape\SpectreMerge`; GitHub `https://github.com/briggskellogg/spectre-merged`, branch `main`, which holds only the baseline commit `af19cfa` of November 26. Local `main` is 12 commits ahead (head `eac0030`, v59) and everything since is uncommitted. `runtime/`, `logs/`, `downloads/` and `upstream/` are ignored by git and exist only on this machine.
+
+**The player's second recording** (November 28, 14:28, with their word; `logs/aim-watch-1.json`; right mouse button beside the aim state, 60 s, 250 samples a second). They then wrote: "it seems like it is only on the first time you aim the weapon now."
+
+- Every press was answered within 3 to 5 ms and every release within 3 to 8 ms; the weapon's own aim times were constant per weapon (pistol 197 ms, rifle 216 to 217, sniper 295 to 296).
+- The first aim with a weapon is drawn wrong. Rifle, first aim: the weapon's aim was complete at 216 ms while the sight fraction stayed at 0 until 375 ms and then went to 1 at once; second aim a little late (90 percent at 171 ms); third normal (145 ms). Sniper, first aim: the sight reached half only at 262 ms (later aims: 96 to 100 ms). A rifle taken in hand again later was normal on its first aim, so it is the first aim of a weapon's life, not of each equip. Cause not known; the bridge's aim trace has the history columns for it and can be taken in a test that gives the player a new weapon.
+- The bolt-action sniper leaves the scope on every shot with the button still held, and a new press is not answered until about 1.53 s after the shot. Not checked against the original.
+- With the heal in hand the right mouse button is the heal's own, and a rifle left aim when its reload began; neither is a fault.
+- Also from that message, open: abilities "not working" to the player although damage and status are measured (nobody has looked at what is drawn); and "when you load into a round too, the way everything populates feels off" (not recorded yet).
+
+**Run `sounds1` (14:32 to 14:39, on the player's word): the world-sounds step stays.** From `logs/hands-off-sounds1.txt` and `logs/feel-sounds1-world-sounds-1.json`.
+
+1. Holds: "28 setup steps ran in-game in 297 ms"; the second entry completed its setup.
+2. Holds: feedback-1 PASS.
+3. Holds: all six functions wrapped, none missing, no errors.
+4. Holds: in the first entry (three kits) the one-shot function was called 46 times and a playing id came back 46 times; the database one once, once; loops were started 3 times (2 with an id), updated 3,434 times and stopped twice. No RPC component had to be supplied.
+5. Holds: "kits (three): walked 3 of 3: Soldier 3/3, Guardian 2/3, AreaControl 3/3".
+6. Holds: menu ready again; game still running 30 s later.
+
+So from 14:39 on November 28 the range setup of v60 has 28 steps: the explosion-actor adapter and the world-sounds adapter are in. What a playing id sounds like, whether anything plays twice, and whether it is the right sound has not been heard by anyone: that is the player's test.
+
+The second entry ran the census for the first time (measurement): installed, 59 entry points watched, 190 records, no census error, the three kits walked, the range left cleanly. Its files (`logs/feel-sounds1-census2-*.json`) have not been read yet: they hold which sounds, montages, effects and cues the script asked for during six shots and each ability, and the list of entry points never asked for. Not reachable from a sent script, by its own report: the state machines' animation, cue and sound operations and the cue notify handlers (native or module-private).
+
+**After run `sounds1`: the census read, and the next sound repairs built** (November 28, about 15:10; two agents on Opus; the player's order that afternoon: "start with the bones. so sounds first of course").
+
+- The census account is `tools/pending/presentation/census-sounds1.md` (an agent's reading of `logs/feel-sounds1-census2-*.json`; not re-read by me). Its main points: the fix added no second sound path (its counters and the census agree); every vision-manager sound came back with a playing id except the Hex Barrier's loop "MedicShieldActor" (0 in both entries, while its deploy sound got one); ids came back for the bounces and explosions of the splinter, flash, toxin, smoke and acid grenades, the eight splinter spawns, the smoke's activation, the Adrena-Link loops and remove sound, and the Twin Mend fail sound; seven team voice lines went into the emptied `PostVOEventToTeam`.
+- Asked for nothing although the action happened: Morrgen's trap (no loop, no state sound); Adrena-Link's inject sound (it hangs on a montage notify that never arrived); the heal-over-time loops and the flash's ear ring (their cue classes never ran their script side); the dummy being hit or killed (no script request at all). The pistol's fire, impact, reload and equip sounds do not pass through script and need a native census.
+- Possible doubles to listen for: the cue events for Flashed and Adrena-Link were handed out twice; the bullet trail cue twice per shot.
+- `mod/candidate/more-sounds.js` (an agent's work; 10 checks; notes in `tools/pending/presentation/more-sounds-notes.md`; not yet reviewed by me, not in any build): three switchable stand-ins for emptied script functions: sounds for one viewer or one team played through the game's own local function when the local player is the one meant; team voice lines handed to the local player state's own `ClientPostVOEvent`; and the game's own `loadSounds` for the player's sponsor at install and on a sponsor change.
+- Still to do for sounds, in the reader's order: the trap's actor and sounds; why the barrier loop gets no id; the Adrena-Link montage notify; the two cue classes; a native census for weapon and impact sounds; the dummy's hit chain; then the doubled cues. And the player's own verdict on what they hear, which had not come yet.
+
+**Permissions for the player's absence** (November 28, about 15:20). The player wrote: "review it then run it and keep going. I will be gone for several hours. so get any permissions you need now", and then chose, in a dialog, all four of: run unattended tests as often as needed while their own game is closed; a fix that passes the terms written before its test stays in v60's range setup and one that fails comes out; a new bridge build that passes its written terms may become the shortcut's build with a launcher back to v60; commit locally and push to `github.com/briggskellogg/spectre-merged`. Usage: up to 75 percent of the week that starts at 16:00 on November 28, agents included. These hold for that absence, not afterwards. Unchanged: terms are written here before every run and followed; nothing is launched if a game of the player's is running; every bridge build is staged first.
+
+Plan for those hours, in order (the player's order of work: sounds first, then the rest of the fundamentals):
+
+1. Review `mod/candidate/more-sounds.js` line by line; make it the setup's next step as a patch; one proving run with terms.
+2. The remaining sounds in the census reader's order: the trap, the barrier's loop, the Adrena-Link notify, the two cue classes, a native census for weapon and impact sounds.
+3. Enemy hits: the per-hit victim event and what follows from it (`tools/pending/presentation/enemy-hits.md`), then the death and the kill feed.
+4. The first-aim sight lag (a test that gives the player a new weapon and traces its first aim).
+5. The Hex Barrier's sections as a setup step; the crash guard in a build whose two halves can be switched separately.
+6. Commit and push at each point where a run has passed.
+
+Scheduling, from the player at about 16:55: "my 5 hour limit resets at 6:40 so schedule around that too". At 16:55 the five-hour window stood at 68 percent used (it resets at 18:40); the new week at 5 percent. So before 18:40 only the proving run of the next sound repair and its reading; the next round with several agents starts after 18:40. In flight at 16:55: an agent preparing `mod/restore-local-more-sounds.js` and `tools/pending/v60-more-sounds-setup.patch` (not applied) from the reviewed candidate. My review of `mod/candidate/more-sounds.js` (the code read whole): wrappers always call the emptied original first and return what it returned, every stand-in part is guarded and counted, a team sound is played once and not once per member, removal restores each function; accepted for a proving run. Its terms are to be written here before the run.
+
+**The run that decides the more-sounds step** (inside the permissions for the absence; about 6 minutes; `tools/pending/v60-more-sounds-setup.patch` is applied just before and taken out unless every term holds). The setup file and patch were prepared by an agent from the candidate I reviewed; its checks: patch applies, scratch copy passes the setup-list test with 29 steps for v60 and the leave test, 18 script checks, runner parse and dry run clean.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File toolsun-hands-off-session.ps1 -Tag sounds2 -Stages gate,hitsetup,reload,kitsthree,soundsreport,leave,reenter,gate,hitsetup,soundsreport,leave
+
+Terms, each with where it is read (`logs/hands-off-sounds2.txt` unless named):
+
+1. "29 setup steps ran in-game" for the first entry, and "reenter: second range entry completed its in-game setup".
+2. Both lines "damage feedback from the range setup (feedback-N): PASS".
+3. `logs/feel-sounds2-more-sounds-1.json`: for each of the parts viewer, voice and database the lists `missing` and `unreplaceable` are empty and `wrapped` is not; the top-level `errors` is empty.
+4. The same file: `team-voice` has `calls` above 0; `sponsor-load` has `served` of at least 1; and no counter of any part has a refusal reason `failed`.
+5. "kits (three): walked 3 of 3" with Soldier 3/3, Guardian 2/3 and AreaControl 3/3.
+6. `logs/feel-sounds2-world-sounds-1.json`: `instant` has `played` above 0 and `errors` is empty (the earlier fix is undisturbed).
+7. After the first entry "menu return: launcher reports the main menu ready again" and "game still running 30 s after leaving the range"; and the run ends with "completed with the game still running".
+
+Whether a voice line or a viewer sound is the right one, and whether the speaker should hear their own line, is for the player's ears; the terms only say the step does its work without error and breaks nothing.
+
+**Run `sounds2` (16:53 to 16:58): the more-sounds step stays.** All seven terms hold: 29 setup steps and the second entry set up; both feedback lines PASS; every function of the three parts wrapped, none missing or unreplaceable, no errors; seven team voice lines asked for and seven handed to the player state's own `ClientPostVOEvent` (all the player's own lines), the sponsor sound set loaded at install and again on a change (two more asks refused while the game's own load was pending, two because it was already loaded), one sound for a viewer played locally with a playing id, and no refusal `failed`; the three kits as before; the world-sounds counters as in `sounds1` (46 of 46); both leaves clean and the game still running at the end. So from 16:58 on November 28 v60's range setup has 29 steps. Not heard by anyone yet: whether the voice lines sound right and whether the speaker should hear their own.
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.

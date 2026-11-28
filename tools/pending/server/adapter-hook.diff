@@ -1,0 +1,25 @@
+63c63
+<  const pc=LocalRangeController,ps=pc.PlayerState,VERSION=3;
+---
+>  const pc=LocalRangeController,ps=pc.PlayerState,VERSION=4;
+75c75
+<  const state={version:VERSION,controller:pc,active:true,fields,hooked:false,match:'',
+---
+>  const state={version:VERSION,controller:pc,active:true,fields,hooked:false,match:'',onAnnounce:null,
+128a129,130
+>   // A second consumer of the same facts (session-only candidates). It cannot disturb the announcement.
+>   if(typeof state.onAnnounce==='function'){try{state.onAnnounce(entry,hit.owned,hit.victim,hit);}catch(e){fail('consumer: '+e);}}
+178c180
+<   let head=false,limb=false,weapon=null;
+---
+>   let head=false,limb=false,weapon=null;const tags=[];
+180a183
+>     tags.push(String(tag.TagName));
+186c189
+<   queue.push({order:++order,victim,owned,weapon,head,limb,health:record.health,armor:record.armor,
+---
+>   queue.push({order:++order,victim,owned,weapon,head,limb,tags,health:record.health,armor:record.armor,
+220c223
+<   state.active=false;state.hooked=false;queue=[];current=null;announcedByGame.clear();
+---
+>   state.active=false;state.hooked=false;state.onAnnounce=null;queue=[];current=null;announcedByGame.clear();

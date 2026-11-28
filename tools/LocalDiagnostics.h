@@ -30,6 +30,14 @@
 //             that slot of the function table of the first live object so named
 //             (for handlers whose class table cannot be told apart in the saved image).
 //             Read it with tools/read-code-dump.py. Nothing is written to the game.
+// `aimtrace`  `aimtrace [frames] [calls]` (LocalAimTrace.h). Records the next rendered
+//             frames (default 600, at most 2000) of the controlled body's aim
+//             presentation and writes logs/aim-trace.tsv. Reads only; with the word
+//             `calls` the traced component's interface-table pointer is replaced for
+//             the length of the trace to count its two routines, and put back.
+// `aimpresentation on|off`  Not a diagnostic: installs or removes the v60
+//             step-start copy for the local bodies (LocalAimPresentation.h), for a
+//             comparison inside one range entry.
 static const uint64_t NativeEntryKey=0xb7af68eb3ba6ff9cull;
 static bool insideImage(uintptr_t address){
  const auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(base);
