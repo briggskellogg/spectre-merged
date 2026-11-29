@@ -602,7 +602,7 @@ Scheduling, from the player at about 16:55: "my 5 hour limit resets at 6:40 so s
 
 **The run that decides the more-sounds step** (inside the permissions for the absence; about 6 minutes; `tools/pending/v60-more-sounds-setup.patch` is applied just before and taken out unless every term holds). The setup file and patch were prepared by an agent from the candidate I reviewed; its checks: patch applies, scratch copy passes the setup-list test with 29 steps for v60 and the leave test, 18 script checks, runner parse and dry run clean.
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File toolsun-hands-off-session.ps1 -Tag sounds2 -Stages gate,hitsetup,reload,kitsthree,soundsreport,leave,reenter,gate,hitsetup,soundsreport,leave
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag sounds2 -Stages gate,hitsetup,reload,kitsthree,soundsreport,leave,reenter,gate,hitsetup,soundsreport,leave
 
 Terms, each with where it is read (`logs/hands-off-sounds2.txt` unless named):
 
@@ -620,7 +620,7 @@ Whether a voice line or a viewer sound is the right one, and whether the speaker
 
 **A fault of mine in the explosion-actor step, and the run that decides the Hex Barrier step** (November 28, about 17:15). The agent that prepared the barrier step pointed out that the barrier adapter stops looking for new barriers 30 minutes after it is installed. The explosion-actor adapter, which has been in v60's setup since yesterday, has the same line (`WATCH_LIMIT_MS=30*60*1000`, written by me as a bound for a test): after 30 minutes in the range it stops serving, so the Swarm Grenade's cloud would stop appearing. Both get no time limit (`Infinity`; `dispose()` ends the looking). The candidates and the barrier's new setup file are changed; for the file the build loads the change is `tools/pending/v60-explosion-actors-no-time-limit.patch`, applied with the barrier patch just before the run.
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File toolsun-hands-off-session.ps1 -Tag barrier2 -Stages gate,hitsetup,reload,kitsthree,soundsreport,leave,reenter,gate,hitsetup,soundsreport,leave
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag barrier2 -Stages gate,hitsetup,reload,kitsthree,soundsreport,leave,reenter,gate,hitsetup,soundsreport,leave
 
 Terms (`logs/hands-off-barrier2.txt` unless named); both patches stay only if all hold, otherwise both come out:
 
@@ -635,6 +635,42 @@ Terms (`logs/hands-off-barrier2.txt` unless named); both patches stay only if al
 **Run `barrier2` (17:02 to 17:07): the Hex Barrier step stays and the time limit is gone.** All seven terms hold: 30 setup steps and the second entry set up; both feedback lines PASS; the barrier adapter served one barrier with four sections of `BP_Medic_ShieldSection_TS_C`, all four registered, no error; the Swarm Grenade made its `BP_ToxinSphere_C` and took the dummy from 77 health and 7 armour to 44 and 0; the three kits as before; no error in either sound adapter; both leaves clean and the game still running at the end. From 17:07 on November 28 v60's range setup has 30 steps. Not tested: what the sections do once they stand (blocking, their health, breaking), and a barrier placed in a session longer than this run.
 
 State at 17:10 for whoever continues: commit `2757b6f` is on GitHub; this run's changes are committed after it. Next, after the five-hour window resets at 18:40: the remaining silent sounds in the order of `tools/pending/presentation/census-sounds1.md` (the trap, the barrier's loop, the Adrena-Link notify, the two cue classes, a native census for weapon and impact sounds), then enemy hits (`tools/pending/presentation/enemy-hits.md`), then the first-aim sight lag.
+
+**From 18:40 on November 28: a way for a test to listen.** The five-hour limit had reset (0 percent used; the week at 5 percent for all models and 7 percent for Fable; no game running).
+
+An addition to this file that I did not write: at 18:30:54, while I was waiting for the reset, a section "Direction from Briggs (2026-11-28, relayed via Dispatch)" was appended at the end. It did not reach me from the player in this conversation and none of the sessions I can list wrote it, so I have not acted on it, have changed nothing for it and keep it out of my commits; it stays in the working file as it is, and the player is asked about it in my next report. It concerns what comes after the sound and animation pass, so nothing in the present work waits on it.
+
+What every sound result so far lacks: nobody has listened. The tests run with the game's master volume at 0, and a playing id is not a heard sound; the native and Blueprint sounds (weapon fire, reload, footsteps, impacts) are not even visible to the script census. The Wwise engine can write what it sends to the speakers into a WAV file with markers, and the client still carries the three reflected functions for it on `UAkGameplayStatics` (`StartOutputCapture`, `AddOutputCaptureMarker`, `StopOutputCapture`; names read in the image as ASCII at image+0x82f513f, +0x82ef03b and +0x82f5292; the game's script never calls them). Whether they do anything in this shipping build, and where the file lands, is not known. Run `listen0` measures that and nothing else; it changes nothing a build loads.
+
+New for it, none of it loaded by a build: `mod/probe/sound-capture.js` (start, mark, stop; other probes can mark through `global.soundCapture.mark`); in the runner a stage `script:<file>[:<word>[:<seconds>]]` that sends one file under `mod/probe` or `mod/candidate` as it is, and `-MasterVolume` (the game's own master volume, 0 to 1, instead of 0); `tools/read-sound-capture.py` (length, peak, markers, level before and after each marker, onsets; its `--self-test` passes); seven new checks in the runner's dry run (0 problems).
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag listen0 -MasterVolume 0.3 -Stages script:mod/probe/sound-capture.js:start:1,recoil,reload,script:mod/probe/sound-capture.js:stop:2,script:mod/probe/sound-capture.js:start-absolute:1,recoil,script:mod/probe/sound-capture.js:stop:2,leave
+
+The game is audible during this run, at 30 percent of its master volume: a recording of silence would say nothing. The first capture is named without a folder (the engine decides where it goes), the second with the full path of `logs`.
+
+What the run is to answer. It is a measurement: no fix depends on it and v60 stays as it is whatever comes out.
+
+1. `logs/feel-listen0-script-1-sound-capture-start.json`: whether `start-kind`, `marker-kind` and `stop-kind` are "function", and whether there is an `error`.
+2. Whether a file whose name begins `smcapture-listen0-a` exists after the run under `runtime/client`, under `%LOCALAPPDATA%\Spectre`, or in a folder the probe's reply names; and whether `logs/smcapture-listen0-b.wav` exists. For each one found: its size and what `tools/read-sound-capture.py` reads from it (length, markers, peak).
+3. The capture "works" if there is a file with at least 10 s of audio whose peak is above 1 percent of full scale and which holds the markers `capture-begin` and `capture-end`. Anything less is written down as what it is.
+4. Expected of the run as a whole, as in every run: "30 setup steps ran in-game", after the leave "menu return: launcher reports the main menu ready again", and the run ends "completed with the game still running". If one of these fails with the capture in use, the capture is not used again until the cause is known.
+
+**Run `listen0` (18:49 to 18:52): the engine's own recording works, and for the first time something has listened.** Measured, from `logs/hands-off-listen0.txt`, the four `logs/feel-listen0-script-*` replies and the recording itself.
+
+1. All three functions are there as functions and none raised an error (`start-kind`, `marker-kind`, `stop-kind` all "function"; they return nothing).
+2. The capture named without a folder was written to `%LOCALAPPDATA%\Spectre\Saved\Wwise\smcapture-listen0-a.wav` (5,394,622 bytes). The capture named with the full path of `logs` left no file anywhere I searched (the project, `%LOCALAPPDATA%\Spectre`, Documents). So a capture takes a bare name and lands in `Saved\Wwise`.
+3. It works by the term set: 28.10 s of two-channel, 48,000 Hz, 16-bit audio; peak 0.274 of full scale at master volume 0.3; both markers in the file, `capture-begin` at 0 ms and `capture-end` at 28,096 ms (the probe's own clock said 28,089 ms).
+4. The run as a whole: "30 setup steps ran in-game in 297 ms", "menu return: launcher reports the main menu ready again", "game still running 30 s after leaving the range", "session listen0 completed with the game still running". The line "saved settings changed by this run and restored: GameUserSettings.ini, Engine.ini" is the same as in `sounds1`, `sounds2` and `barrier2`; it is not from the volume.
+
+What the recording holds (read with `tools/read-sound-capture.py --onsets`; an onset is a climb of at least 12 dB above the 100 ms before it):
+
+- Three onsets 1,190 and 1,200 ms apart (2,220, 3,410, 4,610 ms; -27 to -29 dBFS): the three hip shots the `taps` probe sent 1,200 ms apart.
+- Four onsets 190 to 260 ms apart (9,240 to 9,900 ms; up to -21 dBFS): the fast string of five (the fifth is not separate from the fourth's tail by this rule).
+- Two onsets 1,200 ms apart (15,900 and 17,100 ms): the two aimed shots.
+- Five onsets within 930 ms (22,830 to 23,760 ms; -38 to -58 dBFS): the reload.
+- Between them the level is digital silence (the median 10 ms is at the floor, -120 dBFS; above -60 dBFS for 20 percent of the time). So in the range nothing sounds while the player stands still: no ambience. Whether the original range had any is not known.
+
+So the pistol's fire and reload sounds, which are native and invisible to the script census, do reach the engine's output in v60. This is the first evidence of a sound that is not a returned id. What it cannot say: which sound it is, whether it is the right one, how it sounds to a person. That stays the player's test.
 
 ## Open decisions
 

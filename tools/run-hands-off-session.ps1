@@ -49,6 +49,12 @@
 # 'combatevents' (fresh dummy, six rounds) does the same with mod/candidate/damage-feedback-v4.js and
 # mod/candidate/local-combat-events.js installed, then removes both and sends mod/restore-local-damage-feedback.js
 # again. That adapter is then a reinstalled one with counters from zero: 'hitsetup' belongs before it.
+# 'script:<file>[:<word>[:<seconds>]]' sends one file under mod/probe or mod/candidate as it is, with
+# global.scriptStageWord (the word), global.scriptStageTag (the session tag) and global.scriptStageLogs (the logs
+# folder) set first, saves the reply as feel-<Tag>-script-<n>-<file name>[-<word>].json and then waits the seconds.
+# For measurement scripts that need no stage of their own; nothing is removed afterwards.
+# -MasterVolume (0 to 1) sets the game's own master volume to that instead of 0, for sessions that record what the
+# game plays (mod/probe/sound-capture.js): the test is then audible at that volume.
 # 'baseline' then 'client' (v56 or later) record the same aim and movement inputs under the
 # frame pacing the range starts with and with the fixed-tick frame limiter switched off.
 # 'pace' needs build v54 or later (frame trace and timer period commands).
@@ -56,7 +62,7 @@ param([string]$Tag = 'auto',
       [string[]]$Stages = @('idle','frames','aim','recoil','reload','move','dummy','leave','reenter'),
       [int]$IdleSeconds = 20, [int]$BuildVersion = 0, [switch]$KeepOpen, [switch]$Visible, [switch]$DirectRange,
       [switch]$Audible, [switch]$Force, [switch]$HoldHandoff, [switch]$AimOriginalFirst,
-      [string]$Kits = '', [string]$KitPass = 'asis')
+      [string]$Kits = '', [string]$KitPass = 'asis', [string]$MasterVolume = '')
 $ErrorActionPreference = 'Stop'
 # Started with -File, a comma-separated list arrives as one string, not an array.
 $Stages = @($Stages | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -214,14 +220,20 @@ function Snapshot-Recorder([string]$Label) {
     $script:snapshots++
     Copy-Shared (Join-Path $logs 'blackbox.bin') (Join-Path $logs ('blackbox-{0}-{1:00}-{2}.bin' -f $Tag, $script:snapshots, $Label))
 }
-$silence = "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const gi=USpectreGameInstance.Cast(LibGameplay.GetGameInstance(GWorld));if(!gi)return JSON.stringify({silenced:false,error:'no game instance'});gi.SetMasterVolume(0);return JSON.stringify({silenced:true});}catch(e){return JSON.stringify({silenced:false,error:String(e)});}})();"
+$volumeText = '0'
+if ($MasterVolume) {
+    $volumeValue = [double]::Parse($MasterVolume, [Globalization.CultureInfo]::InvariantCulture)
+    if ($volumeValue -lt 0 -or $volumeValue -gt 1) { throw '-MasterVolume takes a value from 0 to 1.' }
+    $volumeText = $volumeValue.ToString('0.###', [Globalization.CultureInfo]::InvariantCulture)
+}
+$silence = "(function(){if(typeof GWorld==='undefined')return 'Aux';try{const gi=USpectreGameInstance.Cast(LibGameplay.GetGameInstance(GWorld));if(!gi)return JSON.stringify({silenced:false,error:'no game instance'});gi.SetMasterVolume($volumeText);return JSON.stringify({silenced:true});}catch(e){return JSON.stringify({silenced:false,error:String(e)});}})();"
 $script:silenced = $false
 function Set-Silence([string]$When, [switch]$Quiet) {
     # The game's own master volume, for this process only: the saved setting is not touched.
     if ($Audible) { return }
     try {
         $result = Invoke-GameScript $silence 6
-        if ($result -match '"silenced":true') { if (!$script:silenced -or !$Quiet) { Say "silence ($When): applied" }; $script:silenced = $true }
+        if ($result -match '"silenced":true') { if (!$script:silenced -or !$Quiet) { Say "silence ($When): applied$(if ($volumeText -ne '0') { " (master volume $volumeText, AUDIBLE)" })" }; $script:silenced = $true }
         elseif (!$Quiet) { Say "silence ($When): $result" }
     } catch { if (!$Quiet) { Say "silence ($When) not applied: $_" } }
 }
@@ -236,6 +248,29 @@ function Save-GameConsole([string]$Name) {
         $count = if (Test-Path -LiteralPath $file) { @(Get-Content -LiteralPath $file).Count } else { 0 }
         Say "log console ($Name): $count lines saved to console-$Tag-$Name.txt"
     } catch { Say "log console ($Name) not read: $_" }
+}
+function Invoke-ScriptStage([string]$Stage) {
+    # 'script:<file>[:<word>[:<seconds>]]': one measurement script as it is. The word, the tag and the logs folder are
+    # given to it as globals; the folder is spelled in character codes because the engine rewrites reflected names
+    # in script text, string literals included.
+    $parts = $Stage.Split(':')
+    $relative = if ($parts.Count -gt 1) { $parts[1] } else { '' }
+    $word = if ($parts.Count -gt 2) { $parts[2] } else { '' }
+    $wait = 0
+    if ($parts.Count -gt 3 -and !([int]::TryParse($parts[3], [ref]$wait))) { Say "script stage: '$($parts[3])' is not a number of seconds"; return }
+    if ($relative -notmatch '^mod/(probe|candidate)/[A-Za-z0-9._-]+\.js$') { Say "script stage: '$relative' is not a file under mod/probe or mod/candidate"; return }
+    if ($word -notmatch '^[A-Za-z0-9._-]*$') { Say "script stage: word '$word' refused"; return }
+    $file = Join-Path $root $relative
+    if (!(Test-Path -LiteralPath $file)) { Say "script stage: $relative not found"; return }
+    $script:scriptStages = [int]$script:scriptStages + 1
+    $name = 'script-{0}-{1}' -f $script:scriptStages, [IO.Path]::GetFileNameWithoutExtension($relative)
+    if ($word) { $name += "-$word" }
+    $codes = ($logs.Replace('\', '/').ToCharArray() | ForEach-Object { [int]$_ }) -join ','
+    $text = "if(typeof GWorld!=='undefined'){global.scriptStageWord='$word';global.scriptStageTag='$($Tag.ToLowerInvariant() -replace '[^a-z0-9]', '')';global.scriptStageLogs=String.fromCharCode($codes);}`n" + (Get-Content -LiteralPath $file -Raw)
+    $reply = Invoke-GameScript $text 30
+    if ($reply) { Save $name $reply; Say "script $relative $(if ($word) { "($word) " })answered: $(if ("$reply".Length -gt 1400) { "$reply".Substring(0, 1400) } else { $reply })" }
+    else { Say "script $relative $(if ($word) { "($word) " })gave no reply" }
+    if ($wait -gt 0) { Start-Sleep -Seconds $wait }
 }
 $collectSource = Get-Content -LiteralPath (Join-Path $root 'mod/probe/feel-probe-collect.js') -Raw
 $probeSource = Get-Content -LiteralPath (Join-Path $root 'mod/probe/feel-probe-start.js') -Raw
@@ -1709,7 +1744,10 @@ try {
                     Start-Sleep -Seconds 6
                 }
             }
-            default { Say "unknown stage '$stage' skipped" }
+            default {
+                if ($stage -like 'script:*') { try { Invoke-ScriptStage $stage } catch { Say "script stage: $_" } }
+                else { Say "unknown stage '$stage' skipped" }
+            }
         }
     }
     Snapshot-Recorder 'end'

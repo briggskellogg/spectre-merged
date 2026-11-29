@@ -98,6 +98,33 @@ function Adapter([int]$Executions, [int]$Sent, [int]$Kills, [string]$Errors = '[
     return '{"version":3,"active":true,"hooked":true,"match":"name","components":' + (2 * $Executions) + ',"adds":' + (2 * $Executions) + ',"unmatched":' + $Unmatched + ',"executions":' + $Executions + ',"notAvatar":0,"notApplied":0,"sent":' + $Sent + ',"kills":' + $Kills + ',"noKillHandler":0,"otherShooters":0,"selfDamage":0,"noVictimPlayerState":0,"leftToGame":0,"unsolicited":0,"errors":' + $Errors + ',"recent":[{"at":1,"victim":"x","health":-20,"armor":0,"asked":[-26,0],"head":false,"limb":false,"kill":true,"brokeArmor":false,"lastLiving":[true,true],"killsThisRound":[7,7]}]}'
 }
 
+# ---- the 'script:' stage: what is sent and saved for a good name, and that other files are refused
+. ([scriptblock]::Create((Get-RunnerFunction 'Invoke-ScriptStage')))
+$scriptCases = @(
+    @{ stage = 'script:mod/probe/sound-capture.js:start:2'; sent = 1; save = 'save:script-1-sound-capture-start'; say = 'script mod/probe/sound-capture.js (start) answered: {"word":"start"}' },
+    @{ stage = 'script:mod/probe/sound-capture.js'; sent = 1; save = 'save:script-1-sound-capture'; say = 'script mod/probe/sound-capture.js answered: {"word":"start"}' },
+    @{ stage = 'script:mod/restore-local-grenades.js'; sent = 0; save = ''; say = "script stage: 'mod/restore-local-grenades.js' is not a file under mod/probe or mod/candidate" },
+    @{ stage = 'script:mod/probe/../restore-local-grenades.js'; sent = 0; save = ''; say = "script stage: 'mod/probe/../restore-local-grenades.js' is not a file under mod/probe or mod/candidate" },
+    @{ stage = 'script:mod/probe/no-such-file.js'; sent = 0; save = ''; say = 'script stage: mod/probe/no-such-file.js not found' },
+    @{ stage = 'script:mod/probe/sound-capture.js:bad word'; sent = 0; save = ''; say = "script stage: word 'bad word' refused" },
+    @{ stage = 'script:mod/probe/sound-capture.js:stop:soon'; sent = 0; save = ''; say = "script stage: 'soon' is not a number of seconds" }
+)
+foreach ($case in $scriptCases) {
+    Reset-Run
+    $script:scriptStages = 0
+    $script:replies = @('{"word":"start"}')
+    try { Invoke-ScriptStage $case.stage } catch { [void]$script:said.Add("THREW: $_") }
+    $text = if ($script:scripts.Count) { [string]$script:scripts[0] } else { '' }
+    $wantLogs = 'String.fromCharCode(' + ((($logs.Replace('\', '/')).ToCharArray() | ForEach-Object { [int]$_ }) -join ',') + ')'
+    $ok = ($script:scripts.Count -eq $case.sent) -and (@($script:said | Where-Object { $_ -eq $case.say }).Count -eq 1) -and !@($script:said | Where-Object { $_ -like 'THREW*' }).Count
+    if ($case.sent) {
+        $ok = $ok -and $text.StartsWith("if(typeof GWorld!=='undefined'){global.scriptStageWord='") -and $text.Contains("global.scriptStageTag='dry';") -and $text.Contains($wantLogs) -and $text.Contains('// PROBE, for an unattended test session only.') -and (@($script:actions | Where-Object { $_ -eq $case.save }).Count -eq 1)
+    } else { $ok = $ok -and !@($script:actions | Where-Object { $_ -like 'save:*' }).Count }
+    if (!$ok) { $bad++ }
+    '{0} script stage, {1}' -f $(if ($ok) { 'ok  ' } else { 'BAD ' }), $case.stage
+    if (!$ok) { Show-Said }
+}
+
 # ---- hitsetup: the verdict for a range of answers
 $expected = 'S_HitMarker_Armor', 'S_HitMarker_Armor', 'S_Break_Armor', 'S_HitMarker_Armor', 'S_HitMarker_Body', 'S_HitMarker_Body', 'S_HUD_Kill_2ndBody', 'S_HUD_Kill_Trial_Epic_Kill1'
 $script:feedbackRuns = 0
