@@ -857,6 +857,34 @@ What this says, as a reading: v61 also ended on a thread that was not the game t
 
 So the crash with two bodies in one area is still in v60, with its reproduction and now two guards that did not work and why they probably did not.
 
+**Correction (November 28, 23:40 to 23:59): what ended v61 and v62. The reading above about the lent net driver is withdrawn.** Nothing was launched for this; it is read from files that were on disk the whole time and that no earlier reading used.
+
+The source. Each time the game ends by itself the engine writes a folder `%LOCALAPPDATA%\Spectre\Saved\Crashes\UE4CC-Windows-<id>_0001` holding `UE4Minidump.dmp` (about 11.8 MB: the fault, every thread's registers and stack, the module list) and `CrashContext.runtime-xml`. There are seven, one for each run since November 27 that ended by itself. `tools/read-crash-dump.py` reads them (`list`, `latest`, `--stack N`, `--modules`, `--threads`).
+
+| Written | Run | The fault in the dump |
+|---|---|---|
+| Nov 27 21:05 | `kits1` | read of 0x158 at game+0x30e365e, game thread |
+| Nov 27 21:35 | `ver61` | execute of `unreal-runtime.dll`+0x1, a thread that was only just started |
+| Nov 27 21:46 | `barrier1` | read of 0x158 at game+0x30e365e, game thread |
+| Nov 28 19:45 | `swap2` | read of 0x158 at game+0x30e365e, game thread |
+| Nov 28 19:49 | `swap3` | read of 0x158 at game+0x30e365e, game thread |
+| Nov 28 19:53 | `swap4` | read of 0x158 at game+0x30e365e, game thread |
+| Nov 28 20:43 | `v62swap` | execute of `unreal-runtime.dll`+0x1, a thread that was only just started |
+
+What ended v61 and v62, measured. In both dumps the faulting thread's instruction pointer is the second byte of the module `unreal-runtime.dll` (its file header, which is not code: bytes `5a 78 00 01`), the access is "execute", and the thread's stack holds nothing but the two frames every new thread starts with (kernel32+0x2dda7, ntdll+0xc9c5c). So a thread was created with that address as its start, and it died on its first instruction; the engine's handler then closed the game with exit code 3. The flight recorder said the same in its first lines, which I did not take as the cause: "exit path: unhandled exception + 71.7s code 0xc0000005 (access violation) at 0x7ffbc7c00001" for `v62swap` and "+ 42.7s ... at 0x7ffc49400001" for `ver61`.
+
+What I misread, and why it was wrong. I took the last unusual line of the recorder's exception list, "0xc0000096 privileged instruction at 0x7ffbc81c1677 on thread 32184", for the end. That address is `unreal-runtime.dll`+0x5c1677, and the same exception is in runs that passed, every ten seconds on changing threads (`swap5`: +277.7, +287.7, +297.7 and +307.7 s) and in `swap3`. The "execute of 0x7ffbc17c3c50" lines beside it are `game-prereqs.dll`+0x3c50 and are in every run too. Both are routine. The "reading" built on it (another thread seeing a networked world while the guard lends the net driver) has nothing measured behind it: v60's guard lends in every run for its seven components.
+
+What v61 and v62 share. Each wrote into the game image's own pages, which no build of the v60 line had done: v61 two entries of tables in the image's read-only data (image+0x7662340 and +0x76df720), v62 four bytes of code (image+0x30c1839). v61 wrote at +36.0 s and was ended at +42.7 s; v62 wrote at +32.9 s and was ended at +71.7 s. This project has seen the same end before: `SPECTRE-MERGED.md` line 84, "v19 and v20 subsequently crashed on a background thread at unreal-runtime.dll+1 ... A v20 Baseline session with no gameplay code-page edits ran approximately 15 minutes", and the checkpoint of November 2. `unreal-runtime.dll` (38,603,408 bytes) and `game-prereqs.dll` belong to the stock client (`downloads/client-inventory.json`, `Spectre/Binaries/Win64`).
+
+Read from this (inferred, not measured): the client's own protection watches the image's pages, and when one has changed it ends the game by starting a thread on its own first byte, seconds to under a minute later. Not known: what exactly it compares and how often, and whether every page is watched.
+
+The rule, which was in the code as a comment (`tools/LocalNativeCopy.h` line 8, "Original executable pages remain unchanged") and which v61 and v62 both broke: **the bridge writes nothing into the game image, neither code nor data.** Everything v60 does is outside it: copies of functions in its own memory, table pointers inside single objects, function pointers inside function objects, one field of the world for the length of a sort. The v62 review listed the write as its finding 7 ("first write to the image's executable code in the v60 line") without knowing what it costs.
+
+What the crash in v60 is, now measured instead of inferred. In all five dumps of it the faulting instruction is `mov r13,[rax+0x158]` with rax 0, on the game thread, and the return address above it is game+0x30c183d, the instruction after the game's own tick's call of the sort, with no frame of the bridge in between. So every time it was a component that the bridge had never moved onto its guarded copy; the guard was not asked. The guard itself has not failed in any run.
+
+So the task is the one v61 was aimed at, with the rule kept: every component of the two classes on the guarded copy, however its actor was made, and nothing written into the image. v61 and v62 stay staged and are not to be run again.
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.
