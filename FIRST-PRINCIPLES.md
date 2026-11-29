@@ -1095,6 +1095,12 @@ What the run was for:
 
 Written down, not deciding: `loops`, `loop-questions` (a loop that follows its emitter asks on every fixed tick while it plays), the `loop-stop` and silent counts, and the `instant` counts again.
 
+**Run `wide2` (02:16 to 02:23): the three terms hold. With the word, the three loop operations start their loops; one more loop than before comes back as playing.** "kits (loops): walked 9 of 9" with the same slot counts as `wide1`, "completed with the game still running", census 0. The wide report: `loops-too` true, no errors, `served-loop` 3, `loop-questions` 186, `other-kinds` empty, `loops` ["Recon_Reveal", "", "Remnant_Forcefield"]. "world sounds report 1": `loop-start` calls 8, played 5, silent 3 (`wide1`: 5, 4, 1); `loop-update` 4,066; `loop-stop` 6; `instant` 78, 77, 1 as in `wide1`.
+
+Read from this: three more loops were asked for than without the word, and one of them is now a playing sound. One of the three has an empty name (an operation that was never given a loop: silence is right for it). Of "Recon_Reveal" and "Remnant_Forcefield" one plays and one comes back silent, as "MedicShieldActor" did earlier (a name the game's loop table does not hold); which is which the counts do not say. The 186 questions are the playing loop following its emitter for about three seconds of fixed ticks. Not done yet: naming the one that plays, and a person hearing it.
+
+Where the sound candidates stand at 02:25. Three things have been shown in the game tonight and none is in the player's build: the trap's machine (arms, cannot trigger), the wider answer for one-shot sounds (only the trap's sound uses it today) and for loops (one ability loop more). The loops are the part that would change something for the player by itself. Putting the wider answer into the range setup needs a setup file, a line in the step list, the leave handler and a proving run through the setup, as the swap's sound had; that is the next sound step, after bridge v64's run.
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.
