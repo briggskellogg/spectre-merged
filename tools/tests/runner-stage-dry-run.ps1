@@ -28,7 +28,8 @@ function Get-RunnerFunction([string]$Name) {
 foreach ($name in 'Get-HitSummary', 'Get-ProbeSounds', 'Get-Counter', 'Copy-Shared', 'Get-Field', 'Get-List', 'Get-ShortName', 'Test-Json', 'Read-Saved', 'Get-GameValue', 'Get-GameObject',
     'Invoke-Reader', 'Get-AimTraceLines', 'Get-AbilityLines', 'Invoke-AbilityPass', 'Get-ServerFactLines', 'Invoke-ServerFacts', 'Get-CombatEventLines', 'Remove-AimChoice',
     'Send-KitSelect', 'Read-KitReport', 'Wait-KitSelection', 'Get-KitSelectionLine', 'Get-KitSlotEffect', 'Get-KitAbilityLines', 'Invoke-KitAbilityPass', 'Invoke-KitWalk',
-    'ConvertTo-CensusLabel', 'Get-CensusWords', 'Start-CensusPhase', 'Get-CensusPart', 'Get-CensusLines', 'Save-CensusPhase', 'Close-CensusPhase', 'Wait-CensusDummy', 'Invoke-PresentationCensus') {
+    'ConvertTo-CensusLabel', 'Get-CensusWords', 'Start-CensusPhase', 'Get-CensusPart', 'Get-CensusLines', 'Save-CensusPhase', 'Close-CensusPhase', 'Wait-CensusDummy', 'Invoke-PresentationCensus',
+    'Invoke-DeathPresentationStage') {
     . ([scriptblock]::Create((Get-RunnerFunction $name)))
 }
 # The runner's own way of finding python.
@@ -1054,6 +1055,72 @@ Test-CensusCase 'the census not taken: the bridge''s reason said, nothing saved'
 Test-CensusCase 'a line without some fields: saved with null, the missing ones named' @('Overlap census: instances=4 on-bridge-table=4') 1 @('bridge:overlapcensus', 'save:overlap-census-1') @(
     'overlap census 1: not in the line: on-image-table, on-other-table, image-table-template, image-table-range-world, image-table-elsewhere, unreadable, range-configured, armed, classes-on-bridge-wrapper, classes-on-game-wrapper, constructions-seen, constructions-moved, constructions-template, constructions-off-thread, constructions-unarmed, sort-declines',
     'overlap census 1: instances in the range world still on an image table: NOT IN THE LINE') @{ 'overlap-census-1' = '{"census":1,"instances":4,"on-bridge-table":4,"on-image-table":null,"on-other-table":null,"image-table-template":null,"image-table-range-world":null,"image-table-elsewhere":null,"unreadable":null,"range-configured":null,"armed":null,"classes-on-bridge-wrapper":null,"classes-on-game-wrapper":null,"constructions-seen":null,"constructions-moved":null,"constructions-template":null,"constructions-off-thread":null,"constructions-unarmed":null,"sort-declines":null}' }
+# ---- deathon, deathoff, deathstatus (v64): the command, the bridge's status line read back, saved with fixed field names
+$deathFields = @('status', 'on', 'installed', 'pending', 'rings', 'remembered', 'passed-off', 'passed-inside', 'passed-not-qualified', 'passed-repeat',
+    'passed-full', 'passed-other-thread', 'other-entries', 'calls', 'routine-calls', 'routine-rang', 'bridge-event-calls', 'plain-event-calls',
+    'dropped', 'installs', 'refusals', 'removals', 'word', 'reason')
+function New-DeathLine([int]$On, [int]$Rings, [string]$Reason) {
+    return "Death presentation status: on=$On installed=$On pending=0 rings=$Rings remembered=1 passed-off=0 passed-inside=1 passed-not-qualified=0 passed-repeat=0 passed-full=0 passed-other-thread=0 other-entries=41 calls=1 routine-calls=1 routine-rang=1 bridge-event-calls=0 plain-event-calls=0 dropped=0 installs=1 refusals=0 removals=0; reason: $Reason"
+}
+function Test-DeathCase([string]$Label, [string[]]$Stages, [string[]]$Lines, [string[]]$WantActions, [string[]]$WantSaid, [hashtable]$WantFiles, [string[]]$NotSaid = @()) {
+    Reset-Run
+    $script:deathStatuses = 0; $script:deathMark = $null
+    $script:bridgeLines = $Lines
+    foreach ($stage in $Stages) { Run-Stage $stage }
+    $problems = @()
+    if (($script:actions -join '|') -ne ($WantActions -join '|')) { $problems += "actions: $($script:actions -join ' / ')" }
+    foreach ($missing in (Test-Said $WantSaid)) { $problems += "not said: $missing" }
+    foreach ($line in @($script:said | Where-Object { $_ -like 'THREW*' -or $_ -match '^death(on|off|status): ' })) { $problems += $line }
+    foreach ($pattern in $NotSaid) { if (@($script:said | Where-Object { $_ -like $pattern }).Count) { $problems += "said, and should not be: $pattern" } }
+    foreach ($name in $WantFiles.Keys) {
+        $file = Join-Path $logs "feel-dry-$name.json"
+        if (!(Test-Path -LiteralPath $file)) { $problems += "no file feel-dry-$name.json"; continue }
+        $text = [IO.File]::ReadAllText($file)
+        if ($text -ne $WantFiles[$name]) { $problems += "feel-dry-$name.json is $text" }
+        $parsed = $null; try { $parsed = $text | ConvertFrom-Json } catch { $problems += "feel-dry-$name.json is not JSON" }
+        if ($parsed -and (@($parsed.PSObject.Properties | ForEach-Object { $_.Name }) -join ',') -ne ($deathFields -join ',')) { $problems += "feel-dry-$name.json field names differ" }
+    }
+    $extra = @(Get-ChildItem -LiteralPath $logs -Filter 'feel-dry-death-status-*.json' | Where-Object { !$WantFiles.ContainsKey($_.BaseName.Substring(9)) })
+    if ($extra.Count) { $problems += "unexpected files: $(($extra | ForEach-Object { $_.Name }) -join ', ')" }
+    if ($problems.Count) { $script:bad++; "BAD  death stages, $Label"; foreach ($p in $problems) { "       $p" }; Show-Said 300 } else { "ok   death stages, $Label" }
+}
+$deathJson = '{"status":1,"on":1,"installed":1,"pending":0,"rings":2,"remembered":1,"passed-off":0,"passed-inside":1,"passed-not-qualified":0,"passed-repeat":0,"passed-full":0,"passed-other-thread":0,"other-entries":41,"calls":1,"routine-calls":1,"routine-rang":1,"bridge-event-calls":0,"plain-event-calls":0,"dropped":0,"installs":1,"refusals":0,"removals":0,"word":"on","reason":"on"}'
+Test-DeathCase 'deathon: the command sent, the line read back and saved, the bridge''s own lines said' @('deathon') @(
+    'Command=abc:deathpresentation on', 'Death presentation proof: dummy=1d0 class=BP_Spectre_Bot_ShootingRange_Dummy_C (1e0) dummies in the range world=1',
+    'Death presentation installed: event graph 2a0 +0x108 now this bridge''s doorbell 7ff0 (was game+3bb9ad0), entry 0x10c, dummy class BP_Spectre_Bot_ShootingRange_Dummy_C',
+    (New-DeathLine 1 2 'on')) @('bridge:deathpresentation on', 'save:death-status-1') @(
+    'death presentation 1: bridge: Death presentation proof: dummy=1d0 class=BP_Spectre_Bot_ShootingRange_Dummy_C (1e0) dummies in the range world=1',
+    'death presentation 1: bridge: Death presentation installed: event graph 2a0 +0x108 now this bridge''s doorbell 7ff0 (was game+3bb9ad0), entry 0x10c, dummy class BP_Spectre_Bot_ShootingRange_Dummy_C',
+    'death presentation 1 (on): on 1, installed 1; rings 2 (remembered 1, passed inside the bridge''s call 1, not qualifying 0, while off 0, repeats 0); deferred calls 1: the death routine 1, it made the event call 1, the bridge made it 0, plain event calls 0, dropped 0; pending 0; reason: on') @{ 'death-status-1' = $deathJson } @('*NOT INSTALLED*', '*: bridge: Death presentation status:*')
+Test-DeathCase 'deathon refused: said NOT INSTALLED with the reason, the differences said, the file saved' @('deathon') @(
+    'Death presentation proof differs: the override''s flags are 0x8020800, not 0x8080800',
+    'Death presentation not installed: 1 differences; nothing written, the piece stays off',
+    (New-DeathLine 0 0 'refused: the override''s flags are 0x8020800, not 0x8080800')) @('bridge:deathpresentation on', 'save:death-status-1') @(
+    'death presentation 1: bridge: Death presentation proof differs: the override''s flags are 0x8020800, not 0x8080800',
+    'death presentation 1: NOT INSTALLED - the range runs as v63 (refused: the override''s flags are 0x8020800, not 0x8080800)') @{
+    'death-status-1' = $deathJson.Replace('"on":1,"installed":1', '"on":0,"installed":0').Replace('"rings":2', '"rings":0').Replace('"reason":"on"', '"reason":"refused: the override''s flags are 0x8020800, not 0x8080800"') }
+Test-DeathCase 'deathon, deathstatus, deathoff: three files, numbered, each with its word' @('deathon', 'deathstatus', 'deathoff') @((New-DeathLine 1 2 'on')) @(
+    'bridge:deathpresentation on', 'save:death-status-1', 'bridge:deathpresentation status', 'save:death-status-2', 'bridge:deathpresentation off', 'save:death-status-3') @(
+    'death presentation 3 (off): on 1, installed 1*') @{ 'death-status-1' = $deathJson; 'death-status-2' = $deathJson.Replace('"status":1', '"status":2').Replace('"word":"on"', '"word":"status"');
+    'death-status-3' = $deathJson.Replace('"status":1', '"status":3').Replace('"word":"on"', '"word":"off"') }
+Test-DeathCase 'a reason with quotes and backslashes is saved without them' @('deathstatus') @((New-DeathLine 0 0 'off (a "quoted" \ word)')) @('bridge:deathpresentation status', 'save:death-status-1') @(
+    'death presentation 1 (status): on 0, installed 0*') @{ 'death-status-1' = $deathJson.Replace('"on":1,"installed":1', '"on":0,"installed":0').Replace('"rings":2', '"rings":0').Replace('"word":"on"', '"word":"status"').Replace('"reason":"on"', '"reason":"off (a quoted  word)"') }
+Test-DeathCase 'the bridge''s colon lines, rings, calls and a game fault are said (review)' @('deathstatus') @(
+    'Death presentation: already on', 'Death presentation: tick stopped after exception=c0000005',
+    'Death presentation ring 1: pawn=1d0 index=7 entry=0x10c outcome=remembered for the next timer tick (the graph does not run now)',
+    'Death presentation call 1: ring=1 pawn=1d0 index=7 delay=31 ms outcome=the death routine ran and made the event call (the graph ran once, inside it)',
+    'ProcessEvent exception=c0000005', 'Server call census bound controller and 2 bodies ok=1',
+    (New-DeathLine 1 2 'on')) @('bridge:deathpresentation status', 'save:death-status-1') @(
+    'death presentation 1: bridge: Death presentation: already on', 'death presentation 1: bridge: Death presentation: tick stopped after exception=c0000005',
+    'death presentation 1: bridge: Death presentation ring 1: pawn=1d0 index=7 entry=0x10c outcome=remembered*',
+    'death presentation 1: bridge: Death presentation call 1: ring=1 pawn=1d0 index=7 delay=31 ms outcome=the death routine ran*',
+    'death presentation 1: bridge: ProcessEvent exception=c0000005') @{ 'death-status-1' = $deathJson.Replace('"word":"on"', '"word":"status"') } @(
+    '*: bridge: Server call census*', '*: bridge: Death presentation status:*')
+Test-DeathCase 'a bridge without the command: said, nothing saved' @('deathon') @('Command=abc:deathpresentation on') @('bridge:deathpresentation on') @(
+    'death presentation 1 (on): the bridge logged no status line (a bridge before v64, or the log was not readable)') @{}
+Test-DeathCase 'a line without some fields: saved with null, the missing ones named' @('deathstatus') @('Death presentation status: on=0 installed=0; reason: off') @('bridge:deathpresentation status', 'save:death-status-1') @(
+    'death presentation 1: not in the line: pending, rings, remembered, passed-off, passed-inside, passed-not-qualified, passed-repeat, passed-full, passed-other-thread, other-entries, calls, routine-calls, routine-rang, bridge-event-calls, plain-event-calls, dropped, installs, refusals, removals') @{
+    'death-status-1' = '{"status":1,"on":0,"installed":0,"pending":null,"rings":null,"remembered":null,"passed-off":null,"passed-inside":null,"passed-not-qualified":null,"passed-repeat":null,"passed-full":null,"passed-other-thread":null,"other-entries":null,"calls":null,"routine-calls":null,"routine-rang":null,"bridge-event-calls":null,"plain-event-calls":null,"dropped":null,"installs":null,"refusals":null,"removals":null,"word":"status","reason":"off"}' }
 
 $bad = $script:bad
 

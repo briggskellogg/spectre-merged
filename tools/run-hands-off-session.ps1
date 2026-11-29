@@ -21,6 +21,9 @@
 # leave, reenter.
 # 'overlapcensus' (build v63 or later) sends the bridge's overlap census and saves its counts as
 # logs/feel-<Tag>-overlap-census-<n>.json; the line it prints for image-table-range-world must read 0.
+# 'deathon', 'deathoff', 'deathstatus' (build v64 or later) send the bridge's 'deathpresentation on', 'off' or 'status'
+# (tools/LocalDeathPresentation.h), print its status line and save the counts as logs/feel-<Tag>-death-status-<n>.json
+# (n counts the three stages together). The piece is off at every range setup; 'deathon' belongs after 'gate'.
 # 'presentation' (after 'gate'; fresh dummy, six rounds) records what the game's script asks to play (sounds,
 # animations, effects, gameplay cues; mod/probe/presentation-census.js) with the bridge's cue census on, in named
 # phases: standing, six pistol shots with the kill, the dummy's respawn, a reload, and the kits Soldier, Guardian and
@@ -341,6 +344,47 @@ function Get-BridgeLines([int]$After, [string]$Pattern, [int]$Max = 60) {
     $file = Join-Path $logs 'range-bridge.log'
     if (!(Test-Path -LiteralPath $file)) { return @() }
     try { return @(Get-Content -LiteralPath $file | Select-Object -Skip $After | Where-Object { $_ -match $Pattern } | Select-Object -First $Max | ForEach-Object { $_ -replace '^\[[0-9/]+\]\s*', '' }) } catch { return @() }
+}
+function Invoke-DeathPresentationStage([string]$Word) {
+    # Stages 'deathon', 'deathoff', 'deathstatus' (build v64 or later, tools/LocalDeathPresentation.h): the bridge's
+    # 'deathpresentation <word>' command and its one "Death presentation status:" line, saved as
+    # feel-<Tag>-death-status-<n>.json with the line's own field names in a fixed order, then the word and the reason.
+    # Also said: every other "Death presentation" line the bridge logged since the previous use of these stages
+    # (the proof, a refusal, the install, the removal, each ring and each deferred call with its delay).
+    $script:deathStatuses = [int]$script:deathStatuses + 1
+    $n = $script:deathStatuses
+    $fields = @('on', 'installed', 'pending', 'rings', 'remembered', 'passed-off', 'passed-inside', 'passed-not-qualified', 'passed-repeat',
+        'passed-full', 'passed-other-thread', 'other-entries', 'calls', 'routine-calls', 'routine-rang', 'bridge-event-calls', 'plain-event-calls',
+        'dropped', 'installs', 'refusals', 'removals')
+    $mark = Get-BridgeLineCount
+    $from = if ($null -ne $script:deathMark) { [int]$script:deathMark } else { $mark }
+    Send-BridgeCommand "deathpresentation $Word"
+    $line = $null
+    for ($try = 0; $try -lt 20 -and !$line; $try++) {
+        if ($try) { Start-Sleep -Milliseconds 500 }
+        $line = @(Get-BridgeLines $mark 'Death presentation status: ' 4) | Select-Object -Last 1
+    }
+    # 'Death presentation:' (no space: "already on", "the command takes ...", "tick stopped after exception=...") and the
+    # game's fault inside a call ('ProcessEvent exception=') are said too.
+    foreach ($other in @(Get-BridgeLines $from '(Death presentation( (proof|not installed|installed|removal|ring|call)|:)|ProcessEvent exception=)' 40)) { Say "death presentation ${n}: bridge: $other" }
+    $script:deathMark = Get-BridgeLineCount
+    if (!$line) { Say "death presentation $n ($Word): the bridge logged no status line (a bridge before v64, or the log was not readable)"; return }
+    $values = @{}
+    $counts = ($line -split '; reason: ', 2)[0]
+    foreach ($match in [regex]::Matches($counts, '([a-z][a-z-]*)=(\d+)')) { $values[$match.Groups[1].Value] = [long]$match.Groups[2].Value }
+    $reason = if ($line -match '; reason: (.*)$') { $Matches[1].Trim() } else { '' }
+    $parts = @('"status":' + $n)
+    foreach ($field in $fields) { $parts += '"' + $field + '":' + $(if ($values.ContainsKey($field)) { "$($values[$field])" } else { 'null' }) }
+    $parts += '"word":"' + $Word + '"'
+    $parts += '"reason":"' + ($reason -replace '["\\]', '') + '"'
+    Save "death-status-$n" ('{' + ($parts -join ',') + '}')
+    $missing = @($fields | Where-Object { !$values.ContainsKey($_) })
+    if ($missing.Count) { Say "death presentation ${n}: not in the line: $($missing -join ', ')" }
+    Say ('death presentation {0} ({1}): on {2}, installed {3}; rings {4} (remembered {5}, passed inside the bridge''s call {6}, not qualifying {7}, while off {8}, repeats {9}); deferred calls {10}: the death routine {11}, it made the event call {12}, the bridge made it {13}, plain event calls {14}, dropped {15}; pending {16}; reason: {17}' -f
+        $n, $Word, $values['on'], $values['installed'], $values['rings'], $values['remembered'], $values['passed-inside'], $values['passed-not-qualified'],
+        $values['passed-off'], $values['passed-repeat'], $values['calls'], $values['routine-calls'], $values['routine-rang'], $values['bridge-event-calls'],
+        $values['plain-event-calls'], $values['dropped'], $values['pending'], $reason)
+    if ($Word -eq 'on' -and $values['installed'] -ne 1) { Say "death presentation ${n}: NOT INSTALLED - the range runs as v63 ($reason)" }
 }
 function Get-HitSummary([string]$Name) {
     # One line from a saved probe: what the shooter was told, and what happened to the dummy.
@@ -1814,6 +1858,9 @@ try {
                     foreach ($named in @(Get-BridgeLines $censusMark 'Overlap instance in the range world still on an image table' 8)) { Say "overlap census ${n}: bridge: $named" }
                 }
             }
+            'deathon' { try { Invoke-DeathPresentationStage 'on' } catch { Say "deathon: $_" } }
+            'deathoff' { try { Invoke-DeathPresentationStage 'off' } catch { Say "deathoff: $_" } }
+            'deathstatus' { try { Invoke-DeathPresentationStage 'status' } catch { Say "deathstatus: $_" } }
             'leave' {
                 # The same hook the original Leave Match confirmation reaches. The menu has come back when the
                 # launcher has printed its ready line once more than there have been leaves in this run.

@@ -52,6 +52,9 @@ static void removeProjectilePresentation();
 static void removeOriginalOverlapIdentity();
 static void removeOriginalPostProcess();
 static void removeLocalServerCalls();
+#if SPECTRE_PRESENTATION_BUILD>=64
+static void removeDeathPresentation(const char* why);
+#endif
 struct FString { wchar_t* data; int count,capacity; };
 static void log(const char* format,...) {
     char path[MAX_PATH];snprintf(path,sizeof(path),"%slogs/range-bridge.log",root);
@@ -76,6 +79,11 @@ static uintptr_t objectAt(unsigned i){auto chunks=*reinterpret_cast<uintptr_t**>
 static bool liveObject(uintptr_t object,unsigned index){
  return object&&index<objectCount()&&objectAt(index)==object&&*reinterpret_cast<unsigned*>(object+8)==index;
 }
+#if SPECTRE_PRESENTATION_BUILD>=64
+// The flags of an object's item (bit 29: pending kill), read as the engine's event call
+// reads them before it runs anything (image+0x3bbb310..0x3bbb361). LocalDeathPresentation.h.
+static unsigned objectItemFlags(unsigned i){auto chunks=*reinterpret_cast<uintptr_t**>(base+0x8d81550);return *reinterpret_cast<uint32_t*>(chunks[i>>16]+(i&65535)*24+8);}
+#endif
 #include "LocalWeaponPresentation.h"
 #include "LocalShotPresentation.h"
 #include "LocalAimPresentation.h"
@@ -128,6 +136,10 @@ static bool verifyWeaponRegistration(){
         *reinterpret_cast<uintptr_t*>(base+0x76ab4e8+0x908)==base+0x1a11940;
 }
 static void removeNativeLocal(){
+#if SPECTRE_PRESENTATION_BUILD>=64
+ // Before anything else is taken out: a pending death gets its plain event call.
+ removeDeathPresentation("the range's native setup is removed");
+#endif
  // The trace first: it puts back whichever table it found, then that one goes.
  aimTraceAbort();
  removeAimPresentationForRange();
@@ -361,6 +373,9 @@ static void notifyLocalProjectile(uintptr_t actor){
 #include "LocalServerCalls.h"
 #include "LocalDiagnostics.h"
 #include "LocalStackSampler.h"
+#if SPECTRE_PRESENTATION_BUILD>=64
+#include "LocalDeathPresentation.h"
+#endif
 static void recycleLocalHistory(){
     if(!localPresentationManager)return;
     uintptr_t m=localPresentationManager;
@@ -478,6 +493,19 @@ static void command(const char* text){
 #if SPECTRE_PRESENTATION_BUILD>=63
     // One "Overlap census:" line (LocalOverlapIdentity.h), read by the runner's 'overlapcensus' stage.
     if(strstr(text,":overlapcensus")){commandOk=overlapCensus();return;}
+#endif
+#if SPECTRE_PRESENTATION_BUILD>=64
+    // `deathpresentation on|off|status` (LocalDeathPresentation.h); one status line each, read by the
+    // runner's 'deathon', 'deathoff' and 'deathstatus' stages. The range lookup is the cached one.
+    if(const char* death=strstr(text,":deathpresentation")){
+        blackBoxMark("death presentation%.12s",death+18);
+        // Only 'on' needs the range world; 'off' and 'status' make no object lookup at all.
+        const char* word=death+18;while(*word==' ')word++;
+        uintptr_t world=0;
+        if(!strncmp(word,"on",2)&&(word[2]==0||word[2]==' ')){Found f=scan(false);world=f.world;}
+        commandOk=deathPresentationCommand(death+18,world);
+        return;
+    }
 #endif
     if(const char* pacing=strstr(text,":pacing ")){commandOk=setLocalFramePacing(strstr(pacing,"client")!=nullptr);return;}
     if(const char* period=strstr(text,":timerperiod ")){
@@ -989,6 +1017,10 @@ static bool lifeBegin(const char* text){
     const char* colon=strchr(text,':');
     if(!colon||colon-text>=(ptrdiff_t)sizeof(lifeSession))return false;
     memcpy(lifeSession,text,colon-text);lifeSession[colon-text]=0;
+#if SPECTRE_PRESENTATION_BUILD>=64
+    // Every range entry starts with the death presentation off and its counters at 0.
+    deathPresentationNewRange();
+#endif
     lifeStepIndex=0;lifeStepStarted=0;lifeSetupStarted=0;lifeStarted=GetTickCount64();lifeController={};lifeContext={};
     if(!lifeLoadManifest()){lifeState=LifeFailed;lifeWriteState("failed","range setup manifest missing or invalid");return false;}
     lifeState=LifeAwaitRange;lifeWriteState("loading","");
@@ -1047,6 +1079,18 @@ static void timerRefresh(){
 static void timerLifecycle(){
     __try{lifeTick();}__except(EXCEPTION_EXECUTE_HANDLER){batchMode=false;lifeState=LifeFailed;log("Range lifecycle exception=%lx",GetExceptionCode());}
 }
+#if SPECTRE_PRESENTATION_BUILD>=64
+// The settled range: not during setup or leaving (LocalDeathPresentation.h).
+static bool lifeRangeSettled(){return lifeState==LifeRange;}
+// Every timer delivery, after the lifecycle: a death remembered by the doorbell gets the death routine.
+static void timerDeathPresentation(){
+    __try{deathPresentationTick(lifeRangeSettled());}
+    __except(EXCEPTION_EXECUTE_HANDLER){
+        log("Death presentation: tick stopped after exception=%lx",GetExceptionCode());
+        __try{removeDeathPresentation("after an exception in the tick");}__except(EXCEPTION_EXECUTE_HANDLER){}
+    }
+}
+#endif
 static VOID CALLBACK Timer(HWND,UINT,UINT_PTR,DWORD){
     if(blackBox)blackBox->heartbeatTick=GetTickCount64();
     if(busy)return;busy=true;
@@ -1057,6 +1101,9 @@ static VOID CALLBACK Timer(HWND,UINT,UINT_PTR,DWORD){
     if(!housekeeping||now-housekeeping>=RefreshPeriodMs){housekeeping=now;timerMailbox();timerHistory();timerAimPresentation();}
     timerRefresh();
     timerLifecycle();
+#if SPECTRE_PRESENTATION_BUILD>=64
+    timerDeathPresentation();
+#endif
     busy=false;
 }
 static LRESULT CALLBACK GameWindowProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
@@ -1089,6 +1136,10 @@ BOOL WINAPI DllMain(HINSTANCE instance,DWORD reason,void*){
     if(reason==DLL_PROCESS_ATTACH){module=instance;DisableThreadLibraryCalls(instance);HANDLE t=CreateThread(nullptr,0,Worker,nullptr,0,nullptr);if(t)CloseHandle(t);}
     // Reached when the process ends through ExitProcess; a killed process never gets here.
     if(reason==DLL_PROCESS_DETACH)blackBoxExit(1,0,0);
+#if SPECTRE_PRESENTATION_BUILD>=64
+    // The event graph's +0x108 back to the interpreter where the doorbell is still there; no game code, no log.
+    if(reason==DLL_PROCESS_DETACH)deathPresentationProcessExit();
+#endif
 #if SPECTRE_PRESENTATION_BUILD==62
     // The sort's call site goes back to the game's own bytes before this DLL's
     // code goes away, if the image is still mapped and the bytes are still ours
