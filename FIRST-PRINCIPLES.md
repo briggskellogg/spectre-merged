@@ -947,6 +947,36 @@ What this adds, measured:
 
 The candidate stays a candidate: armed and never triggering is not for the player's build.
 
+**The one-shot sounds of every actor's state machine: a second candidate, and run `trap3`** (terms written at 00:46 on November 29, before the run). `mod/candidate/operation-sounds-wide.js` sits above the range setup's operation-sounds step: where the function below answers "not the server" for a one-shot sound operation that has a state machine with an owner, it answers yes, whoever the owner is. The game's own operation then does the rest; a sound for everyone goes to the world-sounds step, a sound for one viewer to the viewer-sounds step, which still plays it only for the player's own bodies. Written by me, not by an agent; offline 9 tests pass and six deliberate breaks are each caught (`tools/test-operation-sounds-wide.cjs`); never run in the game.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.head.ps1 -Tag trap3 -BuildVersion 60 -MasterVolume 0.15 -Kits Soldier,Guardian,AreaControl -KitPass wide -Stages gate,hitsetup,script:mod/candidate/trap-state-machine.js:install,script:mod/probe/sound-capture.js:start-a:1,kitsthree,script:mod/candidate/trap-state-machine.js:report,script:mod/probe/sound-capture.js:stop:1,soundsreport,script:mod/candidate/trap-state-machine.js:remove,leave,reenter,gate,hitsetup,script:mod/candidate/trap-state-machine.js:install,script:mod/candidate/operation-sounds-wide.js:install,script:mod/probe/sound-capture.js:start-b:1,kits,script:mod/candidate/trap-state-machine.js:report,script:mod/candidate/operation-sounds-wide.js:report,script:mod/probe/sound-capture.js:stop:1,soundsreport,script:mod/candidate/operation-sounds-wide.js:remove,script:mod/candidate/trap-state-machine.js:remove,leave
+
+Both entries have the trap's candidate on and walk the same three kits in the same order; only the second has the wider answer. The runner is the committed one, copied out as `tools/run-hands-off-session.head.ps1`, because the agents building bridge v63 are editing the working copy at this moment (the committed text is plain ASCII, so the copy is byte for byte what ran `trap2`). Script stages save `logs/feel-trap3-script-<n>-<file>-<word>.json`, numbered 1 to 13 in the order of the command.
+
+0. The trap is placed in both entries: both lines "slot 2 TertiaryEquipment: item BP_AreaControl_Tertiary_Duality_SlowTrap_Equipment_C" in `logs/hands-off-trap3.txt` contain "effect actor: yes". If not, the rest is not read.
+1. The trap arms in both entries (`...script-3-trap-state-machine-report.json` and `...script-9-...`): `machines-started` 1, `entered-active` 1, `errors` empty.
+2. Without the wider answer the sound is refused: the line "operation-sounds report 1" has `not-local` 1 or more.
+3. With it the trap's sound is served (`...script-10-operation-sounds-wide-report.json`): `served-world` 1 or more, `errors` empty, and `recent` holds an entry whose `owner` contains "SlowTrap_Placeable". Its `sound` is written down.
+4. And it is handed on as a playing sound: in the line "world sounds report 2", under `instant`, `silent` is 0 and `played` equals `calls`.
+5. Sounds for one viewer stay with that viewer: the line "viewer-sounds report 2" has `errors` empty, and its `served` is no higher than its `calls` minus the wide report's `served-viewer` (each such sound of an actor that is not the player's body was turned away there).
+6. The game survives, as term 6 of `trap1`: two menu returns, "closed by this runner", no "unhandled exception" in the recorder's exit path, no new crash folder.
+7. Written down, not deciding: the wide report's `sounds` (which one-shots the wider answer turned on in these three kits) and `other-kinds` (who else asks the question); the `instant` call counts of the two world-sounds reports; and `python tools/read-sound-capture.py logs/smcapture-trap3-b.wav --compare logs/smcapture-trap3-a.wav --after-ms 300` at the marker "trap 0 entered-active" (the placement's own sounds are still ringing there, so a small difference decides nothing).
+
+If 0 to 6 hold, the wider answer has done in the game what it does offline. Whether it then becomes part of the range setup's step is decided after reading what else it turned on (term 7).
+
+**Run `trap3` (00:46 to 00:52): terms 0 to 6 hold. With the wider answer the trap's activation sound is asked for, served and handed on as a playing sound; the recording can neither confirm nor deny that it is heard.** From `logs/hands-off-trap3.txt`, the script replies named in the terms and the two recordings.
+
+0. The trap was placed in both entries. The walks themselves: "walked 3 of 3: Soldier 3/3, Guardian 2/3, AreaControl 3/3" both times.
+1. The trap armed in both (`machines-started` 1, `entered-active` 1, no errors, in `...script-3...` and `...script-9...`).
+2. "operation-sounds report 1": `not-local` 2.
+3. The wide report (`...script-10...`): `calls` 1, `served` 1, `served-world` 1, `served-viewer` 0, no errors; its one entry is `S_Trap_PlaceonGround`, not local-only, owner "[BP_AreaControl_Tertiary_SlowTrap_Placeable_ts_C - <<ASpectreOverlapActor>>]". So in three whole kit walks exactly one such question came from an actor that is not a body of the player's, and it was the trap's.
+4. "world sounds report 2": `instant` calls 47, played 47, silent 0 (report 1: 46, 46, 0). One more than without the wider answer, and a playing sound came back for it.
+5. "viewer-sounds report 2": calls 1, served 1, no errors; the wide report's `served-viewer` is 0.
+6. Two menu returns, "closed by this runner", exit path "NOT OBSERVED", no new crash folder.
+7. Not deciding. `sounds`: only `S_Trap_PlaceonGround`; `other-kinds`: empty, nobody else asked while the candidate was on. The recordings at "trap 0 entered-active": minus 37.0 dBFS in both, a difference of 0.1 dB, because the trap's start (the placement's own sound and the deploy line) is still sounding. Read in 50 ms steps from "trap 0 machine-started", the two recordings agree within 0.5 dB almost everywhere from 0 to 1050 ms, and the entry with the wider answer is louder by 2.0 dB at 250 ms and by 1.4, 4.5 and 2.5 dB from 1100 to 1250 ms (the sound was asked for 203 ms after the start). That fits a quieter sound added under a louder one; it does not show which sound it is, and I do not call it heard. A person placing the trap would tell at once.
+
+Where this leaves the two candidates. Neither is in the player's build. The wider answer alone would change nothing the player can meet today in these three kits (the one asker was the trap, whose machine only runs with the trap's candidate); what it turns on in the other six kits has not been looked at, and two of those end the game in v60 (the overlap sort), so that walk waits for bridge v63.
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.
