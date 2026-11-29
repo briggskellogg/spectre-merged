@@ -203,6 +203,9 @@
    const r={at:at(),phase:phase.label,entry:entry.label,event:seen.event,owner:seen.owner};
    if(c.stack.length)r.inside=c.stack[c.stack.length-1];
    if(seen.server!==undefined)r['as-server']=seen.server;
+   // A marker in the sound recording, when one is open (mod/probe/sound-capture.js): top-level sound requests
+   // only, not the tallied loop updates and not the same request one level down.
+   if(!entry.tallyOnly&&!r.inside&&global.soundCapture&&/^(audio|vision|ak|script-play|spectre-audio)/.test(r.entry))try{global.soundCapture.mark('ask '+r.entry+' '+String(r.event).replace(/^\[/,'').split(' ')[0]);}catch(e){}
    phase.calls++;
    const key=r.entry+'|'+r.event+'|'+r.owner;
    let row=phase.tally.get(key);

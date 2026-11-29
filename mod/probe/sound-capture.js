@@ -8,18 +8,21 @@
 // StartOutputCapture(file name), AddOutputCaptureMarker(text) and
 // StopOutputCapture(). Their names were read in the client image (ASCII at
 // image+0x82f513f, +0x82ef03b, +0x82f5292). The game's own script never calls
-// them, so whether they work in this build, and where the file lands, is
-// measured with this probe.
+// them. Measured in run listen0 (November 28, 2026): they work in this build;
+// a capture named without a folder is written, as 48,000 Hz 16-bit stereo, to
+// %LOCALAPPDATA%\Spectre\Saved\Wwise\<name>.wav with the markers in it; a name
+// with a full path leaves no file. A capture records what the engine plays, so
+// the session must not run with the master volume at 0 (the runner's
+// -MasterVolume).
 //
 // The game's own: the three functions and everything behind them. Nothing here
 // is a stand-in for anything; this is an instrument.
 //
 // Sent by the runner's 'script:' stage, which sets
 //   global.scriptStageWord  what to do:
-//       start            begin a capture named smcapture-<tag>-a (the engine
-//                        decides the folder)
-//       start-absolute   begin a capture named with the full path of the
-//                        project's logs folder (smcapture-<tag>-b.wav)
+//       start            begin a capture named smcapture-<tag>-a
+//       start-<name>     begin a capture named smcapture-<tag>-<name>
+//                        (lower-case letters and digits)
 //       mark-<text>      put a marker with that text into the capture
 //       stop             end the capture
 //       state            (default) only say what is known
@@ -42,7 +45,9 @@
    mark:function(text){
     if(!this.open)return false;
     const clean=String(text).replace(/[^a-z0-9 ._-]/gi,'-').slice(0,60);
-    try{UAkGameplayStatics.AddOutputCaptureMarker(clean);this.marks.push([Date.now()-this.began,clean]);if(this.marks.length>4000)this.marks.shift();return true;}catch(e){return false;}
+    // Ended with ';': markers added in the same moment come out of the engine as one cue point with their texts
+    // run together (seen in run listen1), and tools/read-sound-capture.py splits them there.
+    try{UAkGameplayStatics.AddOutputCaptureMarker(clean+';');this.marks.push([Date.now()-this.began,clean]);if(this.marks.length>4000)this.marks.shift();return true;}catch(e){return false;}
    }});
   // Folders the engine knows, for finding the file afterwards.
   if(typeof UBlueprintPathsLibrary!=='undefined'){
@@ -52,19 +57,24 @@
    }
    out.folders=paths;
   }else out.folders='no paths library';
-  if(word==='start'||word==='start-absolute'){
+  if(word==='start'||word.indexOf('start-')===0){
    if(st.open){out['already-open']=st.open;}
    else{
-    if(word==='start-absolute'&&!logs)throw Error('no logs folder given');
-    const name=word==='start'?'smcapture-'+tag+'-a':logs+'/smcapture-'+tag+'-b.wav';
+    const part=word==='start'?'a':word.slice(6);
+    if(!/^[a-z0-9]+$/.test(part))throw Error('capture names take lower-case letters and digits');
+    const name='smcapture-'+tag+'-'+part;
     const result=lib.StartOutputCapture(name);
     st.open=name;st.began=Date.now();st.marks=[];st.files.push(name);
     out.started=true;out.name=name;out['returned']=result===undefined?'nothing':String(result).slice(0,60);
     st.mark('capture-begin');
    }
   }else if(word==='stop'){
-   if(!st.open)out['was-open']=false;
-   else{
+   if(!st.open){
+    // A script context does not outlive a level change (measured in run listen1), so a capture started before one
+    // is not known here; the engine's stop is harmless when nothing is open.
+    out['was-open']=false;
+    try{lib.StopOutputCapture();out.forced=true;}catch(e){out.forced=false;}
+   }else{
     st.mark('capture-end');
     const result=lib.StopOutputCapture();
     out.stopped=true;out.name=st.open;out['open-ms']=Date.now()-st.began;out['returned']=result===undefined?'nothing':String(result).slice(0,60);

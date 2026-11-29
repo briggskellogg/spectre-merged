@@ -122,8 +122,10 @@
   };
   const timers=[],axes=new Set();
   const schedule=(when,fn)=>timers.push(setTimeout(()=>{if(!t.running)return;try{fn();}catch(e){note(t.errors,String(e));}},when));
-  const press=(action,event,when)=>schedule(when,()=>{if(action!=='Fire'&&action!=='AltFire')ownKeys=true;input(pc,action,event);note(t.inputs,{at:at(),action,event});});
-  const push=(name,value,when)=>schedule(when,()=>{ownKeys=true;axis(pc,name,value);axes.add(name);note(t.inputs,{at:at(),axis:name,value});});
+  const press=(action,event,when)=>schedule(when,()=>{if(action!=='Fire'&&action!=='AltFire')ownKeys=true;input(pc,action,event);note(t.inputs,{at:at(),action,event});if(global.soundCapture)try{global.soundCapture.mark('in '+action+(event===0?' down':' up'));}catch(e){}
+   // Two pictures after each shot, when mod/probe/screen-shot.js is following.
+   if(action==='Fire'&&event===0&&global.screenShots&&global.screenShots.follow)for(const wait of [60,200])setTimeout(()=>{try{global.screenShots.take('fire +'+wait);}catch(e){}},wait);});
+  const push=(name,value,when)=>schedule(when,()=>{ownKeys=true;axis(pc,name,value);axes.add(name);note(t.inputs,{at:at(),axis:name,value});if(global.soundCapture)try{global.soundCapture.mark('axis '+name+' '+value);}catch(e){}});
   let fireEnd=500;
   if(cfg.ads)press('AltFire',0,600);
   const fireFrom=cfg.ads?1300:700;

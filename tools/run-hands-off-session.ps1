@@ -6,7 +6,10 @@
 #     only (nothing is saved); the first seconds before scripts can run are audible;
 #   - the player's saved game settings are copied first and put back if changed;
 #   - it refuses to start over a full-screen application, or beside another client;
-#   - a separate watchdog closes the test client if this runner dies.
+#   - a separate watchdog closes the test client if this runner dies;
+#   - a small notice in the top right corner of the screen (tools/show-test-notice.ps1) says for as long as this
+#     runner lives that a test is running and the game should not be started: the test's game holds the one local
+#     sign-in. It takes no keyboard and no foreground. -NoNotice leaves it out.
 # It starts the normal launcher, presses the welcome screen's play button through
 # the game's own handler, starts Practice through the lobby as the menu's START
 # does, runs the requested stages, saves recordings under logs/feel-<Tag>-*.json,
@@ -53,6 +56,14 @@
 # global.scriptStageWord (the word), global.scriptStageTag (the session tag) and global.scriptStageLogs (the logs
 # folder) set first, saves the reply as feel-<Tag>-script-<n>-<file name>[-<word>].json and then waits the seconds.
 # For measurement scripts that need no stage of their own; nothing is removed afterwards.
+# -MenuStages takes 'script:' stages (comma list) that are sent at the main menu, just before Practice is started:
+# for a measurement that has to be running while the range loads (mod/probe/screen-shot.js).
+# -LoadStages takes 'script:' stages that are sent again and again while the first range entry loads, until one
+# answers "started":true: for a measurement that must begin with the range's first moments (the 'load-' word of
+# mod/probe/screen-shot.js). A script context does not outlive a level change (measured in run listen1), so nothing
+# started at the menu can do that.
+# Pictures the engine wrote during the run (mod/probe/screen-shot.js) are moved to logs/shot-<Tag>-<nnn>.png at the
+# end, in the order they were written; pictures that were there before the run are not touched.
 # -MasterVolume (0 to 1) sets the game's own master volume to that instead of 0, for sessions that record what the
 # game plays (mod/probe/sound-capture.js): the test is then audible at that volume.
 # 'baseline' then 'client' (v56 or later) record the same aim and movement inputs under the
@@ -62,7 +73,7 @@ param([string]$Tag = 'auto',
       [string[]]$Stages = @('idle','frames','aim','recoil','reload','move','dummy','leave','reenter'),
       [int]$IdleSeconds = 20, [int]$BuildVersion = 0, [switch]$KeepOpen, [switch]$Visible, [switch]$DirectRange,
       [switch]$Audible, [switch]$Force, [switch]$HoldHandoff, [switch]$AimOriginalFirst,
-      [string]$Kits = '', [string]$KitPass = 'asis', [string]$MasterVolume = '')
+      [string]$Kits = '', [string]$KitPass = 'asis', [string]$MasterVolume = '', [string]$MenuStages = '', [string]$LoadStages = '', [switch]$NoNotice)
 $ErrorActionPreference = 'Stop'
 # Started with -File, a comma-separated list arrives as one string, not an array.
 $Stages = @($Stages | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -76,6 +87,19 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 Remove-Item -LiteralPath $transcript, $log, "$log.err" -ErrorAction SilentlyContinue
 Get-ChildItem -LiteralPath $logs -Filter "blackbox-$Tag-*.bin" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
 Get-ChildItem -LiteralPath $logs -Filter "feel-$Tag-*.json" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
+# Sound recordings of an earlier run with this tag. The engine writes them under Saved\Wwise (mod/probe/sound-capture.js,
+# measured in run listen0); Collect-SoundCaptures moves them to logs/ when the run ends.
+$captureTag = $Tag.ToLowerInvariant() -replace '[^a-z0-9]', ''
+$captureFolder = Join-Path $env:LOCALAPPDATA 'Spectre\Saved\Wwise'
+foreach ($folder in $captureFolder, $logs) { Get-ChildItem -LiteralPath $folder -Filter "smcapture-$captureTag-*.wav" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue }
+# Pictures (mod/probe/screen-shot.js): the engine writes them under Saved\Screenshots. Those already there are the
+# player's and stay; only files written after this moment are collected.
+$shotFolder = Join-Path $env:LOCALAPPDATA 'Spectre\Saved\Screenshots'
+$shotsBefore = @{}
+if (Test-Path -LiteralPath $shotFolder) { foreach ($file in Get-ChildItem -LiteralPath $shotFolder -Recurse -File -ErrorAction SilentlyContinue) { $shotsBefore[$file.FullName] = $true } }
+Get-ChildItem -LiteralPath $logs -Filter "shot-$Tag-*.png" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
+$MenuStageList = @($MenuStages -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$LoadStageList = @($LoadStages -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -like 'script:mod/probe/*.js*' })
 # Progress never goes down the pipeline: several functions below return a value
 # that is tested, and pipeline text would become part of that value.
 function Say([string]$Text) {
@@ -99,6 +123,11 @@ foreach ($folder in 'Spectre\Saved\Config\WindowsClient', 'Spectre\Saved\SaveGam
 }
 Say "session $Tag starting: build $(if ($BuildVersion) { "v$BuildVersion" } else { 'latest' }), stages $($Stages -join ', '); $($saved.Count) saved settings files copied"
 Say ('in front: {0}; last keyboard or mouse use {1:0} s ago' -f [SpectreMerged.Desktop]::ForegroundProcess(), [SpectreMerged.Desktop]::IdleSeconds())
+$script:notice = $null
+if (!$Visible -and !$NoNotice) {
+    try { $script:notice = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File',('"{0}"' -f (Join-Path $PSScriptRoot 'show-test-notice.ps1')),'-ParentId',"$PID",'-Text','"An automated Spectre Merged test is running."') -WindowStyle Hidden -PassThru }
+    catch { Say "notice on screen not shown: $_" }
+}
 $arguments = @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'start-merged.ps1'))
 if ($DirectRange) { $arguments += '-OpenRange' }
 if (!$Visible) { $arguments += '-WindowedTest' }
@@ -434,6 +463,32 @@ function Invoke-Reader([string]$Script, [string[]]$Arguments) {
         if (!$lines.Count) { $last = @($problems.Result -split "`r?`n" | Where-Object { $_.Trim() }) | Select-Object -Last 1; return @("$Script printed nothing (exit code $($process.ExitCode))$(if ($last) { ": $last" })") }
         return $lines
     } catch { return @("$Script could not be run: $_") }
+}
+function Collect-SoundCaptures {
+    # The engine's recordings of this run are moved to logs/ and read by tools/read-sound-capture.py: its first lines
+    # are printed, the whole reading (markers, onsets, level per 10 ms) goes to feel-<Tag>-capture-<name>.json.
+    $files = @(Get-ChildItem -LiteralPath $captureFolder -Filter "smcapture-$captureTag-*.wav" -ErrorAction SilentlyContinue | Sort-Object Name)
+    foreach ($file in $files) {
+        $target = Join-Path $logs $file.Name
+        $megabytes = [math]::Round($file.Length / 1MB, 1)
+        try { Move-Item -LiteralPath $file.FullName -Destination $target -Force } catch { Say "sound recording $($file.Name) could not be moved to logs: $_"; continue }
+        $name = [IO.Path]::GetFileNameWithoutExtension($file.Name) -replace "^smcapture-$captureTag-", ''
+        Say "sound recording: logs/$($file.Name) ($megabytes MB)"
+        foreach ($line in (Invoke-Reader 'read-sound-capture.py' @($target, '--json', (Join-Path $logs "feel-$Tag-capture-$name.json")) | Select-Object -First 5)) { Say "  $line" }
+    }
+    if (!$files.Count -and ($Stages | Where-Object { $_ -like 'script:mod/probe/sound-capture.js*' })) { Say 'sound recording: the run asked for one and no file was found' }
+}
+function Collect-ScreenShots {
+    # The engine's pictures of this run, in the order they were written, as logs/shot-<Tag>-<nnn>.<ext>.
+    if (!(Test-Path -LiteralPath $shotFolder)) { if ($Stages + $MenuStageList + $LoadStageList | Where-Object { $_ -like 'script:mod/probe/screen-shot.js*' }) { Say 'pictures: the run asked for some and the engine made no Screenshots folder' }; return }
+    $files = @(Get-ChildItem -LiteralPath $shotFolder -Recurse -File -ErrorAction SilentlyContinue | Where-Object { !$shotsBefore.ContainsKey($_.FullName) } | Sort-Object LastWriteTimeUtc, Name)
+    $n = 0
+    foreach ($file in $files) {
+        $n++
+        try { Move-Item -LiteralPath $file.FullName -Destination (Join-Path $logs ('shot-{0}-{1:000}{2}' -f $Tag, $n, $file.Extension.ToLowerInvariant())) -Force } catch { Say "picture $($file.Name) could not be moved to logs: $_" }
+    }
+    if ($files.Count) { Say "pictures: $($files.Count) moved to logs as shot-$Tag-001 to shot-$Tag-$('{0:000}' -f $files.Count) (first written $($files[0].LastWriteTime.ToString('HH:mm:ss.fff')), last $($files[-1].LastWriteTime.ToString('HH:mm:ss.fff')); from $(Split-Path $files[0].FullName -Parent))" }
+    elseif ($Stages + $MenuStageList + $LoadStageList | Where-Object { $_ -like 'script:mod/probe/screen-shot.js*' }) { Say 'pictures: the run asked for some and none was written' }
 }
 function Get-AimTraceLines([string]$File) {
     # The short end of tools/read-aim-trace.py: its first line, the flag counts as one line, and its reading.
@@ -1226,11 +1281,29 @@ try {
     Snapshot-Recorder 'menu'
     FrameProbe 'menu'
     try { Say "lobby before Practice: $(Invoke-GameScript $lobbyState 6)" } catch { }
+    foreach ($menuStage in $MenuStageList) {
+        if ($menuStage -like 'script:*') { Say "menu stage: $menuStage"; try { Invoke-ScriptStage $menuStage } catch { Say "menu stage: $_" } }
+        else { Say "menu stage '$menuStage' skipped: only script: stages run at the menu" }
+    }
     if (!$DirectRange) {
         Start-Sleep -Seconds 3
         if (!(Start-Practice 1)) { throw 'Practice could not be started.' }
     }
-    Wait-Log 'practice range loaded' 240
+    # While the range loads: each -LoadStages script is sent until it answers that it started. Sent quietly (a
+    # script cannot be answered while the level is loading; those tries just time out).
+    $script:loadPending = @($LoadStageList)
+    $script:loadTries = 0
+    Wait-Log 'practice range loaded' 240 {
+        foreach ($loadStage in @($script:loadPending)) {
+            $parts = $loadStage.Split(':'); $script:loadTries++
+            try {
+                $text = "if(typeof GWorld!=='undefined'){global.scriptStageWord='$($parts[2])';global.scriptStageTag='$captureTag';}`n" + (Get-Content -LiteralPath (Join-Path $root $parts[1]) -Raw)
+                $reply = Invoke-GameScript $text 3
+                if ($reply -match '"started":true') { $script:loadPending = @($script:loadPending | Where-Object { $_ -ne $loadStage }); Save "load-$([IO.Path]::GetFileNameWithoutExtension($parts[1]))" $reply; Say "load stage $loadStage started on try $($script:loadTries)" }
+            } catch { }
+        }
+    }
+    foreach ($loadStage in @($script:loadPending)) { Say "load stage $loadStage never started ($($script:loadTries) tries)" }
     Say (((Read-Log) -split "`r?`n" | Where-Object { $_ -match 'practice range loaded' } | Select-Object -Last 1))
     Start-Sleep -Seconds 3
     Set-Silence 'range'
@@ -1562,9 +1635,12 @@ try {
                 # The world-sounds adapter of the range setup, switched off without removing it: what follows
                 # shows the game as it is.
                 try { Say "world sounds paused: $(Get-GameValue "(global.localWorldSounds?(global.localWorldSounds.pause(),global.localWorldSounds.report()):null)")" } catch { Say "soundsoff: $_" }
+                # The more-sounds adapter the same way (viewer and team sounds, voice lines, the sponsor sound set).
+                try { Say "more sounds paused: $(Get-GameValue "(global.localMoreSounds?(global.localMoreSounds.pause(),!global.localMoreSounds.enabled):null)")" } catch { Say "soundsoff (more sounds): $_" }
             }
             'soundson' {
                 try { Say "world sounds resumed: $(Get-GameValue "(global.localWorldSounds?(global.localWorldSounds.resume(),global.localWorldSounds.report()):null)")" } catch { Say "soundson: $_" }
+                try { Say "more sounds resumed: $(Get-GameValue "(global.localMoreSounds?(global.localMoreSounds.resume(),!!global.localMoreSounds.enabled):null)")" } catch { Say "soundson (more sounds): $_" }
             }
             'soundsreport' {
                 # What the world-sounds, more-sounds and barrier-sections adapters counted so far (saved as
@@ -1776,6 +1852,8 @@ try {
         foreach ($note in [SpectreMerged.TestWindowGuard]::Events()) { Say "  guard $note" }
     }
     Copy-Shared (Join-Path $logs 'blackbox.bin') (Join-Path $logs "blackbox-$Tag.bin")
+    try { Collect-SoundCaptures } catch { Say "sound recordings: $_" }
+    try { Collect-ScreenShots } catch { Say "pictures: $_" }
     foreach ($tail in $log, "$log.err") {
         if ((Test-Path -LiteralPath $tail) -and (Get-Item -LiteralPath $tail).Length -gt 0 -and $outcome -like 'stopped*') {
             Say "--- last lines of $(Split-Path $tail -Leaf)"
@@ -1790,5 +1868,6 @@ try {
         }
     }
     Say $(if ($changed.Count) { "saved settings changed by this run and restored: $($changed -join ', ')" } else { 'saved settings unchanged' })
+    try { if ($script:notice -and !$script:notice.HasExited) { Stop-Process -Id $script:notice.Id -Force } } catch { }
     Say 'runner finished'
 }

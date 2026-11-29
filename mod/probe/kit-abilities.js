@@ -511,6 +511,7 @@
   }
   try{t.roles['avatar-states']=Array.from(ps.GetAvatarStates()).length;}catch(e){t.roles['avatar-states']='unreadable: '+String(e).slice(0,60);}
 
+  if(global.soundCapture)try{global.soundCapture.mark('kit walk '+String(ps.PlayerSponsor).replace(/^\[/,'').split(' ')[0]);}catch(e){}
   plan.forEach((entry,i)=>{
    const base=200+i*SLOT_MS,action=entry[0];
    const slot={index:i,action,heal:false,steps:[],before:null,selected:null,samples:[],end:null,projectiles:[],overlaps:[],shields:[],others:[],calls:{},setup:null,'left-at':null,
@@ -518,7 +519,8 @@
     'tags-at-start':{},'tag-changes':[],'tag-changes-dropped':0,'new-classes':{},'new-classes-dropped':0,'new-actors':0};
    const state={known:{projectiles:new Set(),overlaps:new Set(),shields:new Set()},found:new Map(),listFailed:{},tagFailed:{},tags:{self:null,dummy:null},item:null,count:undefined,scanId:null,sampleId:null,censusFailed:false};
    t.slots.push(slot);
-   const did=what=>slot.steps.push([now(),what]);
+   // Each step is also a marker in the sound recording, when one is open (mod/probe/sound-capture.js).
+   const did=what=>{slot.steps.push([now(),what]);if(global.soundCapture)try{global.soundCapture.mark('kit slot '+i+' '+what);}catch(e){}};
    later(base,'slot '+i+' first read',()=>{
     current=slot;
     const s=snap(i);slot.before=s.values;did('read');
@@ -537,6 +539,10 @@
     t.timers++;
     state.scanId=repeat(SCAN_MS,'slot '+i+' look',Math.floor((6700-0)/SCAN_MS)+1,()=>scan(slot,state));
    });
+   // Four pictures per slot, when mod/probe/screen-shot.js is following: the item in hand, half a second after the
+   // left button, about two seconds after it, and late in the slot.
+   // Scheduled only then, so that a walk without pictures has the timers it always had.
+   if(global.screenShots&&global.screenShots.follow)for(const [wait,what] of [[1000,'in hand'],[1900,'after left'],[3300,'two seconds on'],[5400,'late']])later(base+wait,'slot '+i+' picture',()=>{try{global.screenShots.take('kit slot '+i+' '+what);}catch(e){}});
    later(base+150,'slot '+i+' press',()=>{if(press(action))did('slot key pressed');});
    later(base+300,'slot '+i+' release',()=>{if(release(action))did('slot key released');});
    later(base+1100,'slot '+i+' second read',()=>{slot.selected=snap(i).values;did('read');slot.charges['after-key']=slot.selected.count;});

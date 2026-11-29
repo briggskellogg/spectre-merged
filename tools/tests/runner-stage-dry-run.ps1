@@ -125,6 +125,49 @@ foreach ($case in $scriptCases) {
     if (!$ok) { Show-Said }
 }
 
+# ---- the collectors that run when a session ends: the engine's sound recordings and pictures go to logs/
+foreach ($name in 'Collect-SoundCaptures', 'Collect-ScreenShots') { . ([scriptblock]::Create((Get-RunnerFunction $name))) }
+Reset-Run
+$captureFolder = Join-Path $here 'wwise'; $captureTag = 'dry'; $shotFolder = Join-Path $here 'screenshots'
+New-Item -ItemType Directory -Force -Path $captureFolder, (Join-Path $shotFolder 'WindowsClient') | Out-Null
+$Stages = @('script:mod/probe/sound-capture.js:start'); $MenuStageList = @('script:mod/probe/screen-shot.js:series-3-100')
+$pcm = New-Object byte[] 8000
+for ($i = 1000; $i -lt 1400; $i++) { $b = [BitConverter]::GetBytes([int16](8000 * [math]::Sin($i * 0.3))); $pcm[2 * $i] = $b[0]; $pcm[2 * $i + 1] = $b[1] }
+$stream = New-Object IO.MemoryStream; $writer = New-Object IO.BinaryWriter $stream
+$writer.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $writer.Write([int](36 + $pcm.Length)); $writer.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $writer.Write([int]16)
+$writer.Write([int16]1); $writer.Write([int16]1); $writer.Write([int]8000); $writer.Write([int]16000); $writer.Write([int16]2); $writer.Write([int16]16)
+$writer.Write([Text.Encoding]::ASCII.GetBytes('data')); $writer.Write([int]$pcm.Length); $writer.Write($pcm); $writer.Flush()
+[IO.File]::WriteAllBytes((Join-Path $captureFolder 'smcapture-dry-a.wav'), $stream.ToArray())
+[IO.File]::WriteAllBytes((Join-Path $captureFolder 'smcapture-other-a.wav'), $stream.ToArray())
+try { Collect-SoundCaptures } catch { [void]$script:said.Add("THREW: $_") }
+$ok = (Test-Path -LiteralPath (Join-Path $logs 'smcapture-dry-a.wav')) -and !(Test-Path -LiteralPath (Join-Path $captureFolder 'smcapture-dry-a.wav')) -and (Test-Path -LiteralPath (Join-Path $captureFolder 'smcapture-other-a.wav')) -and
+    (Test-Path -LiteralPath (Join-Path $logs 'feel-dry-capture-a.json')) -and !(Test-Said @('sound recording: logs/smcapture-dry-a.wav (0 MB)', '*1 channels, 8000 Hz, 16-bit PCM, 0.50 s', '*1 onsets')).Count -and !@($script:said | Where-Object { $_ -like 'THREW*' }).Count
+if (!$ok) { $bad++ }
+'{0} collectors, a sound recording of this tag is moved to logs and read; another tag''s stays' -f $(if ($ok) { 'ok  ' } else { 'BAD ' })
+if (!$ok) { Show-Said }
+Reset-Run
+try { Collect-SoundCaptures } catch { [void]$script:said.Add("THREW: $_") }
+$ok = !(Test-Said @('sound recording: the run asked for one and no file was found')).Count
+if (!$ok) { $bad++ }
+'{0} collectors, a run that asked for a recording and got none says so' -f $(if ($ok) { 'ok  ' } else { 'BAD ' })
+if (!$ok) { Show-Said }
+Reset-Run
+$old = Join-Path $shotFolder 'WindowsClient\ScreenShot00000.png'; [IO.File]::WriteAllText($old, 'the player''s own')
+$shotsBefore = @{ $old = $true }
+foreach ($n in 1, 2) { $file = Join-Path $shotFolder "WindowsClient\ScreenShot0000$n.png"; [IO.File]::WriteAllText($file, "picture $n"); (Get-Item -LiteralPath $file).LastWriteTimeUtc = [datetime]::UtcNow.AddSeconds(-10 + $n) }
+try { Collect-ScreenShots } catch { [void]$script:said.Add("THREW: $_") }
+$ok = (Test-Path -LiteralPath $old) -and ((Get-Content -LiteralPath (Join-Path $logs 'shot-dry-001.png') -Raw -ErrorAction SilentlyContinue) -eq 'picture 1') -and ((Get-Content -LiteralPath (Join-Path $logs 'shot-dry-002.png') -Raw -ErrorAction SilentlyContinue) -eq 'picture 2') -and
+    !(Test-Said @('pictures: 2 moved to logs as shot-dry-001 to shot-dry-002*')).Count -and !@($script:said | Where-Object { $_ -like 'THREW*' }).Count
+if (!$ok) { $bad++ }
+'{0} collectors, new pictures are moved in the order written and the player''s own stays' -f $(if ($ok) { 'ok  ' } else { 'BAD ' })
+if (!$ok) { Show-Said }
+Reset-Run
+try { Collect-ScreenShots } catch { [void]$script:said.Add("THREW: $_") }
+$ok = !(Test-Said @('pictures: the run asked for some and none was written')).Count
+if (!$ok) { $bad++ }
+'{0} collectors, a run that asked for pictures and got none says so' -f $(if ($ok) { 'ok  ' } else { 'BAD ' })
+if (!$ok) { Show-Said }
+
 # ---- hitsetup: the verdict for a range of answers
 $expected = 'S_HitMarker_Armor', 'S_HitMarker_Armor', 'S_Break_Armor', 'S_HitMarker_Armor', 'S_HitMarker_Body', 'S_HitMarker_Body', 'S_HUD_Kill_2ndBody', 'S_HUD_Kill_Trial_Epic_Kill1'
 $script:feedbackRuns = 0

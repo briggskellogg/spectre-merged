@@ -1,6 +1,7 @@
 """Read a WAV file written by Wwise's output capture (mod/probe/sound-capture.js) and say what is in it.
 
-    python tools/read-sound-capture.py <file.wav> [--markers] [--onsets] [--after-ms 300] [--json out.json]
+    python tools/read-sound-capture.py <file.wav> [--markers] [--groups] [--onsets] [--after-ms 300] [--json out.json]
+    python tools/read-sound-capture.py <file.wav> --compare <other.wav> [--after-ms 300]
     python tools/read-sound-capture.py --self-test
 
 What it reads: the format, the length, the markers the probe put in (the 'cue ' chunk and the labels in the
@@ -10,9 +11,15 @@ full scale, dBFS). What it derives:
     the rise between the two. A rise says that something began to sound after the marker; it does not say what.
   - onsets (--onsets): moments where the level climbs at least 12 dB above the median of the 100 ms before and
     above -60 dBFS, at least 80 ms apart.
-It cannot tell which sound is playing, whether it is the right one, or how it sounds to a person.
+  - groups (--groups): the markers counted by their text without numbers, with how many were followed by a rise.
+  - a comparison (--compare): markers with the same text, taken in order, in two recordings of the same walk; for
+    each the loudest 10 ms after it in both and the difference. It shows what one recording has that the other
+    lacks, for example with a repair switched off.
+It cannot tell which sound is playing, whether it is the right one, or how it sounds to a person. A sound that
+starts while a louder one is still ringing shows no rise.
 """
 import json
+import re
 import struct
 import sys
 
@@ -20,6 +27,19 @@ import numpy as np
 
 FRAME_MS = 10
 FLOOR_DB = -120.0
+
+
+# Markers added in the same moment come out of the engine as ONE cue point whose label is their texts run together
+# (seen in run listen1: "...GrenadeBounceask audio-play-sound S_Soldier_Splinter_Spawn"). The probe now ends every
+# text with ';'. Labels of recordings made before that are split where one of the probes' known beginnings follows
+# a letter or digit directly.
+JOINED = re.compile(r'(?<=[^ ;])(?=(?:ask [a-z]|kit slot |kit walk |in [A-Z]|axis [A-Z]|shot |capture-))')
+
+
+def split_label(text):
+    if ';' in text:
+        return [part.strip() for part in text.split(';') if part.strip()]
+    return [part for part in JOINED.split(text) if part]
 
 
 def read_chunks(data):
@@ -85,7 +105,10 @@ def read_wav(path):
                 at += 8 + sub_size + (sub_size & 1)
     if fmt is None or samples is None:
         raise ValueError('no format or no audio data in the file')
-    markers = sorted((cues[name] / fmt['rate'] * 1000.0, labels.get(name, 'marker %d' % name)) for name in cues)
+    markers = []
+    for name in sorted(cues, key=lambda n: (cues[n], n)):
+        for text in split_label(labels.get(name, 'marker %d' % name)) or ['marker %d' % name]:
+            markers.append((cues[name] / fmt['rate'] * 1000.0, text))
     return fmt, samples, markers
 
 
@@ -160,6 +183,74 @@ def describe(path, after_ms=300, want_markers=False, want_onsets=False, json_pat
     return dict(seconds=seconds, peak=peak, markers=rows, onsets=onsets)
 
 
+def group_key(text):
+    """A marker's text without its numbers: 'kit slot 2 left pressed' and 'kit slot 0 left pressed' are one group."""
+    words = [w for w in text.split(' ') if w and not w.replace('.', '').replace('-', '').isdigit()]
+    return ' '.join(words)[:70]
+
+
+def print_groups(rows):
+    groups = {}
+    order = []
+    for r in rows:
+        key = group_key(r['text'])
+        if key not in groups:
+            groups[key] = [0, 0, []]
+            order.append(key)
+        g = groups[key]
+        g[0] += 1
+        if r['first'] is not None:
+            g[1] += 1
+        g[2].append(r['after'])
+    print('%d kinds of marker: count, followed by a rise, loudest 10 ms after (median)' % len(order))
+    for key in order:
+        count, rose, after = groups[key]
+        print('  %4d  %4d  %7.1f dBFS  %s' % (count, rose, float(np.median(after)), key))
+    return groups
+
+
+def compare(path_a, path_b, after_ms):
+    """Markers with the same text, in order, in two recordings of the same walk."""
+    results = []
+    for path in (path_a, path_b):
+        fmt, samples, markers = read_wav(path)
+        level = envelope(samples, fmt['rate'])
+        rows = {}
+        for at, text in markers:
+            before, after, first = around_marker(level, at, after_ms)
+            rows.setdefault(text, []).append((at, after, first))
+        results.append(rows)
+    a, b = results
+    print('first:  %s' % path_a)
+    print('second: %s' % path_b)
+    louder_a = louder_b = same = 0
+    only_a = sum(len(v) for k, v in a.items() if k not in b)
+    only_b = sum(len(v) for k, v in b.items() if k not in a)
+    table = []
+    for text in a:
+        if text not in b:
+            continue
+        pairs = min(len(a[text]), len(b[text]))
+        only_a += len(a[text]) - pairs
+        only_b += len(b[text]) - pairs
+        for k in range(pairs):
+            diff = a[text][k][1] - b[text][k][1]
+            table.append((a[text][k][0], text, a[text][k][1], b[text][k][1], diff))
+            if diff >= 10:
+                louder_a += 1
+            elif diff <= -10:
+                louder_b += 1
+            else:
+                same += 1
+    table.sort()
+    for at, text, level_a, level_b, diff in table:
+        flag = 'FIRST LOUDER' if diff >= 10 else 'SECOND LOUDER' if diff <= -10 else ''
+        print('  %9.1f ms  %-46s first %6.1f  second %6.1f  %+6.1f dB  %s' % (at, text[:46], level_a, level_b, diff, flag))
+    print('%d markers matched: first louder by 10 dB or more after %d, second louder after %d, within 10 dB after %d; only in the first %d, only in the second %d' % (
+        len(table), louder_a, louder_b, same, only_a, only_b))
+    return dict(matched=len(table), louder_first=louder_a, louder_second=louder_b, same=same, only_first=only_a, only_second=only_b)
+
+
 def self_test():
     import os
     import tempfile
@@ -205,6 +296,23 @@ def self_test():
     got2 = describe(path2)
     if abs(got2['seconds'] - 3.0) > 0.01:
         problems.append('unclosed length %r' % got2['seconds'])
+    if split_label('ask audio-play-sound S_Aask audio-ui-sound S_Bkit slot 2 left pressedin Fire down') != ['ask audio-play-sound S_A', 'ask audio-ui-sound S_B', 'kit slot 2 left pressed', 'in Fire down']:
+        problems.append('old joined label %r' % split_label('ask audio-play-sound S_Aask audio-ui-sound S_Bkit slot 2 left pressedin Fire down'))
+    if split_label('ask audio-play-sound S_A;kit slot 2 left pressed;') != ['ask audio-play-sound S_A', 'kit slot 2 left pressed'] or split_label('kit slot 1 slot key pressed') != ['kit slot 1 slot key pressed'] or split_label('ask audio-ui-sound S_HitMarker_Body') != ['ask audio-ui-sound S_HitMarker_Body']:
+        problems.append('joined label with separators')
+    groups = print_groups(got['markers'] + [dict(text='first burst 2', first=None, after=-120.0)])
+    if groups.get('first burst', [0, 0])[:2] != [2, 1] or groups.get('nothing here', [0, 0])[:2] != [1, 0]:
+        problems.append('groups %r' % {k: v[:2] for k, v in groups.items()})
+    # The same walk with the first burst missing: the comparison must name it.
+    quiet = stereo.copy()
+    quiet[(t >= 0.5) & (t < 0.6)] = 0.0
+    body3 = b'WAVE' + chunk(b'fmt ', fmt) + chunk(b'data', (quiet * 32767).astype('<i2').tobytes()) + chunk(b'cue ', cue) + chunk(b'LIST', adtl)
+    path3 = os.path.join(os.path.dirname(path), 'first-burst-missing.wav')
+    with open(path3, 'wb') as handle:
+        handle.write(b'RIFF' + struct.pack('<I', len(body3)) + body3)
+    got3 = compare(path, path3, 300)
+    if (got3['matched'], got3['louder_first'], got3['louder_second'], got3['same']) != (3, 1, 0, 2):
+        problems.append('comparison %r' % got3)
     print('self-test: %s' % ('ok' if not problems else 'PROBLEMS: ' + '; '.join(problems)))
     return 1 if problems else 0
 
@@ -219,10 +327,18 @@ def main(argv):
         after_ms = int(argv[argv.index('--after-ms') + 1]); files.remove(str(after_ms))
     if '--json' in argv:
         json_path = argv[argv.index('--json') + 1]; files.remove(json_path)
+    other = None
+    if '--compare' in argv:
+        other = argv[argv.index('--compare') + 1]; files.remove(other)
     if len(files) != 1:
         print(__doc__)
         return 2
-    describe(files[0], after_ms, '--markers' in argv, '--onsets' in argv, json_path)
+    if other:
+        compare(files[0], other, after_ms)
+        return 0
+    got = describe(files[0], after_ms, '--markers' in argv, '--onsets' in argv, json_path)
+    if '--groups' in argv:
+        print_groups(got['markers'])
     return 0
 
 
