@@ -475,6 +475,10 @@ static void command(const char* text){
     if(strstr(text,":stacksample")){startStackSampler();log("Stack sampler started");return;}
     if(const char* dump=strstr(text,":dumpcode ")){dumpNativeCode(dump+10);return;}
     if(strstr(text,":cuecensus")){commandOk=startCueCensus();return;}
+#if SPECTRE_PRESENTATION_BUILD>=63
+    // One "Overlap census:" line (LocalOverlapIdentity.h), read by the runner's 'overlapcensus' stage.
+    if(strstr(text,":overlapcensus")){commandOk=overlapCensus();return;}
+#endif
     if(const char* pacing=strstr(text,":pacing ")){commandOk=setLocalFramePacing(strstr(pacing,"client")!=nullptr);return;}
     if(const char* period=strstr(text,":timerperiod ")){
         const int ms=atoi(period+13);
@@ -543,6 +547,12 @@ static void command(const char* text){
         uintptr_t input=0;
         if(f.world && invoke(f.statics,f.lookup,&lookup,24) && lookup.result)
             input=*reinterpret_cast<uintptr_t*>(lookup.result+0x888);
+#if SPECTRE_PRESENTATION_BUILD>=63
+        // The scheduler route writes 12 bytes of the game's code (NativeRecoveryGates.h);
+        // from v63 the route is refused and nothing is written.
+        if(candidate) error="the recovery scheduler route is refused: this build writes nothing into the game image";
+        else
+#endif
         if(GetCurrentThreadId()!=windowThread) error="Not on the game window thread";
         else if(!f.world || !f.manager) error="Original range world or manager missing";
         else if(!input || *reinterpret_cast<uintptr_t*>(input+0x230)!=f.manager) error="Range controller and simulation manager do not match";
@@ -551,7 +561,12 @@ static void command(const char* text){
         else if(*reinterpret_cast<float*>(f.manager+0x1c4)!=62.5f) error="Unexpected fixed simulation rate";
         else if(*reinterpret_cast<unsigned char*>(f.manager+0xb94)) error="Cannot change scheduling during a tick";
         else if((*reinterpret_cast<uintptr_t**>(f.manager))[109]!=base+0x2270890) error="Unexpected tick implementation";
+#if SPECTRE_PRESENTATION_BUILD>=63
+        // No call of NativeRecoveryGates::install is compiled into v63.
+        else if(!(localCopy?installNativeLocal(f.manager):recoveryGates.remove())) error="Native scheduling instruction verification or installation failed";
+#else
         else if(!(localCopy?installNativeLocal(f.manager):(candidate?recoveryGates.install(base,f.manager):recoveryGates.remove()))) error="Native scheduling instruction verification or installation failed";
+#endif
         else {
             *reinterpret_cast<unsigned char*>(f.manager+0x2e3)=1;
             reinterpret_cast<void(__fastcall*)(uintptr_t,bool)>(base+0x5cff5d0)(f.manager+0x38,true);
@@ -1074,7 +1089,7 @@ BOOL WINAPI DllMain(HINSTANCE instance,DWORD reason,void*){
     if(reason==DLL_PROCESS_ATTACH){module=instance;DisableThreadLibraryCalls(instance);HANDLE t=CreateThread(nullptr,0,Worker,nullptr,0,nullptr);if(t)CloseHandle(t);}
     // Reached when the process ends through ExitProcess; a killed process never gets here.
     if(reason==DLL_PROCESS_DETACH)blackBoxExit(1,0,0);
-#if SPECTRE_PRESENTATION_BUILD>=62
+#if SPECTRE_PRESENTATION_BUILD==62
     // The sort's call site goes back to the game's own bytes before this DLL's
     // code goes away, if the image is still mapped and the bytes are still ours
     // (LocalOverlapIdentity.h). The trampoline stays mapped. Nothing is logged here.

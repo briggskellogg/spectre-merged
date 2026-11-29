@@ -1005,6 +1005,56 @@ if (!$problems.Count) { 'ok   presentation when the kit walk throws: said, the s
 # The kit hook is optional: without it the walk is as before (the 'kits' cases above), and the phase labels are cleaned.
 $labels = @((ConvertTo-CensusLabel 'Kit-AreaControl'), (ConvertTo-CensusLabel 'a b/c'), (ConvertTo-CensusLabel ''), (ConvertTo-CensusLabel ('x' * 50)))
 if (($labels -join '|') -eq ('kit-areacontrol|abc|phase|' + ('x' * 40))) { "ok   census labels: $($labels[0]), $($labels[1]), $($labels[2]), 40 characters at most" } else { $script:bad++; "BAD  census labels: $($labels -join ' | ')" }
+# ---- overlapcensus (v63): the command, the bridge's one line read back, saved with fixed field names in a fixed order
+$censusFields = @('census', 'instances', 'on-bridge-table', 'on-image-table', 'on-other-table', 'image-table-template', 'image-table-range-world',
+    'image-table-elsewhere', 'unreadable', 'range-configured', 'armed', 'classes-on-bridge-wrapper', 'classes-on-game-wrapper',
+    'constructions-seen', 'constructions-moved', 'constructions-template', 'constructions-off-thread', 'constructions-unarmed', 'sort-declines')
+function New-CensusLine([int]$RangeWorld) {
+    return "Overlap census: instances=20 on-bridge-table=12 on-image-table=7 on-other-table=1 image-table-template=5 image-table-range-world=$RangeWorld image-table-elsewhere=1 unreadable=0 range-configured=1 armed=1 classes-on-bridge-wrapper=3 classes-on-game-wrapper=0 constructions-seen=15 constructions-moved=11 constructions-template=3 constructions-off-thread=1 constructions-unarmed=0 sort-declines=18"
+}
+function Test-CensusCase([string]$Label, [string[]]$Lines, [int]$Uses, [string[]]$WantActions, [string[]]$WantSaid, [hashtable]$WantFiles) {
+    Reset-Run
+    $script:overlapCensuses = 0
+    $script:bridgeLines = $Lines
+    for ($i = 0; $i -lt $Uses; $i++) { Run-Stage 'overlapcensus' }
+    $problems = @()
+    if (($script:actions -join '|') -ne ($WantActions -join '|')) { $problems += "actions: $($script:actions -join ' / ')" }
+    foreach ($missing in (Test-Said $WantSaid)) { $problems += "not said: $missing" }
+    foreach ($line in @($script:said | Where-Object { $_ -like 'THREW*' })) { $problems += $line }
+    foreach ($name in $WantFiles.Keys) {
+        $file = Join-Path $logs "feel-dry-$name.json"
+        if (!(Test-Path -LiteralPath $file)) { $problems += "no file feel-dry-$name.json"; continue }
+        $text = [IO.File]::ReadAllText($file)
+        if ($text -ne $WantFiles[$name]) { $problems += "feel-dry-$name.json is $text" }
+        $parsed = $null; try { $parsed = $text | ConvertFrom-Json } catch { $problems += "feel-dry-$name.json is not JSON" }
+        if ($parsed -and (@($parsed.PSObject.Properties | ForEach-Object { $_.Name }) -join ',') -ne ($censusFields -join ',')) { $problems += "feel-dry-$name.json field names differ" }
+    }
+    $extra = @(Get-ChildItem -LiteralPath $logs -Filter 'feel-dry-overlap-census-*.json' | Where-Object { !$WantFiles.ContainsKey($_.BaseName.Substring(9)) })
+    if ($extra.Count) { $problems += "unexpected files: $(($extra | ForEach-Object { $_.Name }) -join ', ')" }
+    if ($problems.Count) { $script:bad++; "BAD  overlapcensus, $Label"; foreach ($p in $problems) { "       $p" }; Show-Said 300 } else { "ok   overlapcensus, $Label" }
+}
+$json0 = '{"census":1,"instances":20,"on-bridge-table":12,"on-image-table":7,"on-other-table":1,"image-table-template":5,"image-table-range-world":0,"image-table-elsewhere":1,"unreadable":0,"range-configured":1,"armed":1,"classes-on-bridge-wrapper":3,"classes-on-game-wrapper":0,"constructions-seen":15,"constructions-moved":11,"constructions-template":3,"constructions-off-thread":1,"constructions-unarmed":0,"sort-declines":18}'
+Test-CensusCase 'the line read back: saved, the judged number holds' @('Command=abc:overlapcensus', (New-CensusLine 0)) 1 @('bridge:overlapcensus', 'save:overlap-census-1') @(
+    'overlap census 1: 20 instances; on this bridge''s table 12; on an image table 7 (templates and default objects 5, in the range world 0, elsewhere 1); on another table 1; constructions moved 11 of 15 seen (1 off the game thread); sort declines 18',
+    'overlap census 1: instances in the range world still on an image table: 0 (must be 0: holds)') @{ 'overlap-census-1' = $json0 }
+Test-CensusCase 'a component in the range world still on an image table: called out, and the bridge''s named instances said' @((New-CensusLine 3),
+    'Overlap instance in the range world still on an image table 1 of 3: object=1d0 name=FlashOverlapComponent class=SpectreOverlapComponent outer=1e0 outer-name=JS_Flash_C_0') 1 @('bridge:overlapcensus', 'save:overlap-census-1') @(
+    'overlap census 1: instances in the range world still on an image table: 3 - MUST BE 0',
+    'overlap census 1: bridge: Overlap instance in the range world still on an image table 1 of 3: object=1d0 name=FlashOverlapComponent class=SpectreOverlapComponent outer=1e0 outer-name=JS_Flash_C_0') @{ 'overlap-census-1' = $json0.Replace('"image-table-range-world":0', '"image-table-range-world":3') }
+Test-CensusCase 'review 2: no range configured: 0 is not called a pass' @((New-CensusLine 0).Replace('range-configured=1', 'range-configured=0')) 1 @('bridge:overlapcensus', 'save:overlap-census-1') @(
+    'overlap census 1: instances in the range world still on an image table: 0, NOT JUDGED: no range was configured at this census') @{ 'overlap-census-1' = $json0.Replace('"range-configured":1', '"range-configured":0') }
+Test-CensusCase 'review 2: unreadable objects: 0 is not called a pass' @((New-CensusLine 0).Replace('unreadable=0', 'unreadable=2')) 1 @('bridge:overlapcensus', 'save:overlap-census-1') @(
+    'overlap census 1: instances in the range world still on an image table: 0, NOT JUDGED: 2 objects could not be read') @{ 'overlap-census-1' = $json0.Replace('"unreadable":0', '"unreadable":2') }
+Test-CensusCase 'used twice in a run: two files, numbered' @((New-CensusLine 0)) 2 @('bridge:overlapcensus', 'save:overlap-census-1', 'bridge:overlapcensus', 'save:overlap-census-2') @(
+    'overlap census 2: instances in the range world still on an image table: 0 (must be 0: holds)') @{ 'overlap-census-1' = $json0; 'overlap-census-2' = $json0.Replace('"census":1', '"census":2') }
+Test-CensusCase 'a bridge without the command: said, nothing saved' @('Command=abc:overlapcensus') 1 @('bridge:overlapcensus') @(
+    'overlap census 1: the bridge logged no census line (a bridge before v63, or the log was not readable)') @{}
+Test-CensusCase 'the census not taken: the bridge''s reason said, nothing saved' @('Overlap census not taken: the class objects at game+8e53a08 and game+8e4e8c8 could not be read') 1 @('bridge:overlapcensus') @(
+    'overlap census 1: Overlap census not taken: the class objects at game+8e53a08 and game+8e4e8c8 could not be read') @{}
+Test-CensusCase 'a line without some fields: saved with null, the missing ones named' @('Overlap census: instances=4 on-bridge-table=4') 1 @('bridge:overlapcensus', 'save:overlap-census-1') @(
+    'overlap census 1: not in the line: on-image-table, on-other-table, image-table-template, image-table-range-world, image-table-elsewhere, unreadable, range-configured, armed, classes-on-bridge-wrapper, classes-on-game-wrapper, constructions-seen, constructions-moved, constructions-template, constructions-off-thread, constructions-unarmed, sort-declines',
+    'overlap census 1: instances in the range world still on an image table: NOT IN THE LINE') @{ 'overlap-census-1' = '{"census":1,"instances":4,"on-bridge-table":4,"on-image-table":null,"on-other-table":null,"image-table-template":null,"image-table-range-world":null,"image-table-elsewhere":null,"unreadable":null,"range-configured":null,"armed":null,"classes-on-bridge-wrapper":null,"classes-on-game-wrapper":null,"constructions-seen":null,"constructions-moved":null,"constructions-template":null,"constructions-off-thread":null,"constructions-unarmed":null,"sort-declines":null}' }
+
 $bad = $script:bad
 
 # ---- the real Probe function against a real paged recording (only where that recording is on disk)
@@ -1036,6 +1086,7 @@ if ($script:said.Count -eq 1 -and $script:said[0] -like 'probe nostart did not s
 Reset-Run; $script:replies = @('{"started":true}', '')
 try { Probe 'empty' "{}" 10 } catch { "Probe THREW: $_"; $bad++ }
 if (@($script:said | Where-Object { $_ -like 'probe empty: no result from row 0' }).Count) { 'ok   a probe with nothing to collect says so' } else { $bad++; "BAD  empty: $($script:said -join ' / ')" }
+
 
 # ---- leave with the hand-off file held open on purpose. The stand-in for the game does what the bridge does
 # on leaving: write the pending copy, then try to replace the state file with it.

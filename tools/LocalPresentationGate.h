@@ -32,10 +32,16 @@ public:
     }
     bool remove() {
         if(!active)return true;
+#if SPECTRE_PRESENTATION_BUILD>=63
+        // Nothing calls install() in this source (since v21), so nothing can be
+        // active; from v63 the writing part of remove() is not compiled either.
+        return false;
+#else
         const unsigned char nops[]={0x90,0x90,0x90,0x90,0x90,0x90};
         const unsigned char original[]={0x0f,0x85,0x10,0x01,0,0};
         if(memcmp(reinterpret_cast<void*>(image+rva),nops,6))return false;
         if(!write(image+rva,original))return false;
         active=false;image=0;return true;
+#endif
     }
 };

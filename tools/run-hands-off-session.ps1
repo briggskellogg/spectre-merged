@@ -17,7 +17,10 @@
 # process ended. Progress is written to logs/hands-off-<Tag>.txt as it happens.
 #
 # Stages: idle, pace, stack, scene, symbols, census, aim, aimtrace, recoil, reload, recoilmax, move, dummy, hitfacts, gate, hits, hitsetup,
-# abilities, kits, kitsthree, kitsfix, barrier, soundsoff, soundson, soundsreport, serverfacts, combatevents, presentation, dumps, leave, reenter.
+# abilities, kits, kitsthree, kitsfix, barrier, soundsoff, soundson, soundsreport, serverfacts, combatevents, presentation, dumps, overlapcensus,
+# leave, reenter.
+# 'overlapcensus' (build v63 or later) sends the bridge's overlap census and saves its counts as
+# logs/feel-<Tag>-overlap-census-<n>.json; the line it prints for image-table-range-world must read 0.
 # 'presentation' (after 'gate'; fresh dummy, six rounds) records what the game's script asks to play (sounds,
 # animations, effects, gameplay cues; mod/probe/presentation-census.js) with the bridge's cue census on, in named
 # phases: standing, six pistol shots with the kill, the dummy's respawn, a reload, and the kits Soldier, Guardian and
@@ -1772,6 +1775,44 @@ try {
                 $dumps = @(Get-ChildItem -LiteralPath $logs -Filter 'code-*.txt' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $since.AddSeconds(-2) })
                 Say "code dumps: $($dumps.Count) written$(if ($dumps.Count) { ' (' + (($dumps | ForEach-Object { $_.Name }) -join ', ') + ')' })"
                 foreach ($line in (Get-BridgeLines $bridgeMark 'Code dump' 20)) { Say "  bridge: $line" }
+            }
+            'overlapcensus' {
+                # The bridge's census of the two overlap component classes (build v63 or later, LocalOverlapIdentity.h): one
+                # "Overlap census:" line in range-bridge.log, saved as feel-<Tag>-overlap-census-<n>.json with the line's own
+                # field names, in a fixed order. A proving run is judged by image-table-range-world, the instances in the range
+                # world still on an image table: it must be 0. It may be used any number of times, also after 'leave'.
+                $script:overlapCensuses = [int]$script:overlapCensuses + 1
+                $n = $script:overlapCensuses
+                $fields = @('instances', 'on-bridge-table', 'on-image-table', 'on-other-table', 'image-table-template', 'image-table-range-world',
+                    'image-table-elsewhere', 'unreadable', 'range-configured', 'armed', 'classes-on-bridge-wrapper', 'classes-on-game-wrapper',
+                    'constructions-seen', 'constructions-moved', 'constructions-template', 'constructions-off-thread', 'constructions-unarmed', 'sort-declines')
+                $censusMark = Get-BridgeLineCount
+                Send-BridgeCommand 'overlapcensus'
+                $line = $null
+                for ($try = 0; $try -lt 20 -and !$line; $try++) {
+                    if ($try) { Start-Sleep -Milliseconds 500 }
+                    $line = @(Get-BridgeLines $censusMark 'Overlap census' 4) | Select-Object -Last 1
+                }
+                if (!$line) { Say "overlap census ${n}: the bridge logged no census line (a bridge before v63, or the log was not readable)" }
+                elseif ($line -notmatch '^Overlap census: ') { Say "overlap census ${n}: $line" }
+                else {
+                    $values = @{}
+                    foreach ($match in [regex]::Matches($line, '([a-z][a-z-]*)=(\d+)')) { $values[$match.Groups[1].Value] = [long]$match.Groups[2].Value }
+                    $parts = @('"census":' + $n)
+                    foreach ($field in $fields) { $parts += '"' + $field + '":' + $(if ($values.ContainsKey($field)) { "$($values[$field])" } else { 'null' }) }
+                    Save "overlap-census-$n" ('{' + ($parts -join ',') + '}')
+                    $missing = @($fields | Where-Object { !$values.ContainsKey($_) })
+                    if ($missing.Count) { Say "overlap census ${n}: not in the line: $($missing -join ', ')" }
+                    Say ('overlap census {0}: {1} instances; on this bridge''s table {2}; on an image table {3} (templates and default objects {4}, in the range world {5}, elsewhere {6}); on another table {7}; constructions moved {8} of {9} seen ({10} off the game thread); sort declines {11}' -f
+                        $n, $values['instances'], $values['on-bridge-table'], $values['on-image-table'], $values['image-table-template'], $values['image-table-range-world'],
+                        $values['image-table-elsewhere'], $values['on-other-table'], $values['constructions-moved'], $values['constructions-seen'], $values['constructions-off-thread'], $values['sort-declines'])
+                    # Review 2: 0 is only a pass while a range is configured (otherwise every instance counts as
+                    # 'elsewhere') and when no object faulted while it was counted (such an object is in no subcount).
+                    $judged = $values['image-table-range-world']; $configured = $values['range-configured']; $unreadable = $values['unreadable']
+                    Say "overlap census ${n}: instances in the range world still on an image table: $(if ($null -eq $judged) { 'NOT IN THE LINE' } elseif ($judged -ne 0) { "$judged - MUST BE 0" } elseif ($configured -ne 1) { '0, NOT JUDGED: no range was configured at this census' } elseif ($unreadable -ne 0) { "0, NOT JUDGED: $unreadable objects could not be read" } else { '0 (must be 0: holds)' })"
+                    # The bridge names up to 8 of the instances that number counts, after its census line.
+                    foreach ($named in @(Get-BridgeLines $censusMark 'Overlap instance in the range world still on an image table' 8)) { Say "overlap census ${n}: bridge: $named" }
+                }
             }
             'leave' {
                 # The same hook the original Leave Match confirmation reaches. The menu has come back when the

@@ -96,6 +96,11 @@ public:
     }
     bool remove() {
         if(!active) return true;
+#if SPECTRE_PRESENTATION_BUILD>=63
+        // v63 refuses the :recoveryscheduler route and compiles no call of install()
+        // (LocalRangeBridge.cpp), so nothing can be active and nothing is written here.
+        return false;
+#else
         for(unsigned i=0;i<2;i++) if(memcmp(reinterpret_cast<void*>(image+gates[i].rva),installedBytes[i],6)) return false;
         DWORD protection[2]={};
         for(unsigned i=0;i<2;i++) {
@@ -107,6 +112,7 @@ public:
         for(unsigned i=0;i<2;i++) { memcpy(reinterpret_cast<void*>(image+gates[i].rva),gates[i].bytes,6); FlushInstructionCache(GetCurrentProcess(),reinterpret_cast<void*>(image+gates[i].rva),6); }
         for(int i=1;i>=0;i--) { DWORD ignored; VirtualProtect(reinterpret_cast<void*>(image+gates[i].rva),6,protection[i],&ignored); }
         active=false; image=selected=0; VirtualFree(allocation,0,MEM_RELEASE); allocation=nullptr; return true;
+#endif
     }
 };
 }

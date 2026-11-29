@@ -1,5 +1,5 @@
 // Offline check of v62's stack record in the flight recorder (tools/LocalBlackBox.h,
-// SPECTRE_PRESENTATION_BUILD>=62). Not part of the bridge; it never opens, loads or
+// SPECTRE_PRESENTATION_BUILD==62; v63 does not compile it). Not part of the bridge; it never opens, loads or
 // attaches to the game. This program stands in for the game image: the recorder is
 // told that this executable is the image, so an access violation in it is "inside
 // the game image" and gets its return addresses recorded.
