@@ -22,6 +22,8 @@
 //   aim / aim-<x>    after a stillness check, three aims: press at 1000, 2500
 //                    and 4000 ms, each held 600 ms (900 ms between), recorded
 //                    every frame until 5600 ms. <x> names the take.
+//   aimsoon-<x>      the same with the presses at 500, 2000 and 3500 ms: the
+//                    first aim right after a 'give'.
 //   watch / watch-<x> the same recording for 15 s, pressing nothing: for use
 //                    right before the runner's 'aimtrace' stage, whose own
 //                    probe then makes the presses. That stage starts the
@@ -320,6 +322,8 @@
     const take={kind,name:name||kind,begun:Date.now(),duration:kind==='aim'?5600:15000,running:true,rows:[],inputs:[],presses:[],snaps:[],errors:[],missing:{},
      lists:{weapons:[],anims:[],montages:[],parts:[]},loads:0,loadlist:[],dropped:0,why:'',button:0,lastbutton:null,lastrelease:-1e9,lastpressat:null,lastsample:0,lastkey:'',
      edges:0,base:null,timers:new Set(),interval:null,unwrap:null,pages:null};
+    // Taken now: the presses are scheduled only after the stillness check.
+    take.presstimes=(self.presstimes||[1000,2500,4000]).slice();
     take.facts=weaponfacts(pawn);
     take.facts['loads-watched']=watchloads(take);
     self.takes.push(take);if(self.takes.length>8)self.takes.shift();
@@ -329,7 +333,7 @@
      take.base=ctrl();
      if(kind!=='aim')return;
      const fov0=num(()=>pc.PlayerCameraManager.GetFOVAngle());
-     [1000,2500,4000].forEach((when,i)=>{
+     take.presstimes.forEach((when,i)=>{
       takelater(take,()=>{
        take.button=1;send('AltFire',0,take);
        const p=pc.K2_GetPawn();
@@ -530,6 +534,14 @@
   const tail=w=>w.indexOf('-')>0?w.slice(w.indexOf('-')+1):'';
   if(word==='list')out.list=st.list();
   else if(word.indexOf('give-')===0)out.give=st.give(word.slice(5));
+  else if(word.indexOf('aimsoon-')===0){
+   // The same three aims, the first as soon as the stillness check allows (500 ms after the word arrives): for an
+   // aim within about a second of 'give', as in the owner's recording, where the first press came 613 ms after
+   // the new rifle was ready (logs/aim-watch-1.json). Run aim1 (November 28) pressed four seconds after the give
+   // and found nothing late.
+   st.presstimes=[500,2000,3500];
+   try{out.take=st.begin('aim',word.slice(8)||'aimsoon');}finally{st.presstimes=null;}
+  }
   else if(word==='aim'||word.indexOf('aim-')===0)out.take=st.begin('aim',tail(word)||'aim');
   else if(word==='watch'||word.indexOf('watch-')===0)out.take=st.begin('watch',tail(word)||'watch');
   else if(word==='swap')out.swap=st.swap('word');
