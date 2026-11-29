@@ -24,6 +24,9 @@
 # 'deathon', 'deathoff', 'deathstatus' (build v64 or later) send the bridge's 'deathpresentation on', 'off' or 'status'
 # (tools/LocalDeathPresentation.h), print its status line and save the counts as logs/feel-<Tag>-death-status-<n>.json
 # (n counts the three stages together). The piece is off at every range setup; 'deathon' belongs after 'gate'.
+# From v65 the bridge switches it on by itself after each completed range setup (runtime/death-presentation.txt
+# whose first word is "off" prevents that); the status line then also carries setup-attempts, setup-outcome and
+# setup-opt-out, saved after 'removals', and the first use of these stages also says the bridge's lines since its start.
 # 'presentation' (after 'gate'; fresh dummy, six rounds) records what the game's script asks to play (sounds,
 # animations, effects, gameplay cues; mod/probe/presentation-census.js) with the bridge's cue census on, in named
 # phases: standing, six pistol shots with the kill, the dummy's respawn, a reload, and the kits Soldier, Guardian and
@@ -356,8 +359,21 @@ function Invoke-DeathPresentationStage([string]$Word) {
     $fields = @('on', 'installed', 'pending', 'rings', 'remembered', 'passed-off', 'passed-inside', 'passed-not-qualified', 'passed-repeat',
         'passed-full', 'passed-other-thread', 'other-entries', 'calls', 'routine-calls', 'routine-rang', 'bridge-event-calls', 'plain-event-calls',
         'dropped', 'installs', 'refusals', 'removals')
+    # v65 adds three fields for the attempt after the range setup; a v64 bridge's line has none of them.
+    $setupNumbers = @('setup-attempts', 'setup-opt-out')
     $mark = Get-BridgeLineCount
     $from = if ($null -ne $script:deathMark) { [int]$script:deathMark } else { $mark }
+    if ($null -eq $script:deathMark) {
+        # The first use in this run: from the bridge's own start in this game process, so that the lines of the first
+        # range setup's attempt (v65: "Death presentation at range setup: ...", the proof, the install) are said too.
+        $bridgeLog = Join-Path $logs 'range-bridge.log'
+        try {
+            if (Test-Path -LiteralPath $bridgeLog) {
+                $start = @(Select-String -LiteralPath $bridgeLog -Pattern 'Bridge initialized windowThread=' -SimpleMatch | Select-Object -Last 1)
+                if ($start.Count -and $start[0].LineNumber -le $mark) { $from = $start[0].LineNumber - 1 }
+            }
+        } catch { }
+    }
     Send-BridgeCommand "deathpresentation $Word"
     $line = $null
     for ($try = 0; $try -lt 20 -and !$line; $try++) {
@@ -365,21 +381,40 @@ function Invoke-DeathPresentationStage([string]$Word) {
         $line = @(Get-BridgeLines $mark 'Death presentation status: ' 4) | Select-Object -Last 1
     }
     # 'Death presentation:' (no space: "already on", "the command takes ...", "tick stopped after exception=...") and the
-    # game's fault inside a call ('ProcessEvent exception=') are said too.
-    foreach ($other in @(Get-BridgeLines $from '(Death presentation( (proof|not installed|installed|removal|ring|call)|:)|ProcessEvent exception=)' 40)) { Say "death presentation ${n}: bridge: $other" }
+    # game's fault inside a call ('ProcessEvent exception=') are said too; from v65 also 'Death presentation at range setup:'.
+    # In the log's order; the 'at range setup' lines (at most about 33 per range entry) have their own limit of 80, so that
+    # the proof lines of many "not ready" attempts (up to 7 each) cannot push the final line out; the others at most 80.
+    $bridgeSaid = @(Get-BridgeLines $from '(Death presentation( (proof|not installed|installed|removal|ring|call|at range setup)|:)|ProcessEvent exception=)' 5000)
+    $setupSaid = 0; $otherSaid = 0
+    foreach ($other in $bridgeSaid) {
+        if ($other -like '*Death presentation at range setup: *') { $setupSaid++; if ($setupSaid -le 80) { Say "death presentation ${n}: bridge: $other" } }
+        else { $otherSaid++; if ($otherSaid -le 80) { Say "death presentation ${n}: bridge: $other" } }
+    }
+    if ($setupSaid -gt 80 -or $otherSaid -gt 80) { Say "death presentation ${n}: bridge: not said: $([math]::Max(0, $setupSaid - 80)) 'at range setup' lines and $([math]::Max(0, $otherSaid - 80)) other lines (they are in logs/range-bridge.log)" }
     $script:deathMark = Get-BridgeLineCount
     if (!$line) { Say "death presentation $n ($Word): the bridge logged no status line (a bridge before v64, or the log was not readable)"; return }
     $values = @{}
     $counts = ($line -split '; reason: ', 2)[0]
     foreach ($match in [regex]::Matches($counts, '([a-z][a-z-]*)=(\d+)')) { $values[$match.Groups[1].Value] = [long]$match.Groups[2].Value }
     $reason = if ($line -match '; reason: (.*)$') { $Matches[1].Trim() } else { '' }
+    $setupOutcome = if ($counts -match '(^| )setup-outcome=([a-z-]+)') { $Matches[2] } else { $null }
     $parts = @('"status":' + $n)
     foreach ($field in $fields) { $parts += '"' + $field + '":' + $(if ($values.ContainsKey($field)) { "$($values[$field])" } else { 'null' }) }
+    $parts += '"setup-attempts":' + $(if ($values.ContainsKey('setup-attempts')) { "$($values['setup-attempts'])" } else { 'null' })
+    $parts += '"setup-outcome":' + $(if ($null -ne $setupOutcome) { '"' + $setupOutcome + '"' } else { 'null' })
+    $parts += '"setup-opt-out":' + $(if ($values.ContainsKey('setup-opt-out')) { "$($values['setup-opt-out'])" } else { 'null' })
     $parts += '"word":"' + $Word + '"'
     $parts += '"reason":"' + ($reason -replace '["\\]', '') + '"'
     Save "death-status-$n" ('{' + ($parts -join ',') + '}')
     $missing = @($fields | Where-Object { !$values.ContainsKey($_) })
     if ($missing.Count) { Say "death presentation ${n}: not in the line: $($missing -join ', ')" }
+    $setupMissing = @($setupNumbers | Where-Object { !$values.ContainsKey($_) }) + @(if ($null -eq $setupOutcome) { 'setup-outcome' })
+    if ($setupMissing.Count -eq 3) { Say "death presentation ${n}: at range setup: no setup fields in the line (a bridge before v65)" }
+    else {
+        if ($setupMissing.Count) { Say "death presentation ${n}: at range setup: not in the line: $($setupMissing -join ', ')" }
+        Say ('death presentation {0}: at range setup: attempts {1}, outcome {2}, opt-out file {3}' -f $n, $values['setup-attempts'], $setupOutcome,
+            $(if ($values['setup-opt-out'] -eq 1) { 'seen (first word off)' } elseif ($values.ContainsKey('setup-opt-out')) { 'not seen' } else { '?' }))
+    }
     Say ('death presentation {0} ({1}): on {2}, installed {3}; rings {4} (remembered {5}, passed inside the bridge''s call {6}, not qualifying {7}, while off {8}, repeats {9}); deferred calls {10}: the death routine {11}, it made the event call {12}, the bridge made it {13}, plain event calls {14}, dropped {15}; pending {16}; reason: {17}' -f
         $n, $Word, $values['on'], $values['installed'], $values['rings'], $values['remembered'], $values['passed-inside'], $values['passed-not-qualified'],
         $values['passed-off'], $values['passed-repeat'], $values['calls'], $values['routine-calls'], $values['routine-rang'], $values['bridge-event-calls'],

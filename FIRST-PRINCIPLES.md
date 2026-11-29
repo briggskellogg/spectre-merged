@@ -1167,6 +1167,82 @@ What is the game's own here and what is not. The game's own: the routine (image+
 
 **State at 03:30 on November 29.** The shortcut opens v63. v64 is staged (`LocalRangeBridge-v64-candidate.dll`, SHA-256 dcecbe57...) and has passed with the piece switched on by a test; in v64 as it is, a player would see no difference from v63, because the piece is off unless the command is sent. Making it the player's build with the piece on needs one line in the range setup's step list (the command, for builds from v64 on), a run through that setup with other ways of killing the dummy than six pistol shots, and the ordinary-path check. That, the wider answer for sounds as a setup step, and a sheet of pictures of the death are next.
 
+**Bridge v65, staged: v64 with the death presentation coming on by itself after every range setup; and the run that tests it** (terms written at 05:20 on November 29, before the run). Why a further build: in v64 the piece is on only when a test sends the command. A step in the range setup's list could send it, but a native step whose command answers "not ok" fails the whole range setup after ten seconds, and "on" answers so whenever its proof refuses; the death of a dummy must never be able to keep the player out of the range. In v65 the bridge tries the same switch-on by itself once the setup has completed and the range is settled; the outcome never touches the setup's result. If the dummy is not there yet, it tries again at most once a second for thirty seconds; any other refusal ends the attempts; `runtime/death-presentation.txt` with the first word "off" means no attempt. Everything else is v64. Built by one agent, gone through by a second (`tools/pending/bridge-v65/notes.md` with "## Review"): staged `LocalRangeBridge-v65-candidate.dll`, SHA-256 55678e4ccdf3fd69fdaf37b2946f93372e00c50eda7a71a88965214232887fd5; the harness passes 574 checks; builds at 60 to 64 identical to their DLLs; the same ten harmless write-capable call sites as v64.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag death65 -BuildVersion 65 -KitPass all -Stages gate,deathstatus,script:mod/probe/hit-reaction-watch.js:start:6,hitsetup,script:mod/probe/hit-reaction-watch.js:collect,script:mod/probe/hit-reaction-watch.js:collect,script:mod/probe/hit-reaction-watch.js:stop,deathstatus,kits,deathstatus,overlapcensus,leave,reenter,gate,deathoff,script:mod/probe/hit-reaction-watch.js:start:6,hitsetup,script:mod/probe/hit-reaction-watch.js:collect,script:mod/probe/hit-reaction-watch.js:collect,script:mod/probe/hit-reaction-watch.js:stop,deathstatus,overlapcensus,leave
+
+No pictures are taken (a shooting stage lost a shot beside them in `death1`). The sound step's patch is not applied, so the setup has 32 steps. The watch's first collects are script stages 2 and 6; the status files are 1 after the gate, 2 after the kill, 3 after the nine kits, 4 at the "off" of the second entry, 5 after the control kill. The reviewer's terms:
+
+0. Both kills made: feedback-1 and feedback-2 PASS with "rounds 12 -> 6"; six hits on the dummy in each watch file, one of them the kill. Otherwise the run is repeated, not judged.
+1. "build v65"; "(NativeLocal, v65): 32 setup steps ran in-game"; the second entry completed its setup; "game still running 30 s after leaving the range" twice; "completed with the game still running"; nothing ENDED; no new crash folder.
+2. On by itself in the first entry, read at status 2: `setup-outcome` on, `setup-attempts` k from 1 to 30, `setup-opt-out` 0, `installs` 1, `refusals` k minus 1; one line "on after k attempts, T ms" with T below 30000; no refusal of another kind, no exception.
+3. The kill with the piece on, status 2: `installed` 1, `remembered` 1, `passed-inside` 1, `passed-repeat` 0 or 1, `rings` their sum, the other pass counters 0, `calls` 1, `routine-calls` 1, `routine-rang` 1, `bridge-event-calls` 0, `plain-event-calls` 0, `dropped` 0, `pending` 0; the call line with a delay from 0 to 750 ms and "the death routine ran and made the event call"; nothing faulted.
+4. One respawn per kill: exactly 2 `pawns` in both watch files, the second 1000 to 3000 ms after the kill hit.
+5. The death is seen in the first entry (the kill hit of script stage 2): `post-complete` true; a montage other than the weapon-draw one at the hit or started 0 to 600 ms after it; the largest of the five `post-600` values 5.0 cm or more.
+6. Nine kits with the piece on: "kits (all): walked 9 of 9"; status 3: `installed` 1, `dropped` 0, `pending` 0; nothing faulted.
+7. Both census lines "0 (must be 0: holds)".
+8. The control's switch-off, status 4: `on` 0, `installed` 0, `pending` 0, `rings` 0, `setup-attempts` 1 or more, `setup-opt-out` 0.
+9. The control kill, second entry: status 5 with `on` 0, `installed` 0, `rings` 0, `remembered` 0, `calls` 0; the kill hit of script stage 6 with `post-complete` true, all five `post-600` values below 0.5 cm, `montage-at-hit` null, `montages-started` empty. If 8 or 9 fails, term 5 is not judged and the run is reported as "control changed".
+10. On again in the second entry before it was switched off, and taken out on leaving: status 4 has `setup-outcome` on, `installs` 1, `removals` 1; the bridge's lines show the first entry's removal on leave with "put back to game+3bb9ad0", then the second entry's "on after k attempts", then the removal by the command.
+
+If all hold, v65 becomes the shortcut's build by the usual two steps (the switch, then a session through the ordinary path), and v63 stays startable with `tools\start-merged.ps1 -BuildVersion 63`.
+
+**Run `death65` (05:20 to 05:29): not judged, by its own term 0: the first entry's shooting stage fired five shots, so its watched kill did not happen. What the run does show is all to the good.** From `logs/hands-off-death65.txt`, the five status files and the two watch files.
+
+- Term 0: "feedback-1: rounds 12 -> 7; dummy health 100 -> 20", FAIL; the watch has five hits and no kill. The second entry made its kill (feedback-2 PASS). This is the third time tonight that a first range entry lost one of the six shots, each time with the bone watch running (`death1`, `death65`; `death2` did not); no run without the watch lost one, and no second entry has. The watch reads five bones on every frame; a first entry is also where the game still loads things. It is a fault of the test's shooting under load, not of the build, and the remedy is to put a watched kill into a second entry.
+- The piece came on by itself in both entries: "Death presentation at range setup: on after 1 attempts, 0 ms" (status 1 and, before its "off", status 4: `setup-outcome` on, `setup-attempts` 1, `setup-opt-out` 0, `refusals` 0).
+- The dummy, left at 20 health by the five shots, was killed later by an ability during the nine-kit walk, and the routine ran for that death too: status 3 has `rings` 3, `remembered` 1, `passed-inside` 1, `passed-repeat` 1, `calls` 1, `routine-calls` 1, `routine-rang` 1, `dropped` 0, `pending` 0, and "call 1: ring=1 ... delay=32 ms outcome=the death routine ran and made the event call". So a kill by something other than the pistol went the same way; nobody watched its bones.
+- "kits (all): walked 9 of 9" with the piece on the whole time; both census lines 0; "game still running 30 s after leaving the range" twice; "completed with the game still running"; no crash folder.
+- On leaving the first entry: "Death presentation removal (the range's native setup is removed): ... +0x108 put back to game+3bb9ad0"; in the second entry on again, then off by the command (status 4: `on` 0, `installed` 0, `installs` 1, `removals` 1).
+- The control on this very build: with the piece switched off, the second entry's kill hit has 0 cm on all five bones and no montage, a second dummy 1,497 ms later, status 5 all zeros. Terms 8, 9 and 10 hold.
+
+**Run `death65b`: the repeat, with the watched kill in the second entry** (written at 05:30, before the run). The first entry kills without the watch and walks the nine kits; the second watches a kill with the piece on by itself. The control is `death65`'s second entry, on the same DLL.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag death65b -BuildVersion 65 -KitPass all -Stages gate,deathstatus,hitsetup,deathstatus,kits,deathstatus,overlapcensus,leave,reenter,gate,deathstatus,script:mod/probe/hit-reaction-watch.js:start:6,hitsetup,script:mod/probe/hit-reaction-watch.js:collect,script:mod/probe/hit-reaction-watch.js:collect,script:mod/probe/hit-reaction-watch.js:stop,deathstatus,overlapcensus,leave
+
+Status files: 1 after the gate, 2 after the first kill, 3 after the kits, 4 after the second entry's gate, 5 after the watched kill; the watch's first collect is script stage 2. The counters start again at each range entry (seen in `death65`).
+
+0. Both kills made: feedback-1 and feedback-2 PASS with "rounds 12 -> 6"; the watch file has six hits on the dummy, one of them the kill. Otherwise repeated, not judged.
+1. "build v65"; "(NativeLocal, v65): 32 setup steps ran in-game"; the second entry completed; "game still running 30 s after leaving the range" twice; "completed with the game still running"; nothing ENDED; no new crash folder.
+2. On by itself in both entries, status 1 and status 4: `on` 1, `installed` 1, `setup-outcome` on, `setup-attempts` 1 to 30, `setup-opt-out` 0; two lines "on after k attempts, T ms" with T below 30000; no refusal of another kind, no exception.
+3. The first kill, status 2: `remembered` 1, `passed-inside` 1, `passed-repeat` 0 or 1, `rings` their sum, the other pass counters 0, `calls` 1, `routine-calls` 1, `routine-rang` 1, `bridge-event-calls` 0, `plain-event-calls` 0, `dropped` 0, `pending` 0; its call line with a delay from 0 to 750 ms and "the death routine ran and made the event call".
+4. Nine kits with the piece on: "kits (all): walked 9 of 9"; status 3: `installed` 1, `dropped` 0, `pending` 0, `plain-event-calls` 0, `calls` equal to `routine-calls` and to `remembered`; nothing faulted.
+5. The watched kill, second entry: status 5 as term 3; in the watch file exactly 2 `pawns`, the second 1000 to 3000 ms after the kill hit; that hit has `post-complete` true, a montage other than the weapon-draw one at the hit or started 0 to 600 ms after it, and the largest of the five `post-600` values 5.0 cm or more.
+6. Both census lines "0 (must be 0: holds)".
+7. Between the entries the bridge's lines have a "Death presentation removal (...)" with "put back to game+3bb9ad0".
+
+If all hold, v65 becomes the shortcut's build by the usual two steps, and v63 stays startable with `tools\start-merged.ps1 -BuildVersion 63`.
+
+**Run `death65b` (05:30 to 05:38): all eight terms hold. v65 is made the shortcut's build.** From `logs/hands-off-death65b.txt`, the five status files and the watch file of script stage 2.
+
+0. Both kills made: feedback-1 and feedback-2 PASS, "rounds 12 -> 6" twice; the watch has six hits on the dummy, one the kill.
+1. "build v65", "(NativeLocal, v65): 32 setup steps ran in-game in 328 ms", the second entry completed, "game still running 30 s after leaving the range" twice, "completed with the game still running", no crash folder.
+2. On by itself in both entries: "Death presentation at range setup: on after 1 attempts, 0 ms" twice; status 1 and 4 with `on` 1, `installed` 1, `setup-outcome` on, `setup-attempts` 1, `setup-opt-out` 0.
+3. The first kill (status 2): `remembered` 1, `passed-inside` 1, `passed-repeat` 1, `rings` 3, `calls` 1, `routine-calls` 1, `routine-rang` 1, the rest 0; "call 1: ring=1 ... delay=47 ms outcome=the death routine ran and made the event call".
+4. "kits (all): walked 9 of 9: Soldier 3/3, Guardian 2/3, AreaControl 3/3, AugmentedReality 3/3, Recon 1/3, Momentum 0/3, Lookout 0/3, Kit8 1/3, Remnant 1/3", the same counts as `wide1` and `wide2` without the piece; status 3: `installed` 1, `remembered` 2, `calls` 2, `routine-calls` 2, `dropped` 0, `pending` 0, `plain-event-calls` 0. The dummy died a second time during the walk, by an ability, and that death went through the routine too ("call 2: ring=4 ... delay=47 ms").
+5. The watched kill in the second entry: status 5 as status 2; a second dummy 1,497 ms after the kill hit, one only; the kill hit has "AN_Shared_Stand_Death_Forward01_3P_Montage" started 39 ms after it and 6.1, 12.4, 16.1, 23.9 and 45.5 cm of movement in 600 ms.
+6. Both census lines 0.
+7. Between the entries: "Death presentation removal (the range's native setup is removed): ... +0x108 put back to game+3bb9ad0".
+
+Across tonight's runs the routine has now run for six deaths of the dummy (four by the pistol, two by abilities) and picked three different forward montages (04, 05, 01); each time one respawn followed. The control on this build is `death65`'s second entry (the piece off: 0 cm, no montage).
+
+**The switch to v65, and the check through the ordinary path** (terms written at 05:39, before the run). `Publish-LauncherBuild -Version 65`; v63's record stays as `build-v63.json`. Then, without `-BuildVersion`:
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag v65norm -Stages gate,deathstatus,hitsetup,deathstatus,overlapcensus,puck,swap,overlapcensus,kitsthree,deathstatus,overlapcensus,leave,overlapcensus
+
+1. "session v65norm starting: build latest" and "(NativeLocal, v65): 32 setup steps ran in-game"; feedback-1 PASS with "rounds 12 -> 6".
+2. On by itself: status 1 with `on` 1, `installed` 1, `setup-outcome` on; one "on after k attempts, T ms" with T below 30000.
+3. The kill: status 2 with `remembered` 1, `calls` 1, `routine-calls` 1, `routine-rang` 1, `plain-event-calls` 0, `dropped` 0, `pending` 0; the call line with "the death routine ran".
+4. The overlap cover as in v63: two "Overlap class proof" lines, "Overlap class constructors replaced on 2 of 2 classes"; censuses 1 to 3 "0 (must be 0: holds)"; census 4 at the menu "NOT JUDGED: no range was configured".
+5. "kits (three): walked 3 of 3" with "AreaControl 3/3" on the list that ends v60 there; status 3 with `dropped` 0, `pending` 0 and `calls` equal to `routine-calls`.
+6. "completed with the game still running"; closed by this runner; nothing ENDED; no new crash folder.
+
+If one fails, `latest-build.json` gets v63's record back at once and the report says so.
+
+**Run `v65norm` (05:39 to 05:43): the ordinary path loads v65 and all six terms hold. v65 stays the shortcut's build.** "session v65norm starting: build latest", "(NativeLocal, v65): 32 setup steps ran in-game in 297 ms", feedback-1 PASS with "rounds 12 -> 6"; "Death presentation at range setup: on after 1 attempts, 0 ms"; the kill: `remembered` 1, `calls` 1, `routine-calls` 1, `routine-rang` 1, "call 1 ... delay=47 ms outcome=the death routine ran and made the event call"; two class proof lines and "replaced on 2 of 2 classes"; censuses 1 to 3 "0 (must be 0: holds)"; "kits (three): walked 3 of 3: Soldier 2/3, Guardian 2/3, AreaControl 3/3" after a puck and a swap, with a second death of the dummy during the walk going through the routine ("call 2 ... delay=16 ms"); "completed with the game still running"; no crash folder.
+
+**State at 05:45 on November 29.** The shortcut opens **v65**: v63 (every overlap component covered from its construction, the crash with two bodies in one area gone) plus the dummy's visible death by the game's own client routine, on by itself after every range setup. `runtime/death-presentation.txt` with the word `off` keeps the death piece off. Earlier builds stay startable: `powershell -ExecutionPolicy Bypass -File tools\start-merged.ps1 -BuildVersion 63` (or 60). What v65 does not have: the server's half of a death (kill feed entry, kill count), a death direction (the deaths are the "forward" ones), anything for the player's own bodies; the trap's machine; the wider answer for sounds (prepared as a setup step for v65, next).
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.

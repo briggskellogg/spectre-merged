@@ -1011,6 +1011,12 @@ static void lifeRunSetup(){
         }
     }
     lifeState=LifeRange;lifeWriteState("range",lifeOutput);
+#if SPECTRE_PRESENTATION_BUILD>=65
+    // v65: the setup has completed and the range is settled. The death presentation is tried from the bridge's
+    // timer (timerDeathSetup, after this lifecycle pass); this call only stores the time. Nothing it leads to
+    // can change the state written above.
+    deathPresentationSetupCompleted(GetTickCount64());
+#endif
 }
 // Called from the travel command: remember the session and wait for the pawn.
 static bool lifeBegin(const char* text){
@@ -1091,6 +1097,13 @@ static void timerDeathPresentation(){
     }
 }
 #endif
+#if SPECTRE_PRESENTATION_BUILD>=65
+// v65: the range world for the attempt after a completed setup, by the same cached lookup the command uses.
+static uintptr_t deathRangeWorld(){Found f=scan(false);return f.world;}
+// Every timer delivery, after the lifecycle and before the deferred deaths: the death presentation switched on
+// by itself after a completed range setup (LocalDeathPresentation.h). Guarded inside; never touches lifeState.
+static void timerDeathSetup(){deathPresentationSetupTimer(lifeRangeSettled(),GetTickCount64(),deathRangeWorld);}
+#endif
 static VOID CALLBACK Timer(HWND,UINT,UINT_PTR,DWORD){
     if(blackBox)blackBox->heartbeatTick=GetTickCount64();
     if(busy)return;busy=true;
@@ -1101,6 +1114,9 @@ static VOID CALLBACK Timer(HWND,UINT,UINT_PTR,DWORD){
     if(!housekeeping||now-housekeeping>=RefreshPeriodMs){housekeeping=now;timerMailbox();timerHistory();timerAimPresentation();}
     timerRefresh();
     timerLifecycle();
+#if SPECTRE_PRESENTATION_BUILD>=65
+    timerDeathSetup();
+#endif
 #if SPECTRE_PRESENTATION_BUILD>=64
     timerDeathPresentation();
 #endif

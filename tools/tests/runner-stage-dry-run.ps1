@@ -1058,7 +1058,7 @@ Test-CensusCase 'a line without some fields: saved with null, the missing ones n
 # ---- deathon, deathoff, deathstatus (v64): the command, the bridge's status line read back, saved with fixed field names
 $deathFields = @('status', 'on', 'installed', 'pending', 'rings', 'remembered', 'passed-off', 'passed-inside', 'passed-not-qualified', 'passed-repeat',
     'passed-full', 'passed-other-thread', 'other-entries', 'calls', 'routine-calls', 'routine-rang', 'bridge-event-calls', 'plain-event-calls',
-    'dropped', 'installs', 'refusals', 'removals', 'word', 'reason')
+    'dropped', 'installs', 'refusals', 'removals', 'setup-attempts', 'setup-outcome', 'setup-opt-out', 'word', 'reason')
 function New-DeathLine([int]$On, [int]$Rings, [string]$Reason) {
     return "Death presentation status: on=$On installed=$On pending=0 rings=$Rings remembered=1 passed-off=0 passed-inside=1 passed-not-qualified=0 passed-repeat=0 passed-full=0 passed-other-thread=0 other-entries=41 calls=1 routine-calls=1 routine-rang=1 bridge-event-calls=0 plain-event-calls=0 dropped=0 installs=1 refusals=0 removals=0; reason: $Reason"
 }
@@ -1084,7 +1084,7 @@ function Test-DeathCase([string]$Label, [string[]]$Stages, [string[]]$Lines, [st
     if ($extra.Count) { $problems += "unexpected files: $(($extra | ForEach-Object { $_.Name }) -join ', ')" }
     if ($problems.Count) { $script:bad++; "BAD  death stages, $Label"; foreach ($p in $problems) { "       $p" }; Show-Said 300 } else { "ok   death stages, $Label" }
 }
-$deathJson = '{"status":1,"on":1,"installed":1,"pending":0,"rings":2,"remembered":1,"passed-off":0,"passed-inside":1,"passed-not-qualified":0,"passed-repeat":0,"passed-full":0,"passed-other-thread":0,"other-entries":41,"calls":1,"routine-calls":1,"routine-rang":1,"bridge-event-calls":0,"plain-event-calls":0,"dropped":0,"installs":1,"refusals":0,"removals":0,"word":"on","reason":"on"}'
+$deathJson = '{"status":1,"on":1,"installed":1,"pending":0,"rings":2,"remembered":1,"passed-off":0,"passed-inside":1,"passed-not-qualified":0,"passed-repeat":0,"passed-full":0,"passed-other-thread":0,"other-entries":41,"calls":1,"routine-calls":1,"routine-rang":1,"bridge-event-calls":0,"plain-event-calls":0,"dropped":0,"installs":1,"refusals":0,"removals":0,"setup-attempts":null,"setup-outcome":null,"setup-opt-out":null,"word":"on","reason":"on"}'
 Test-DeathCase 'deathon: the command sent, the line read back and saved, the bridge''s own lines said' @('deathon') @(
     'Command=abc:deathpresentation on', 'Death presentation proof: dummy=1d0 class=BP_Spectre_Bot_ShootingRange_Dummy_C (1e0) dummies in the range world=1',
     'Death presentation installed: event graph 2a0 +0x108 now this bridge''s doorbell 7ff0 (was game+3bb9ad0), entry 0x10c, dummy class BP_Spectre_Bot_ShootingRange_Dummy_C',
@@ -1120,7 +1120,89 @@ Test-DeathCase 'a bridge without the command: said, nothing saved' @('deathon') 
     'death presentation 1 (on): the bridge logged no status line (a bridge before v64, or the log was not readable)') @{}
 Test-DeathCase 'a line without some fields: saved with null, the missing ones named' @('deathstatus') @('Death presentation status: on=0 installed=0; reason: off') @('bridge:deathpresentation status', 'save:death-status-1') @(
     'death presentation 1: not in the line: pending, rings, remembered, passed-off, passed-inside, passed-not-qualified, passed-repeat, passed-full, passed-other-thread, other-entries, calls, routine-calls, routine-rang, bridge-event-calls, plain-event-calls, dropped, installs, refusals, removals') @{
-    'death-status-1' = '{"status":1,"on":0,"installed":0,"pending":null,"rings":null,"remembered":null,"passed-off":null,"passed-inside":null,"passed-not-qualified":null,"passed-repeat":null,"passed-full":null,"passed-other-thread":null,"other-entries":null,"calls":null,"routine-calls":null,"routine-rang":null,"bridge-event-calls":null,"plain-event-calls":null,"dropped":null,"installs":null,"refusals":null,"removals":null,"word":"status","reason":"off"}' }
+    'death-status-1' = '{"status":1,"on":0,"installed":0,"pending":null,"rings":null,"remembered":null,"passed-off":null,"passed-inside":null,"passed-not-qualified":null,"passed-repeat":null,"passed-full":null,"passed-other-thread":null,"other-entries":null,"calls":null,"routine-calls":null,"routine-rang":null,"bridge-event-calls":null,"plain-event-calls":null,"dropped":null,"installs":null,"refusals":null,"removals":null,"setup-attempts":null,"setup-outcome":null,"setup-opt-out":null,"word":"status","reason":"off"}' }
+# v65: the three setup fields read back and saved; the attempt's own lines said; a v64 line said to have none.
+function New-DeathLine65([int]$On, [int]$Attempts, [string]$Outcome, [int]$OptOut, [string]$Reason) {
+    return "Death presentation status: on=$On installed=$On pending=0 rings=0 remembered=0 passed-off=0 passed-inside=0 passed-not-qualified=0 passed-repeat=0 passed-full=0 passed-other-thread=0 other-entries=12 calls=0 routine-calls=0 routine-rang=0 bridge-event-calls=0 plain-event-calls=0 dropped=0 installs=$On refusals=$($Attempts - $On) removals=0 setup-attempts=$Attempts setup-outcome=$Outcome setup-opt-out=$OptOut; reason: $Reason"
+}
+$deathJson65 = '{"status":1,"on":1,"installed":1,"pending":0,"rings":0,"remembered":0,"passed-off":0,"passed-inside":0,"passed-not-qualified":0,"passed-repeat":0,"passed-full":0,"passed-other-thread":0,"other-entries":12,"calls":0,"routine-calls":0,"routine-rang":0,"bridge-event-calls":0,"plain-event-calls":0,"dropped":0,"installs":1,"refusals":2,"removals":0,"setup-attempts":3,"setup-outcome":"on","setup-opt-out":0,"word":"status","reason":"on"}'
+Test-DeathCase 'v65: on by itself after the setup: the setup fields saved, the attempt''s lines said' @('deathstatus') @(
+    'Death presentation proof differs: no live BP_Spectre_Bot_ShootingRange_Dummy_C in the range world (0 objects so named, 0 unreadable)',
+    'Death presentation at range setup: attempt 1, 0 ms after the setup: refused, not ready (no live BP_Spectre_Bot_ShootingRange_Dummy_C in the range world (0 objects so named, 0 unreadable)); tried again in 1 s, until 30 s after the setup',
+    'Death presentation installed: event graph 2a0 +0x108 now this bridge''s doorbell 7ff0 (was game+3bb9ad0), entry 0x10c, dummy class BP_Spectre_Bot_ShootingRange_Dummy_C',
+    'Death presentation at range setup: attempt 3, 2004 ms after the setup: on', 'Death presentation at range setup: on after 3 attempts, 2004 ms',
+    (New-DeathLine65 1 3 'on' 0 'on')) @('bridge:deathpresentation status', 'save:death-status-1') @(
+    'death presentation 1: bridge: Death presentation at range setup: attempt 1, 0 ms after the setup: refused, not ready (*',
+    'death presentation 1: bridge: Death presentation at range setup: on after 3 attempts, 2004 ms',
+    'death presentation 1: bridge: Death presentation installed: event graph 2a0*',
+    'death presentation 1: at range setup: attempts 3, outcome on, opt-out file not seen',
+    'death presentation 1 (status): on 1, installed 1*') @{ 'death-status-1' = $deathJson65 } @('*not in the line*', '*before v65*', '*NOT INSTALLED*')
+Test-DeathCase 'v65: the opt-out file seen: saved and said' @('deathstatus') @(
+    'Death presentation at range setup: off: switched off by runtime/death-presentation.txt',
+    (New-DeathLine65 0 0 'opt-out' 1 'off (switched off by runtime/death-presentation.txt)')) @('bridge:deathpresentation status', 'save:death-status-1') @(
+    'death presentation 1: bridge: Death presentation at range setup: off: switched off by runtime/death-presentation.txt',
+    'death presentation 1: at range setup: attempts 0, outcome opt-out, opt-out file seen (first word off)') @{
+    'death-status-1' = $deathJson65.Replace('"on":1,"installed":1', '"on":0,"installed":0').Replace('"installs":1,"refusals":2', '"installs":0,"refusals":0').Replace('"setup-attempts":3,"setup-outcome":"on","setup-opt-out":0', '"setup-attempts":0,"setup-outcome":"opt-out","setup-opt-out":1').Replace('"reason":"on"', '"reason":"off (switched off by runtime/death-presentation.txt)"') } @('*not in the line*', '*before v65*')
+Test-DeathCase 'v65: gave up; then deathoff: two files, the outcome of each' @('deathstatus', 'deathoff') @(
+    'Death presentation at range setup: off: still not ready 30000 ms after the setup (the live dummy does not qualify: pawn+0x518 is null) after 30 attempts',
+    (New-DeathLine65 0 30 'gave-up' 0 'refused: the live dummy does not qualify: pawn+0x518 is null')) @('bridge:deathpresentation status', 'save:death-status-1', 'bridge:deathpresentation off', 'save:death-status-2') @(
+    'death presentation 1: bridge: Death presentation at range setup: off: still not ready 30000 ms after the setup (*',
+    'death presentation 1: at range setup: attempts 30, outcome gave-up, opt-out file not seen', 'death presentation 2: at range setup: attempts 30, outcome gave-up, opt-out file not seen') @{
+    'death-status-1' = $deathJson65.Replace('"on":1,"installed":1', '"on":0,"installed":0').Replace('"installs":1,"refusals":2', '"installs":0,"refusals":30').Replace('"setup-attempts":3,"setup-outcome":"on"', '"setup-attempts":30,"setup-outcome":"gave-up"').Replace('"reason":"on"', '"reason":"refused: the live dummy does not qualify: pawn+0x518 is null"');
+    'death-status-2' = $deathJson65.Replace('"status":1', '"status":2').Replace('"on":1,"installed":1', '"on":0,"installed":0').Replace('"installs":1,"refusals":2', '"installs":0,"refusals":30').Replace('"setup-attempts":3,"setup-outcome":"on"', '"setup-attempts":30,"setup-outcome":"gave-up"').Replace('"word":"status"', '"word":"off"').Replace('"reason":"on"', '"reason":"refused: the live dummy does not qualify: pawn+0x518 is null"') }
+Test-DeathCase 'v65: a v64 line has no setup fields: said once, saved as null' @('deathstatus') @((New-DeathLine 0 0 'off (off by default at every range setup)')) @('bridge:deathpresentation status', 'save:death-status-1') @(
+    'death presentation 1: at range setup: no setup fields in the line (a bridge before v65)') @{
+    'death-status-1' = $deathJson.Replace('"on":1,"installed":1', '"on":0,"installed":0').Replace('"rings":2', '"rings":0').Replace('"word":"on"', '"word":"status"').Replace('"reason":"on"', '"reason":"off (off by default at every range setup)"') } @('*: at range setup: attempts*', '*not in the line*')
+# Many "not ready" attempts (29 with the proof's 7 lines each, 203 lines) before the one that switches it on: every
+# 'at range setup' line is said, the final one too, and the lines left out are counted (review of v65).
+$manyLines = @()
+for ($i = 1; $i -le 29; $i++) {
+    $manyLines += 'Death presentation proof: dummy=1d0 class=BP_Spectre_Bot_ShootingRange_Dummy_C (1e0) dummies in the range world=1'
+    $manyLines += 'Death presentation proof: override +0x108=game+3bb9ad0 event-graph +0x108=game+3bb9ad0'
+    $manyLines += 'Death presentation proof: the death routine''s name at game+8d339c0 is OnDeathBP'
+    $manyLines += 'Death presentation proof: death function=1f0 outer=200 (SpectrePlayerPawn) flags=0x80401 parms=0 +0xf8=0 +0x108=game+36c3f00; dummy +0xc50=210 avatar +0x6d8=220 +0x518=0'
+    $manyLines += 'Death presentation proof differs: the live dummy does not qualify: pawn+0x518 is null'
+    $manyLines += 'Death presentation not installed: 1 differences; nothing written, the piece stays off'
+    $manyLines += "Death presentation at range setup: attempt $i, $(($i - 1) * 1000) ms after the setup: refused, not ready (the live dummy does not qualify: pawn+0x518 is null); tried again in 1 s, until 30 s after the setup"
+}
+$manyLines += 'Death presentation installed: event graph 2a0 +0x108 now this bridge''s doorbell 7ff0 (was game+3bb9ad0), entry 0x10c, dummy class BP_Spectre_Bot_ShootingRange_Dummy_C'
+$manyLines += 'Death presentation at range setup: attempt 30, 29016 ms after the setup: on'
+$manyLines += 'Death presentation at range setup: on after 30 attempts, 29016 ms'
+$manyLines += (New-DeathLine65 1 30 'on' 0 'on')
+Test-DeathCase 'v65: 29 "not ready" attempts with all their proof lines, then on: the final line is said' @('deathstatus') $manyLines @('bridge:deathpresentation status', 'save:death-status-1') @(
+    'death presentation 1: bridge: Death presentation at range setup: attempt 1, 0 ms after the setup: refused, not ready (*',
+    'death presentation 1: bridge: Death presentation at range setup: attempt 29, 28000 ms after the setup: refused, not ready (*',
+    'death presentation 1: bridge: Death presentation at range setup: attempt 30, 29016 ms after the setup: on',
+    'death presentation 1: bridge: Death presentation at range setup: on after 30 attempts, 29016 ms',
+    'death presentation 1: bridge: not said: 0 ''at range setup'' lines and 95 other lines (they are in logs/range-bridge.log)',
+    'death presentation 1: at range setup: attempts 30, outcome on, opt-out file not seen') @{
+    'death-status-1' = $deathJson65.Replace('"refusals":2', '"refusals":29').Replace('"setup-attempts":3', '"setup-attempts":30') } @('*not in the line*', '*before v65*')
+# The first use says the bridge's lines from its start in this process (the first setup's attempt), not those of an
+# earlier process; the second use only what came after the first. The runner's own two log readers, a log file here.
+. ([scriptblock]::Create((Get-RunnerFunction 'Get-BridgeLineCount')))
+. ([scriptblock]::Create((Get-RunnerFunction 'Get-BridgeLines')))
+Reset-Run
+$script:deathStatuses = 0; $script:deathMark = $null
+$bridgeLog = Join-Path $logs 'range-bridge.log'
+[IO.File]::WriteAllLines($bridgeLog, [string[]]@(
+    '[1/100] Bridge initialized windowThread=1 windowProc=0 error=0 recorder=1', '[1/150] Death presentation at range setup: on after 1 attempts, 9 ms',
+    '[2/200] Bridge initialized windowThread=2 windowProc=0 error=0 recorder=1', '[2/250] Death presentation proof: dummy=1d0 class=x',
+    '[2/260] Death presentation at range setup: attempt 1, 4 ms after the setup: on', '[2/261] Death presentation at range setup: on after 1 attempts, 4 ms'), $utf8)
+$script:onBridge = { param($c) [IO.File]::AppendAllText($bridgeLog, "[2/300] Command=abc:$c`r`n" + '[2/301] ' + (New-DeathLine65 1 1 'on' 0 'on') + "`r`n", $utf8) }
+Run-Stage 'deathstatus'
+[IO.File]::AppendAllText($bridgeLog, "[2/400] Death presentation ring 1: pawn=1d0 index=7 entry=0x10c outcome=remembered for the next timer tick (the graph does not run now)`r`n", $utf8)
+Run-Stage 'deathstatus'
+$first = @($script:said | Where-Object { $_ -like 'death presentation 1: bridge: *' })
+$second = @($script:said | Where-Object { $_ -like 'death presentation 2: bridge: *' })
+$wantFirst = @('death presentation 1: bridge: Death presentation proof: dummy=1d0 class=x', 'death presentation 1: bridge: Death presentation at range setup: attempt 1, 4 ms after the setup: on',
+    'death presentation 1: bridge: Death presentation at range setup: on after 1 attempts, 4 ms')
+$wantSecond = @('death presentation 2: bridge: Death presentation ring 1: pawn=1d0 index=7 entry=0x10c outcome=remembered for the next timer tick (the graph does not run now)')
+if ((($first -join '|') -eq ($wantFirst -join '|')) -and (($second -join '|') -eq ($wantSecond -join '|')) -and !@($script:said | Where-Object { $_ -like 'THREW*' }).Count) {
+    'ok   death stages, v65: the first use says the lines since the bridge''s start in this process (not an earlier one''s), the second only what followed'
+} else { $script:bad++; 'BAD  death stages, first use from the bridge''s start'; "       first: $($first -join ' / ')"; "       second: $($second -join ' / ')"; Show-Said 300 }
+# The stand-ins back for whatever follows.
+function Get-BridgeLineCount { return 0 }
+function Get-BridgeLines([int]$After, [string]$Pattern, [int]$Max = 60) { return @($script:bridgeLines | Where-Object { $_ -match $Pattern } | Select-Object -First $Max) }
 
 $bad = $script:bad
 

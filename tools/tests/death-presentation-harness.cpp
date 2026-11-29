@@ -14,6 +14,9 @@
 // piece depends on it: the pending-kill test, the no-script test, the event-graph
 // replacement, the locals copy and the call of the decoded +0x108 with (object, frame, result).
 //
+// From v65 the harness is built at 65 by default (section 22: the attempt after a completed range setup);
+// -DSPECTRE_PRESENTATION_BUILD=64 builds it as it was for v64 (sections 1-21 only).
+//
 // build (from the project root):
 //   runtime\zig\zig-windows-x86_64-0.13.0\zig.exe cc -x c++ -O2 -fms-extensions -fno-exceptions -Wall
 //     -o <scratch>\death-presentation-harness.exe tools\tests\death-presentation-harness.cpp
@@ -23,10 +26,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
-#define SPECTRE_PRESENTATION_BUILD 64
+#ifndef SPECTRE_PRESENTATION_BUILD
+#define SPECTRE_PRESENTATION_BUILD 65
+#endif
 static uintptr_t base;
 static const size_t ImageSize=0x96ae000;
 static DWORD windowThread=0;
+#if SPECTRE_PRESENTATION_BUILD>=65
+// The bridge's root, here a folder of the harness's own under the temporary directory: the opt-out file
+// runtime/death-presentation.txt is written and removed there, never in the project.
+static char root[MAX_PATH]="";
+#endif
 static char logText[1<<20];static size_t logUsed=0;
 static void log(const char* format,...){
  char line[1200];va_list a;va_start(a,format);vsnprintf(line,sizeof(line),format,a);va_end(a);
@@ -282,9 +292,329 @@ static void refuse(const Refusal& r){
  CHECK(deathPendingCount==0&&statusField("rings")==0&&routineCalls==0);
  CHECK(imageUnchanged());
 }
+#if SPECTRE_PRESENTATION_BUILD>=65
+// ---- v65: the attempt after a completed range setup
+static unsigned worldLookups=0;static bool worldFaults=false;
+static uintptr_t fakeRangeWorld(){worldLookups++;if(worldFaults)RaiseException(0xc0000005,0,0,nullptr);return worldRange;}
+// The lifecycle's own result as the bridge writes it just before the completion call (lifeState=LifeRange and
+// runtime/range-lifecycle.json "range"). The header cannot name the real ones; these stand-ins show that no
+// outcome of the attempt reaches them.
+enum FakeLife{FakeSetup,FakeRange};
+static int fakeLifeState=FakeSetup;static char fakeLifeFile[32]="";
+static void setupCompleted(ULONGLONG now){fakeLifeState=FakeRange;strcpy(fakeLifeFile,"range");deathPresentationSetupCompleted(now);}
+static bool lifeUntouched(){return fakeLifeState==FakeRange&&!strcmp(fakeLifeFile,"range");}
+static void setupTick(ULONGLONG now,bool settled=true){deathPresentationSetupTimer(settled,now,fakeRangeWorld);}
+static char choicePath[MAX_PATH]="";
+static void choiceFile(const void* bytes,size_t n){
+ if(!bytes){DeleteFileA(choicePath);return;}
+ FILE* f=fopen(choicePath,"wb");if(f){fwrite(bytes,1,n,f);fclose(f);}
+}
+static void choiceText(const char* text){choiceFile(text,strlen(text));}
+static bool outcomeIs(const char* word){
+ deathPresentationStatus();
+ const char* line=lastLine("Death presentation status:");char key[64];snprintf(key,sizeof(key)," setup-outcome=%s ",word);
+ return line&&strstr(line,key);
+}
+static void entry(){buildGame();freshRange();fakeLifeState=FakeSetup;fakeLifeFile[0]=0;worldLookups=0;worldFaults=false;choiceFile(nullptr,0);}
+static unsigned lookupsAfter(ULONGLONG from,ULONGLONG to,ULONGLONG step){const unsigned before=worldLookups;for(ULONGLONG t=from;t<=to;t+=step)setupTick(t);return worldLookups-before;}
+static DWORD WINAPI otherThreadSetupTick(void*){setupTick(100000);return 0;}
+static long liveField(const char* field){deathPresentationStatus();return statusField(field);}
+static void sectionSetup(){
+ const ULONGLONG T=100000;size_t m;
+ printf("22. v65: switched on by itself after a completed range setup\n");
+ printf("22a. no attempt during the setup or at the menu (no completed setup in this range entry)\n");
+ entry();m=mark();
+ for(ULONGLONG t=0;t<40000;t+=250){setupTick(t,false);setupTick(t,true);}
+ CHECK(worldLookups==0&&!deathInstalled&&interpreterBack()&&loggedAfter(m,"Death presentation at range setup")==0&&loggedAfter(m,"Death presentation proof")==0);
+ CHECK(outcomeIs("none")&&liveField("setup-attempts")==0&&liveField("setup-opt-out")==0);
+ printf("22b. completed and ready: the first delivery switches it on; nothing more is tried\n");
+ setupCompleted(T);
+ CHECK(!deathInstalled&&worldLookups==0&&deathSetupPhase==DeathSetupArmed);   // the completion itself only stores
+ CHECK(outcomeIs("pending"));
+ m=mark();setupTick(T+3);
+ CHECK(deathInstalled&&doorbellOn()&&worldLookups==1);
+ CHECK(loggedAfter(m,"Death presentation proof: dummy=")==1&&loggedAfter(m,"Death presentation installed: event graph")==1&&loggedAfter(m,"proof differs")==0);
+ CHECK(loggedAfter(m,"Death presentation at range setup: attempt 1, 3 ms after the setup: on\n")==1&&loggedAfter(m,"Death presentation at range setup: on after 1 attempts, 3 ms\n")==1);
+ CHECK(loggedAfter(m,"Death presentation at range setup: ")==2);
+ CHECK(lookupsAfter(T+50,T+60000,50)==0&&loggedAfter(m,"Death presentation at range setup: ")==2);
+ CHECK(liveField("setup-attempts")==1&&outcomeIs("on")&&liveField("setup-opt-out")==0&&liveField("installs")==1&&liveField("refusals")==0);
+ CHECK(strstr(lastLine("Death presentation status:"),"; reason: on")!=nullptr);
+ graphRunCount=0;routineCalls=0;kill(dummy1);CHECK(graphRunCount==0&&deathPendingCount==1);
+ deathPresentationTick(true);CHECK(routineCalls==1&&graphRunCount==1&&runsOf(dummy1,0x10c)==1);
+ CHECK(lifeUntouched()&&imageUnchanged());
+ printf("22c. not ready (no live dummy): tried at most once a second, given up 30 s after the setup\n");
+ {
+  entry();at<uintptr_t>(dummy1,0x50)=worldOther;
+  setupCompleted(T);m=mark();
+  ULONGLONG at_[64];unsigned seen=0;
+  for(ULONGLONG t=T;t<=T+40000;t+=100){const unsigned before=deathSetupAttempts;setupTick(t);if(deathSetupAttempts!=before&&seen<64)at_[seen++]=t-T;}
+  bool spaced=true;for(unsigned i=1;i<seen;i++)if(at_[i]-at_[i-1]<1000)spaced=false;
+  CHECK(seen==30&&deathSetupAttempts==30&&worldLookups==30&&spaced&&at_[0]==0&&at_[29]==29000);
+  CHECK(loggedAfter(m,"after the setup: refused, not ready (no live BP_Spectre_Bot_ShootingRange_Dummy_C in the range world (")==30);
+  CHECK(loggedAfter(m,"Death presentation at range setup: attempt 30, 29000 ms after the setup: refused, not ready")==1);
+  CHECK(loggedAfter(m,"Death presentation at range setup: off: still not ready 30000 ms after the setup (no live BP_Spectre_Bot_ShootingRange_Dummy_C in the range world (")==1);
+  CHECK(loggedAfter(m,") after 30 attempts\n")==1&&loggedAfter(m,"Death presentation at range setup: off:")==1);
+  CHECK(!deathInstalled&&interpreterBack()&&outcomeIs("gave-up")&&liveField("setup-attempts")==30&&liveField("refusals")==30&&liveField("installs")==0);
+  CHECK(lookupsAfter(T+40000,T+90000,100)==0);
+  CHECK(lifeUntouched()&&imageUnchanged());
+  // Irregular deliveries (gaps of 37 to 1736 ms): never two attempts within a second, none at or after 30 s.
+  entry();at<uintptr_t>(dummy1,0x50)=worldOther;setupCompleted(T);
+  seen=0;ULONGLONG t=T;unsigned seed=12345;
+  while(t<T+45000){const unsigned before=deathSetupAttempts;setupTick(t);if(deathSetupAttempts!=before&&seen<64)at_[seen++]=t-T;seed=seed*1103515245u+12345u;t+=37+(seed>>16)%1700;}
+  spaced=true;for(unsigned i=1;i<seen;i++)if(at_[i]-at_[i-1]<1000)spaced=false;
+  CHECK(spaced&&seen>=15&&seen<=30&&at_[seen-1]<30000&&outcomeIs("gave-up")&&!deathInstalled);
+ }
+ printf("22d. not ready, then ready: switched on at the next attempt\n");
+ {
+  struct Case{const char* label;size_t pointer;bool avatarField;const char* why;};
+  const Case cases[]={{"pawn+0xc50 null",0xc50,false,"the live dummy does not qualify: pawn+0xc50 (its avatar state) is null"},
+   {"avatar+0x6d8 null",0x6d8,true,"the live dummy does not qualify: its avatar state's +0x6d8 (the state holder) is null"},
+   {"pawn+0x518 null",0x518,false,"the live dummy does not qualify: pawn+0x518 is null"}};
+  for(const Case& c:cases){
+   printf("   %s\n",c.label);
+   entry();
+   const uintptr_t holder=c.avatarField?at<uintptr_t>(dummy1,0xc50):dummy1;
+   const uintptr_t kept=at<uintptr_t>(holder,c.pointer);at<uintptr_t>(holder,c.pointer)=0;
+   setupCompleted(T);m=mark();
+   setupTick(T);
+   char want[200];snprintf(want,sizeof(want),"attempt 1, 0 ms after the setup: refused, not ready (%s); tried again in 1 s",c.why);
+   CHECK(!deathInstalled&&loggedAfter(m,want)==1&&loggedAfter(m,"Death presentation proof: dummy=")==1);
+   at<uintptr_t>(holder,c.pointer)=kept;
+   setupTick(T+999);CHECK(worldLookups==1&&!deathInstalled);
+   setupTick(T+1000);
+   CHECK(deathInstalled&&worldLookups==2&&loggedAfter(m,"Death presentation at range setup: on after 2 attempts, 1000 ms")==1);
+   CHECK(outcomeIs("on")&&liveField("setup-attempts")==2&&liveField("refusals")==1&&liveField("installs")==1&&lifeUntouched());
+  }
+  // The dummy placed 5 s after the setup.
+  entry();at<uintptr_t>(dummy1,0x50)=worldOther;setupCompleted(T);m=mark();
+  for(ULONGLONG t=T;t<T+5000;t+=250)setupTick(t);
+  at<uintptr_t>(dummy1,0x50)=worldRange;
+  for(ULONGLONG t=T+5000;t<T+40000;t+=250)setupTick(t);
+  CHECK(deathInstalled&&deathSetupAttempts==6&&loggedAfter(m,"Death presentation at range setup: on after 6 attempts, 5000 ms")==1&&lifeUntouched());
+ }
+ printf("22e. a refusal of another kind ends the attempts at once\n");
+ {
+  struct Case{const char* label;void(*apply)();void(*undo)();const char* why;};
+  static uintptr_t extra=0;
+  const Case cases[]={
+   {"the override's flags",[](){at<unsigned>(fnOverride,0xe8)=0x8020800;},[](){at<unsigned>(fnOverride,0xe8)=0x8080800;},"the override's flags are 0x8020800, not 0x8080800"},
+   {"the local player's state unknown",[](){localWeaponPlayerState=0;},[](){localWeaponPlayerState=localState;},"the local player's state is not known (the range setup's restoreweapons step)"},
+   {"the death function's flags",[](){at<unsigned>(fnDeath,0xe8)=0x4420401;},[](){at<unsigned>(fnDeath,0xe8)=0x80401;},"the death function's flags are 0x4420401, not 0x80401"},
+   {"two overrides",[](){extra=makeFunction("OnDeathBP",clsDummy,0x8080800,0,base+DeathInterpreterRva,0x12);},[](){at<uintptr_t>(extra,0x20)=clsBot;},"2 OnDeathBP functions have the dummy's class as their outer"},
+   {"the dummy is the local player's own body",[](){at<uintptr_t>(at<uintptr_t>(dummy1,0xc50),0x100)=localState;},[](){at<uintptr_t>(at<uintptr_t>(dummy1,0xc50),0x100)=botState;},"the live dummy does not qualify: it is one of the local player's own bodies"},
+   {"a null pointer together with another difference",[](){at<uintptr_t>(dummy1,0x518)=0;at<unsigned>(fnOverride,0xe8)=0x8020800;},[](){at<uintptr_t>(dummy1,0x518)=block(0x400);at<unsigned>(fnOverride,0xe8)=0x8080800;},"the override's flags are 0x8020800, not 0x8080800"},
+  };
+  for(const Case& c:cases){
+   printf("   %s\n",c.label);
+   entry();c.apply();setupCompleted(T);m=mark();
+   setupTick(T);
+   char want[300];snprintf(want,sizeof(want),"Death presentation at range setup: attempt 1, 0 ms after the setup: refused (%s",c.why);
+   CHECK(!deathInstalled&&interpreterBack()&&loggedAfter(m,want)==1&&loggedAfter(m,"not a \"not ready\" refusal, so no further attempt")==1);
+   snprintf(want,sizeof(want),"Death presentation at range setup: off: %s",c.why);
+   CHECK(loggedAfter(m,want)==1&&loggedAfter(m," after 1 attempts\n")==1);
+   c.undo();
+   CHECK(lookupsAfter(T+1000,T+40000,250)==0&&!deathInstalled&&outcomeIs("refused")&&liveField("setup-attempts")==1&&liveField("refusals")==1);
+   CHECK(lifeUntouched()&&imageUnchanged());
+  }
+ }
+ printf("22f. the opt-out file: first word \"off\"; read once per range setup\n");
+ {
+  struct Case{const char* label;const char* bytes;size_t n;bool optOut;};
+  static const char utf8[]="\xef\xbb\xbfoff\r\n";static const char utf16[]="\xff\xfeo\0f\0f\0\r\0\n\0";
+  const Case cases[]={{"off",  "off",3,true},{"  OFF and CRLF","  OFF\r\n",7,true},{"UTF-8 with a byte-order mark",utf8,sizeof(utf8)-1,true},
+   {"UTF-16 LE with a byte-order mark (PowerShell 5.1's >)",utf16,sizeof(utf16)-1,true},{"off and more words","off please\n",11,true},{"a tab then off","\toff",4,true},
+   {"offline",  "offline",7,false},{"on","on\n",3,false},{"empty",  "",0,false},{"of",  "of",2,false}};
+  for(const Case& c:cases){
+   printf("   %s\n",c.label);
+   entry();choiceFile(c.bytes,c.n);setupCompleted(T);m=mark();
+   setupTick(T);
+   if(c.optOut){
+    CHECK(worldLookups==0&&!deathInstalled&&interpreterBack());
+    CHECK(loggedAfter(m,"Death presentation at range setup: off: switched off by runtime/death-presentation.txt\n")==1&&loggedAfter(m,"Death presentation at range setup: ")==1);
+    CHECK(outcomeIs("opt-out")&&liveField("setup-opt-out")==1&&liveField("setup-attempts")==0);
+    CHECK(strstr(lastLine("Death presentation status:"),"; reason: off (switched off by runtime/death-presentation.txt)")!=nullptr);
+    CHECK(lookupsAfter(T+50,T+40000,250)==0);
+   }else{
+    CHECK(worldLookups==1&&deathInstalled&&loggedAfter(m,"runtime/death-presentation.txt is there, but its first word is not \"off\"; it does not switch the piece off")==1);
+    CHECK(outcomeIs("on")&&liveField("setup-opt-out")==0);
+   }
+   CHECK(lifeUntouched());
+  }
+  // Read once: written after the first attempt, it does not stop the later ones.
+  entry();at<uintptr_t>(dummy1,0x50)=worldOther;setupCompleted(T);m=mark();
+  setupTick(T);CHECK(worldLookups==1);
+  choiceText("off");
+  setupTick(T+1000);CHECK(worldLookups==2);
+  at<uintptr_t>(dummy1,0x50)=worldRange;setupTick(T+2000);
+  CHECK(deathInstalled&&outcomeIs("on")&&liveField("setup-opt-out")==0&&loggedAfter(m,"switched off by runtime/death-presentation.txt")==0);
+  // ... and read again at the next range setup.
+  freshRange();fakeLifeState=FakeSetup;worldLookups=0;
+  CHECK(!deathInstalled&&interpreterBack());
+  setupCompleted(T+100000);setupTick(T+100000);
+  CHECK(worldLookups==0&&!deathInstalled&&outcomeIs("opt-out")&&liveField("setup-opt-out")==1);
+  choiceFile(nullptr,0);
+ }
+ printf("22g. the commands: 'off' and 'on' end the attempts; 'status' does not\n");
+ {
+  entry();at<uintptr_t>(dummy1,0x50)=worldOther;setupCompleted(T);setupTick(T);m=mark();
+  CHECK(command(" off"));
+  CHECK(loggedAfter(m,"Death presentation at range setup: attempts ended by the command 'deathpresentation off' after 1 attempts")==1);
+  at<uintptr_t>(dummy1,0x50)=worldRange;
+  CHECK(lookupsAfter(T+1000,T+40000,250)==0&&!deathInstalled&&outcomeIs("command")&&liveField("setup-attempts")==1&&lifeUntouched());
+  // 'on' while the attempts wait: the command's own install, and no attempt after it.
+  entry();at<uintptr_t>(dummy1,0x50)=worldOther;setupCompleted(T);setupTick(T);m=mark();
+  at<uintptr_t>(dummy1,0x50)=worldRange;
+  CHECK(command(" on")&&deathInstalled);
+  CHECK(loggedAfter(m,"Death presentation at range setup: attempts ended by the command 'deathpresentation on' after 1 attempts")==1);
+  CHECK(lookupsAfter(T+1000,T+40000,250)==0&&liveField("installs")==1&&outcomeIs("command"));
+  CHECK(command(" off")&&!deathInstalled&&lookupsAfter(T+40000,T+50000,250)==0);   // and 'off' afterwards stays off
+  // 'on' refused (still not ready) also ends them.
+  entry();at<uintptr_t>(dummy1,0x50)=worldOther;setupCompleted(T);setupTick(T);
+  CHECK(!command(" on")&&!deathInstalled);
+  at<uintptr_t>(dummy1,0x50)=worldRange;
+  CHECK(lookupsAfter(T+1000,T+40000,250)==0&&!deathInstalled&&outcomeIs("command"));
+  // 'status' changes nothing.
+  entry();at<uintptr_t>(dummy1,0x50)=worldOther;setupCompleted(T);setupTick(T);
+  CHECK(command(" status")&&outcomeIs("pending")&&liveField("setup-attempts")==1);
+  at<uintptr_t>(dummy1,0x50)=worldRange;setupTick(T+1000);
+  CHECK(deathInstalled&&outcomeIs("on")&&liveField("setup-attempts")==2);
+  // 'off' during the setup, before it completes: no attempt in this range entry.
+  entry();m=mark();
+  CHECK(command(" off"));
+  setupCompleted(T);setupTick(T);
+  CHECK(worldLookups==0&&!deathInstalled&&loggedAfter(m,"Death presentation at range setup: attempts ended by the command 'deathpresentation off' after 0 attempts")==1);
+  CHECK(lookupsAfter(T+1000,T+40000,250)==0&&outcomeIs("command")&&lifeUntouched());
+  // ... and the next range entry tries again.
+  freshRange();fakeLifeState=FakeSetup;worldLookups=0;setupCompleted(T+100000);setupTick(T+100000);
+  CHECK(worldLookups==1&&deathInstalled&&outcomeIs("on"));
+ }
+ printf("22h. leaving, the range's native setup removed, another thread: no attempt\n");
+ {
+  entry();at<uintptr_t>(dummy1,0x50)=worldOther;setupCompleted(T);setupTick(T);m=mark();
+  at<uintptr_t>(dummy1,0x50)=worldRange;
+  setupTick(T+500,false);   // leaving: the range is no longer settled
+  CHECK(loggedAfter(m,"Death presentation at range setup: off: the range is no longer settled (leaving, or left) after 1 attempts")==1);
+  CHECK(lookupsAfter(T+1000,T+40000,250)==0&&!deathInstalled&&outcomeIs("ended")&&lifeUntouched());
+  // Unsettled at the first delivery after the setup: no attempt at all.
+  entry();setupCompleted(T);m=mark();setupTick(T,false);
+  CHECK(worldLookups==0&&loggedAfter(m,"off: the range is no longer settled (leaving, or left) after 0 attempts")==1&&lookupsAfter(T,T+40000,250)==0&&!deathInstalled);
+  // Travel or recoverystop (removeNativeLocal's removal) while the attempts wait.
+  entry();at<uintptr_t>(dummy1,0x50)=worldOther;setupCompleted(T);setupTick(T);m=mark();
+  removeDeathPresentation("the range's native setup is removed");
+  at<uintptr_t>(dummy1,0x50)=worldRange;
+  CHECK(loggedAfter(m,"Death presentation at range setup: off: the range's native setup is removed after 1 attempts")==1);
+  CHECK(lookupsAfter(T+1000,T+40000,250)==0&&!deathInstalled&&outcomeIs("ended"));
+  // Another thread's delivery does nothing; the window thread's does.
+  entry();setupCompleted(T);
+  onThread(otherThreadSetupTick,nullptr);CHECK(worldLookups==0&&!deathInstalled&&outcomeIs("pending"));
+  setupTick(T);CHECK(worldLookups==1&&deathInstalled);
+  // On by the setup, then leaving: v64's removal as before.
+  deathPresentationTick(false);CHECK(!deathInstalled&&interpreterBack());
+  CHECK(lookupsAfter(T+1000,T+40000,250)==0);
+ }
+ printf("22i. a fault in the attempt: caught, the attempts end, nothing installed, the lifecycle untouched\n");
+ {
+  entry();setupCompleted(T);worldFaults=true;m=mark();
+  setupTick(T);
+  CHECK(loggedAfter(m,"Death presentation at range setup: stopped after exception=c0000005")==1);
+  CHECK(loggedAfter(m,"Death presentation at range setup: off: after an exception in the attempt at range setup after 1 attempts")==1);
+  worldFaults=false;
+  CHECK(lookupsAfter(T+1000,T+40000,250)==0&&!deathInstalled&&interpreterBack()&&outcomeIs("ended")&&lifeUntouched());
+ }
+ printf("22j. a second range entry starts again from off and tries again\n");
+ {
+  entry();setupCompleted(T);setupTick(T);CHECK(deathInstalled);
+  graphRunCount=0;kill(dummy1);CHECK(deathPendingCount==1);
+  m=mark();deathPresentationNewRange();fakeLifeState=FakeSetup;worldLookups=0;
+  CHECK(!deathInstalled&&!deathOn&&interpreterBack()&&graphRunCount==1&&runsOf(dummy1,0x10c)==1&&deathPendingCount==0);   // v64's flush at a new entry
+  freshRange();
+  CHECK(outcomeIs("none")&&liveField("setup-attempts")==0&&liveField("installs")==0&&liveField("setup-opt-out")==0);
+  CHECK(strstr(lastLine("Death presentation status:"),"; reason: off (off by default at every range setup)")!=nullptr);
+  for(ULONGLONG t=T;t<T+40000;t+=250)setupTick(t);CHECK(worldLookups==0&&!deathInstalled);   // its setup has not completed
+  respawn();setupCompleted(T+50000);setupTick(T+50000);
+  CHECK(deathInstalled&&worldLookups==1&&outcomeIs("on")&&liveField("installs")==1);
+  // After an entry that gave up, the next one tries again too.
+  entry();at<uintptr_t>(dummy1,0x50)=worldOther;setupCompleted(T);lookupsAfter(T,T+31000,500);CHECK(outcomeIs("gave-up"));
+  freshRange();fakeLifeState=FakeSetup;worldLookups=0;at<uintptr_t>(dummy1,0x50)=worldRange;
+  setupCompleted(T+100000);setupTick(T+100000);CHECK(deathInstalled&&outcomeIs("on")&&worldLookups==1);
+ }
+ // Added by the second reader (tools/pending/bridge-v65/notes.md "## Review"): cases that the first harness let through.
+ printf("22l. a \"not ready\" refusal followed by one of another kind: the second ends the attempts (no stale \"not ready\")\n");
+ {
+  // Through an early refusal of the proof (it returns before the dummy is looked for).
+  entry();at<uintptr_t>(dummy1,0x50)=worldOther;setupCompleted(T);m=mark();
+  setupTick(T);CHECK(worldLookups==1&&!deathInstalled&&loggedAfter(m,"attempt 1, 0 ms after the setup: refused, not ready (no live ")==1);
+  localWeaponPlayerState=0;
+  setupTick(T+1000);
+  CHECK(worldLookups==2&&loggedAfter(m,"Death presentation at range setup: attempt 2, 1000 ms after the setup: refused (the local player's state is not known")==1);
+  CHECK(loggedAfter(m,"Death presentation at range setup: off: the local player's state is not known (the range setup's restoreweapons step) after 2 attempts\n")==1);
+  localWeaponPlayerState=localState;at<uintptr_t>(dummy1,0x50)=worldRange;
+  CHECK(lookupsAfter(T+2000,T+40000,250)==0&&!deathInstalled&&outcomeIs("refused")&&liveField("setup-attempts")==2&&lifeUntouched());
+  // Through the whole proof (a class-level difference found after the dummy).
+  entry();at<uintptr_t>(dummy1,0x50)=worldOther;setupCompleted(T);m=mark();
+  setupTick(T);
+  at<uintptr_t>(dummy1,0x50)=worldRange;at<unsigned>(fnOverride,0xe8)=0x8020800;
+  setupTick(T+1000);
+  CHECK(loggedAfter(m,"attempt 2, 1000 ms after the setup: refused (the override's flags are 0x8020800, not 0x8080800); not a \"not ready\" refusal")==1);
+  at<unsigned>(fnOverride,0xe8)=0x8080800;
+  CHECK(lookupsAfter(T+2000,T+40000,250)==0&&!deathInstalled&&interpreterBack()&&outcomeIs("refused")&&imageUnchanged());
+ }
+ printf("22m. the 30 s are counted from the completion, not from the first delivery\n");
+ {
+  // The first delivery 30 s late: no attempt at all.
+  entry();setupCompleted(T);m=mark();setupTick(T+30000);
+  CHECK(worldLookups==0&&!deathInstalled&&loggedAfter(m,"Death presentation at range setup: off: no timer delivery within 30000 ms of the setup after 0 attempts\n")==1);
+  CHECK(outcomeIs("gave-up")&&liveField("setup-attempts")==0&&lookupsAfter(T+30050,T+60000,250)==0&&lifeUntouched());
+  // The first delivery 5 s late and the dummy never ready: attempts at 5 000 ... 29 000 ms, 25 of them.
+  entry();at<uintptr_t>(dummy1,0x50)=worldOther;setupCompleted(T);m=mark();
+  lookupsAfter(T+5000,T+40000,100);
+  CHECK(deathSetupAttempts==25&&worldLookups==25&&loggedAfter(m,"attempt 1, 5000 ms after the setup: refused, not ready")==1&&loggedAfter(m,"attempt 25, 29000 ms after the setup: refused, not ready")==1);
+  CHECK(loggedAfter(m,"Death presentation at range setup: off: still not ready 30000 ms after the setup (")==1&&outcomeIs("gave-up")&&!deathInstalled);
+ }
+ printf("22n. the gave-up line names the last refusal, not the first\n");
+ {
+  entry();at<uintptr_t>(dummy1,0x50)=worldOther;setupCompleted(T);m=mark();
+  setupTick(T);
+  at<uintptr_t>(dummy1,0x50)=worldRange;const uintptr_t mesh=at<uintptr_t>(dummy1,0x518);at<uintptr_t>(dummy1,0x518)=0;
+  lookupsAfter(T+1000,T+31000,500);
+  CHECK(loggedAfter(m,"Death presentation at range setup: off: still not ready 30000 ms after the setup (the live dummy does not qualify: pawn+0x518 is null) after 30 attempts\n")==1);
+  at<uintptr_t>(dummy1,0x518)=mesh;
+  CHECK(!deathInstalled&&outcomeIs("gave-up")&&liveField("setup-attempts")==30);
+ }
+ printf("22o. a command before the completion decides before the file: the file is then not read\n");
+ {
+  entry();choiceText("off");m=mark();
+  CHECK(command(" off"));
+  setupCompleted(T);setupTick(T);
+  CHECK(loggedAfter(m,"attempts ended by the command 'deathpresentation off' after 0 attempts")==1&&loggedAfter(m,"switched off by runtime/death-presentation.txt")==0);
+  CHECK(outcomeIs("command")&&liveField("setup-opt-out")==0&&worldLookups==0&&!deathInstalled);
+  choiceFile(nullptr,0);
+ }
+ printf("22k. the status line: the three fields after the v64 counts, before the reason\n");
+ {
+  deathPresentationStatus();
+  const char* line=lastLine("Death presentation status:");
+  const char* r=line?strstr(line," removals="):nullptr;const char* a=r?strstr(r," setup-attempts="):nullptr;
+  const char* o=a?strstr(a," setup-outcome="):nullptr;const char* p=o?strstr(o," setup-opt-out="):nullptr;const char* q=p?strstr(p,"; reason: "):nullptr;
+  CHECK(q!=nullptr);
+  entry();
+  CHECK(imageUnchanged());
+ }
+}
+#endif
 int main(int argc,char**){
  (void)argc;
  windowThread=GetCurrentThreadId();
+#if SPECTRE_PRESENTATION_BUILD>=65
+ {
+  char temp[MAX_PATH];GetTempPathA(sizeof(temp),temp);
+  snprintf(root,sizeof(root),"%sdeath-presentation-harness-%lu\\",temp,GetCurrentProcessId());
+  CreateDirectoryA(root,nullptr);
+  char runtimeDir[MAX_PATH];snprintf(runtimeDir,sizeof(runtimeDir),"%sruntime",root);CreateDirectoryA(runtimeDir,nullptr);
+  snprintf(choicePath,sizeof(choicePath),"%sruntime\\death-presentation.txt",root);
+  DeleteFileA(choicePath);
+ }
+#endif
  AddVectoredExceptionHandler(1,writeWatch);
  if(!makeImage()){printf("FAIL: the fake image could not be made\n");return 2;}
  printf("1. off by default; nothing installed; the adapter's call runs the graph at once (v63)\n");
@@ -677,10 +1007,16 @@ int main(int argc,char**){
   command(" off");
   CHECK(imageUnchanged());
  }
+#if SPECTRE_PRESENTATION_BUILD>=65
+ sectionSetup();
+ choiceFile(nullptr,0);
+ {char runtimeDir[MAX_PATH];snprintf(runtimeDir,sizeof(runtimeDir),"%sruntime",root);RemoveDirectoryA(runtimeDir);RemoveDirectoryA(root);}
+#endif
  printf("20. the image: sealed throughout, never written\n");
  CHECK(imageWriteFaults==0);
  CHECK(imageUnchanged());
  if(failures){printf("FAIL: %d of %u checks failed\n",failures,checks);return 1;}
- printf("PASS: %u v64 death-presentation checks: the proof and its refusals, other entries untouched, rings while off and for bodies that do not qualify, the deferred death routine (rings, silent, faults), pawns gone before the tick, switching off and leaving with work pending, a second range entry, process exit, the routine at most once per body, the proof past replaced dummies, and a sealed fake image never written (the game was not started)\n",checks);
+ printf("PASS: %u v%d death-presentation checks: the proof and its refusals, other entries untouched, rings while off and for bodies that do not qualify, the deferred death routine (rings, silent, faults), pawns gone before the tick, switching off and leaving with work pending, a second range entry, process exit, the routine at most once per body, the proof past replaced dummies, %sand a sealed fake image never written (the game was not started)\n",
+        checks,SPECTRE_PRESENTATION_BUILD,SPECTRE_PRESENTATION_BUILD>=65?"the attempt after a completed range setup (on, not ready retried once a second for 30 s, other refusals final, the opt-out file, the commands, leaving, a fault, a second entry), ":"");
  return 0;
 }

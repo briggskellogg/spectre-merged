@@ -26,6 +26,10 @@
 //
 // Off by default at every range setup; switched by `deathpresentation on|off|status`.
 // Off is v63: nothing of this piece is installed, hooked or written.
+// From v65 (SPECTRE_PRESENTATION_BUILD>=65) it is still off at the start of every range setup, and once the
+// setup has completed the bridge's timer switches it on by the command's own routine, retrying a refusal that
+// only says "not ready yet" (deathPresentationSetupTick, at the end). runtime/death-presentation.txt whose first
+// word is "off" keeps it off. Whatever that attempt comes to, the range setup's result is not touched.
 // Writes: the event-graph function object's +0x108 (heap, stored XOR 0xb7af68eb3ba6ff9c,
 // by compare-exchange, put back by compare-exchange) and this bridge's own statics.
 // Nothing is written into the game image.
@@ -69,6 +73,46 @@ static void deathResetCounters(){
  deathRingLines=0;
 }
 static void deathSetReason(const char* text){snprintf(deathReason,sizeof(deathReason),"%s",text);}
+#if SPECTRE_PRESENTATION_BUILD>=65
+// ---- v65: the attempt after a completed range setup (state; the attempt itself is at the end of this file)
+// This header is included before the range lifecycle's state is declared (LocalRangeBridge.cpp), so nothing
+// here can read or change lifeState, the setup's step results or runtime/range-lifecycle.json.
+enum DeathSetupPhase{DeathSetupIdle,DeathSetupArmed,DeathSetupTrying,DeathSetupEnded};
+static DeathSetupPhase deathSetupPhase=DeathSetupIdle;  // Idle: no completed setup in this range entry yet
+static ULONGLONG deathSetupCompletedAt=0,deathSetupLastAttempt=0;
+static unsigned deathSetupAttempts=0;
+static bool deathSetupOptOut=false;                    // runtime/death-presentation.txt said "off" at this setup
+static char deathSetupCommandWord[8]="";               // 'on' or 'off' sent in this range entry before the attempts began
+static const char* deathSetupOutcome="none";
+static char deathSetupLastRefusal[240]="";
+static bool deathNotReady=false;                       // the last refusal of installDeathPresentation was of the "not ready" kind
+static const ULONGLONG DeathSetupIntervalMs=1000,DeathSetupWindowMs=30000;
+static bool deathSetupPending(){return deathSetupPhase==DeathSetupArmed||deathSetupPhase==DeathSetupTrying;}
+static void deathSetupEnd(const char* outcome,const char* format,...){
+ deathSetupPhase=DeathSetupEnded;deathSetupOutcome=outcome;
+ char text[400];va_list args;va_start(args,format);vsnprintf(text,sizeof(text),format,args);va_end(args);
+ log("Death presentation at range setup: %s",text);
+}
+// From lifeRunSetup, after the range has become settled and its state is written: two stores and nothing else.
+static void deathPresentationSetupCompleted(ULONGLONG now){deathSetupCompletedAt=now;deathSetupPhase=DeathSetupArmed;}
+// The commands 'on' and 'off' end this range entry's attempts, also ones that have not begun yet.
+static void deathSetupCommand(const char* word){
+ if(deathSetupPending())deathSetupEnd("command","attempts ended by the command 'deathpresentation %s' after %u attempts",word,deathSetupAttempts);
+ else if(deathSetupPhase==DeathSetupIdle)snprintf(deathSetupCommandWord,sizeof(deathSetupCommandWord),"%s",word);
+}
+// A removal (the range left, its native setup removed, a new range entry, an exception) ends them with its reason.
+static void deathSetupRemoved(const char* why){
+ if(deathSetupPending())deathSetupEnd("ended","off: %s after %u attempts",why,deathSetupAttempts);
+}
+static void deathSetupNewRange(){
+ deathSetupPhase=DeathSetupIdle;deathSetupCompletedAt=deathSetupLastAttempt=0;deathSetupAttempts=0;deathSetupOptOut=false;
+ deathSetupCommandWord[0]=0;deathSetupOutcome="none";deathSetupLastRefusal[0]=0;deathNotReady=false;
+}
+// The proof's refusals that say "not ready yet": the dummy's three pointers the death routine reads untested.
+static bool deathPointerNullReason(const char* why){
+ return why&&(!strcmp(why,"pawn+0xc50 (its avatar state) is null")||!strcmp(why,"its avatar state's +0x6d8 (the state holder) is null")||!strcmp(why,"pawn+0x518 is null"));
+}
+#endif
 // UStruct::IsChildOf as the image does it (0x3bbb5d9..0x3bbb5f1): the parent's depth at
 // +0x40, the child's chain of struct bases at +0x38, chain[depth] == parent+0x38.
 static bool deathIsChildOf(uintptr_t cls,uintptr_t parent){
@@ -235,6 +279,9 @@ __declspec(noinline) static int deathPutBackRaw(LONG64& before){
 }
 // Range left, switched off, a new range entry. Pending deaths get the plain event call first.
 static void removeDeathPresentation(const char* why){
+#if SPECTRE_PRESENTATION_BUILD>=65
+ deathSetupRemoved(why);
+#endif
  if(deathPendingCount){
   DeathPending work[8];unsigned n=0;deathTakePending(work,n);
   for(unsigned i=0;i<n;i++){char text[160];snprintf(text,sizeof(text),"%s with the death pending",why);deathPlain(++deathCalls,work[i],text);}
@@ -279,6 +326,10 @@ static void deathPresentationNewRange(){
  deathDoneCount=0;
  deathResetCounters();
  deathSetReason("off (off by default at every range setup)");
+#if SPECTRE_PRESENTATION_BUILD>=65
+ // The attempt comes only after this entry's setup has completed (deathPresentationSetupCompleted).
+ deathSetupNewRange();
+#endif
 }
 // ---- the proof and the install (command `deathpresentation on`)
 static unsigned deathDifferences=0;
@@ -335,6 +386,9 @@ __declspec(noinline) static void deathPointersRaw(uintptr_t pawn,uintptr_t& avat
 static bool installDeathPresentation(uintptr_t world){
  if(deathInstalled){log("Death presentation: already on");return true;}
  deathDifferences=0;
+#if SPECTRE_PRESENTATION_BUILD>=65
+ deathNotReady=false;
+#endif
  char a[40],b[40],c[40];
  if(GetCurrentThreadId()!=windowThread)deathDiffers("not on the game window thread");
  if(!lifeRangeSettled())deathDiffers("the range is not settled (setup, leaving or no range)");
@@ -352,6 +406,10 @@ static bool installDeathPresentation(uintptr_t world){
   if(!inWorld++)dummy=s.dummies[i];
  }
  if(!dummy){deathDiffers("no live %s in the range world (%u objects so named, %u unreadable)",DeathDummyClassName,s.dummyCount,s.unreadable);deathRefusals++;
+#if SPECTRE_PRESENTATION_BUILD>=65
+  // Not ready: the range's spawner may not have placed its dummy yet (every earlier check has passed).
+  deathNotReady=deathDifferences==1;
+#endif
   log("Death presentation not installed: %u differences; nothing written, the piece stays off",deathDifferences);return false;}
  const uintptr_t cls=*reinterpret_cast<uintptr_t*>(dummy+0x18);
  uintptr_t override_=0,nativeDecl=0,pawnClass=0,deathFn=0;unsigned overrides=0,pawnClasses=0,deathFns=0;
@@ -419,7 +477,13 @@ static bool installDeathPresentation(uintptr_t world){
   // The live dummy itself must qualify, or the piece could never act.
   deathClass={cls,*reinterpret_cast<unsigned*>(cls+8)};deathPawnClass={pawnClass,*reinterpret_cast<unsigned*>(pawnClass+8)};
   deathWorld={world,*reinterpret_cast<unsigned*>(world+8)};
-  if(const char* why=deathQualifies(dummy))deathDiffers("the live dummy does not qualify: %s",why);
+  if(const char* why=deathQualifies(dummy)){
+   deathDiffers("the live dummy does not qualify: %s",why);
+#if SPECTRE_PRESENTATION_BUILD>=65
+   // Not ready: one of the three pointers the death routine reads untested is not set yet (the only difference).
+   deathNotReady=deathDifferences==1&&deathPointerNullReason(why);
+#endif
+  }
  }
  if(deathDifferences){
   deathRefusals++;
@@ -451,6 +515,15 @@ static bool installDeathPresentation(uintptr_t world){
  return true;
 }
 static void deathPresentationStatus(){
+#if SPECTRE_PRESENTATION_BUILD>=65
+ // v65: three fields for the attempt after the range setup, after the v64 counts and before the reason.
+ log("Death presentation status: on=%ld installed=%d pending=%u rings=%ld remembered=%ld passed-off=%ld passed-inside=%ld passed-not-qualified=%ld passed-repeat=%ld passed-full=%ld passed-other-thread=%ld other-entries=%ld calls=%ld routine-calls=%ld routine-rang=%ld bridge-event-calls=%ld plain-event-calls=%ld dropped=%ld installs=%ld refusals=%ld removals=%ld setup-attempts=%u setup-outcome=%s setup-opt-out=%d; reason: %s",
+     (long)deathOn,deathInstalled?1:0,deathPendingCount,(long)deathRings,(long)deathRemembered,(long)deathPassedOff,(long)deathPassedInside,(long)deathPassedNotQualified,
+     (long)deathPassedRepeat,(long)deathPassedFull,(long)deathPassedThread,(long)deathOtherEntries,deathCalls,deathRoutineCalls,deathRoutineRang,
+     deathBridgeEventCalls,deathPlainEventCalls,deathDropped,deathInstalls,deathRefusals,deathRemovals,
+     deathSetupAttempts,deathSetupPending()?"pending":deathSetupOutcome,deathSetupOptOut?1:0,deathReason);
+ return;
+#endif
  log("Death presentation status: on=%ld installed=%d pending=%u rings=%ld remembered=%ld passed-off=%ld passed-inside=%ld passed-not-qualified=%ld passed-repeat=%ld passed-full=%ld passed-other-thread=%ld other-entries=%ld calls=%ld routine-calls=%ld routine-rang=%ld bridge-event-calls=%ld plain-event-calls=%ld dropped=%ld installs=%ld refusals=%ld removals=%ld; reason: %s",
      (long)deathOn,deathInstalled?1:0,deathPendingCount,(long)deathRings,(long)deathRemembered,(long)deathPassedOff,(long)deathPassedInside,(long)deathPassedNotQualified,
      (long)deathPassedRepeat,(long)deathPassedFull,(long)deathPassedThread,(long)deathOtherEntries,deathCalls,deathRoutineCalls,deathRoutineRang,
@@ -461,9 +534,88 @@ static bool deathPresentationCommand(const char* argument,uintptr_t world){
  while(*argument==' ')argument++;
  auto word=[&](const char* w){const size_t n=strlen(w);return !strncmp(argument,w,n)&&(argument[n]==0||argument[n]==' ');};
  bool ok=true;
- if(word("on"))ok=installDeathPresentation(world);
- else if(word("off"))removeDeathPresentation("switched off");
+ if(word("on")){
+#if SPECTRE_PRESENTATION_BUILD>=65
+  deathSetupCommand("on");
+#endif
+  ok=installDeathPresentation(world);
+ }
+ else if(word("off")){
+#if SPECTRE_PRESENTATION_BUILD>=65
+  deathSetupCommand("off");
+#endif
+  removeDeathPresentation("switched off");
+ }
  else if(!word("status")){log("Death presentation: the command takes on, off or status");ok=false;}
  deathPresentationStatus();
  return ok;
 }
+#if SPECTRE_PRESENTATION_BUILD>=65
+// ---- v65: switched on by itself after a completed range setup
+// runtime/death-presentation.txt: only its first word is read, once per range setup. 0: no file;
+// 1: the word is "off" (any case; after a UTF-8 or UTF-16 LE byte-order mark and white space); 2: another word.
+__declspec(noinline) static int deathSetupChoiceRaw(){
+ char path[MAX_PATH];snprintf(path,sizeof(path),"%sruntime/death-presentation.txt",root);
+ FILE* file=fopen(path,"rb");if(!file)return 0;
+ unsigned char raw[64]={};const size_t n=fread(raw,1,sizeof(raw),file);fclose(file);
+ size_t i=0;bool wide=false;
+ if(n>=3&&raw[0]==0xef&&raw[1]==0xbb&&raw[2]==0xbf)i=3;
+ else if(n>=2&&raw[0]==0xff&&raw[1]==0xfe){i=2;wide=true;}
+ char text[64]={};size_t used=0;
+ for(;i<n&&used<sizeof(text)-1;i+=wide?2:1){if(wide&&(i+1>=n||raw[i+1]))break;text[used++]=static_cast<char>(raw[i]);}
+ const char* p=text;while(*p==' '||*p=='\t'||*p=='\r'||*p=='\n')p++;
+ const bool off=(p[0]|0x20)=='o'&&(p[1]|0x20)=='f'&&(p[2]|0x20)=='f'&&(p[3]==0||p[3]==' '||p[3]=='\t'||p[3]=='\r'||p[3]=='\n');
+ return off?1:2;
+}
+// One timer delivery. Nothing happens unless this range entry's setup has completed and the attempts are not over:
+// not during the setup (the phase is still Idle), not while leaving or at the menu (not settled: the attempts end).
+__declspec(noinline) static void deathPresentationSetupTick(bool settled,ULONGLONG now,uintptr_t(*rangeWorld)()){
+ if(!deathSetupPending())return;
+ if(GetCurrentThreadId()!=windowThread)return;
+ if(!settled){deathSetupRemoved("the range is no longer settled (leaving, or left)");return;}
+ if(deathSetupPhase==DeathSetupArmed){
+  // The first delivery after the setup: the command and the file decide whether there is any attempt.
+  deathSetupPhase=DeathSetupTrying;
+  if(deathSetupCommandWord[0]){deathSetupEnd("command","attempts ended by the command 'deathpresentation %s' after 0 attempts",deathSetupCommandWord);return;}
+  const int choice=deathSetupChoiceRaw();
+  if(choice==1){
+   deathSetupOptOut=true;deathSetReason("off (switched off by runtime/death-presentation.txt)");
+   deathSetupEnd("opt-out","off: switched off by runtime/death-presentation.txt");return;
+  }
+  if(choice==2)log("Death presentation at range setup: runtime/death-presentation.txt is there, but its first word is not \"off\"; it does not switch the piece off");
+ }
+ const ULONGLONG since=now-deathSetupCompletedAt;
+ if(since>=DeathSetupWindowMs){
+  if(deathSetupAttempts)deathSetupEnd("gave-up","off: still not ready %llu ms after the setup (%s) after %u attempts",(unsigned long long)since,deathSetupLastRefusal,deathSetupAttempts);
+  else deathSetupEnd("gave-up","off: no timer delivery within %llu ms of the setup after 0 attempts",(unsigned long long)DeathSetupWindowMs);
+  return;
+ }
+ if(deathSetupAttempts&&now-deathSetupLastAttempt<DeathSetupIntervalMs)return;
+ deathSetupAttempts++;deathSetupLastAttempt=now;
+ // The command's own routine, with the range world.
+ const bool on=installDeathPresentation(rangeWorld());
+ if(on){
+  log("Death presentation at range setup: attempt %u, %llu ms after the setup: on",deathSetupAttempts,(unsigned long long)since);
+  deathSetupEnd("on","on after %u attempts, %llu ms",deathSetupAttempts,(unsigned long long)since);
+  return;
+ }
+ snprintf(deathSetupLastRefusal,sizeof(deathSetupLastRefusal),"%s",strncmp(deathReason,"refused: ",9)?deathReason:deathReason+9);
+ if(deathNotReady){
+  log("Death presentation at range setup: attempt %u, %llu ms after the setup: refused, not ready (%s); tried again in 1 s, until 30 s after the setup",
+      deathSetupAttempts,(unsigned long long)since,deathSetupLastRefusal);
+  return;
+ }
+ log("Death presentation at range setup: attempt %u, %llu ms after the setup: refused (%s); not a \"not ready\" refusal, so no further attempt",
+     deathSetupAttempts,(unsigned long long)since,deathSetupLastRefusal);
+ deathSetupEnd("refused","off: %s after %u attempts",deathSetupLastRefusal,deathSetupAttempts);
+}
+// The timer's call (LocalRangeBridge.cpp Timer, after the lifecycle). A fault ends the attempts and takes out
+// whatever was installed; it is not passed on, so the lifecycle's own guard never sees it.
+static void deathPresentationSetupTimer(bool settled,ULONGLONG now,uintptr_t(*rangeWorld)()){
+ __try{deathPresentationSetupTick(settled,now,rangeWorld);}
+ __except(EXCEPTION_EXECUTE_HANDLER){
+  log("Death presentation at range setup: stopped after exception=%lx",GetExceptionCode());
+  __try{removeDeathPresentation("after an exception in the attempt at range setup");}__except(EXCEPTION_EXECUTE_HANDLER){}
+ }
+}
+#endif
