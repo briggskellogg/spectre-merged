@@ -1,15 +1,24 @@
-// Offline harness for the two v61 changes (not part of the bridge; it never opens,
-// loads or attaches to the game):
+// Offline harness (not part of the bridge; it never opens, loads or attaches to the
+// game). It compiles the headers the way one bridge build does:
+//  -DSPECTRE_PRESENTATION_BUILD=61: the two v61 changes (the 71 checks of v61):
 //  A. tools/LocalOverlapIdentity.h: entry [7] of the two overlap interface tables in
 //     the image switched to the guarded tick copy and put back (fake tables), and the
 //     sort wrapper's fallback for actors outside the configured range world.
 //  B. tools/LocalProjectilePresentation.h: the ReceiveBeginPlay selector by class
 //     chain against a fake object table, and the ownership decision.
+//  default (62): A1 and A5 as above (v60's code, which v62 keeps), and
+//  C. v62's redirect of the sort's one call site (image+0x30c1838) on a fake image:
+//     the saved image's bytes accepted and only the displacement changed, wrong bytes
+//     refused with nothing written, restore, a second install, the call executed
+//     through the trampoline into the guard, and an exception from beneath it caught
+//     by a frame above the call (the trampoline has no frame); C8 (review): the
+//     redirect's entry lends the driver on the game window thread only, any other
+//     thread gets the game's own sort, and the counts are logged at range leave.
 //
 // usage: overlap-projectile-harness <runtime/client-image.bin>
 // build (from the project root):
 //   runtime\zig\zig-windows-x86_64-0.13.0\zig.exe cc -x c++ -O2 -fms-extensions -fno-exceptions -Wall
-//     -o <scratch>\overlap-projectile-harness.exe tools\tests\overlap-projectile-harness.cpp
+//     [-DSPECTRE_PRESENTATION_BUILD=61] -o <scratch>\overlap-projectile-harness.exe tools\tests\overlap-projectile-harness.cpp
 //
 // A reserved range stands in for the image. From the saved image only the two
 // table entries are read, to check that slot [7] is the tick the copy is made of.
@@ -22,7 +31,13 @@
 #include <string.h>
 #include <stdarg.h>
 #include "../LocalNativeCopy.h"
+#ifndef SPECTRE_PRESENTATION_BUILD
+#define SPECTRE_PRESENTATION_BUILD 62
+#endif
 static uintptr_t base;
+#if SPECTRE_PRESENTATION_BUILD>=62
+static DWORD windowThread=0;   // the bridge's game window thread; here, main's
+#endif
 static char logText[1<<16];static size_t logUsed=0;
 static void log(const char* format,...){
  char line[512];va_list a;va_start(a,format);vsnprintf(line,sizeof(line),format,a);va_end(a);
@@ -60,6 +75,7 @@ template<class T> static T& at(uintptr_t p,size_t o){return *reinterpret_cast<T*
 static uintptr_t block(size_t n){return reinterpret_cast<uintptr_t>(calloc(1,n));}
 static uintptr_t object(size_t n,const char* name){const uintptr_t o=block(n);at<unsigned>(o,8)=objectTotal;objects[objectTotal++]=o;if(name)setName(o+12,name);return o;}
 static void resetObjects(){objectTotal=0;nameTotal=0;}
+#if SPECTRE_PRESENTATION_BUILD==61
 // A class as LocalAimPresentation.h 119-122 tests it: [class+0x40] depth, [class+0x38] the chain, chain[depth] = class+0x38.
 static uintptr_t classClass,scriptPackage,jsPackage;
 static uintptr_t makeClass(uintptr_t parent,const char* name,uintptr_t outer){
@@ -109,16 +125,49 @@ static void buildTable(const char* leaveOut,bool secondBase){
  const uintptr_t other=object(0x200,"ReceiveTick");at<uintptr_t>(other,0x20)=grenade;at<uint64_t>(other,0x108)=thunk^mask;
 }
 static bool scanned(const ProjectileBeginScan& s,uintptr_t f){for(unsigned i=0;i<s.count;i++)if(s.functions[i].object==f)return true;return false;}
+#endif
 // The game's sort, as the copied tick reaches it: records whether the world had a net driver lent.
+// With sortFaults set it then reads address 0x158, as the sort did in runs kits1 and swap3.
 static unsigned sortCalls=0;static uintptr_t sortSawDriver=0;static uintptr_t sortWorld=0;
-static void __fastcall fakeSort(uintptr_t*,int,bool,bool){sortCalls++;sortSawDriver=at<uintptr_t>(sortWorld,0x48);}
+static bool sortFaults=false;static volatile uintptr_t sortSink=0;
+static void __fastcall fakeSort(uintptr_t*,int,bool,bool){
+ sortCalls++;sortSawDriver=at<uintptr_t>(sortWorld,0x48);
+ if(sortFaults)sortSink=*reinterpret_cast<volatile uintptr_t*>(static_cast<uintptr_t>(0x158));
+}
 static uintptr_t __fastcall fakeGetWorld(uintptr_t actor){return at<uintptr_t>(actor,0x800);}
 static uintptr_t fakeActorTable[0x200/8];
 static uintptr_t makeActor(uintptr_t world,const char* driverName){
  const uintptr_t a=object(0x1000,"actor");at<uintptr_t*>(a,0)=fakeActorTable;at<uintptr_t>(a,0x800)=world;
  if(driverName)setName(a+0x108,driverName);return a;
 }
+#if SPECTRE_PRESENTATION_BUILD==61
 static void __fastcall fakeOriginalBegin(uintptr_t,uintptr_t,uintptr_t){}
+#endif
+#if SPECTRE_PRESENTATION_BUILD>=62
+// ---- C. helpers. The call site's quadword and its page.
+static uint64_t qwordAt(uintptr_t a){uint64_t v;memcpy(&v,reinterpret_cast<void*>(a),8);return v;}
+static uint64_t qwordOf(const unsigned char* b){uint64_t v;memcpy(&v,b,8);return v;}
+static DWORD protectionAt(uintptr_t a){MEMORY_BASIC_INFORMATION m={};return VirtualQuery(reinterpret_cast<void*>(a),&m,sizeof(m))?m.Protect:0;}
+// Writes `bytes` at `at` in a page that is execute-read afterwards, as the image's code is.
+static void writeCode(uintptr_t at,const unsigned char* bytes,size_t n){
+ DWORD old=0;VirtualProtect(reinterpret_cast<void*>(at),n,PAGE_EXECUTE_READWRITE,&old);
+ memcpy(reinterpret_cast<void*>(at),bytes,n);
+ VirtualProtect(reinterpret_cast<void*>(at),n,PAGE_EXECUTE_READ,&old);
+ FlushInstructionCache(GetCurrentProcess(),reinterpret_cast<void*>(at),n);
+}
+static unsigned replacementCalls=0;
+static void __fastcall countingReplacement(uintptr_t*,int,bool,bool){replacementCalls++;}
+// Calls the executable fake around the call site (image+0x30c1830, see C5).
+__declspec(noinline) static void callFakeSite(uintptr_t* actors,int count){
+ reinterpret_cast<OriginalActorSort>(base+0x30c1830)(actors,count,false,false);
+}
+// The guard is around the call (LocalAimPresentation.h 59-61); true if an access violation came up through it.
+static bool callFakeSiteFaults(uintptr_t* actors,int count){
+ __try{callFakeSite(actors,count);return false;}__except(GetExceptionCode()==EXCEPTION_ACCESS_VIOLATION?EXCEPTION_EXECUTE_HANDLER:EXCEPTION_CONTINUE_SEARCH){return true;}
+}
+static RUNTIME_FUNCTION fakeSiteUnwind[1];
+static DWORD WINAPI otherThreadSort(void* actors){callFakeSite(static_cast<uintptr_t*>(actors),2);return 0;}
+#endif
 int main(int argc,char** argv){
  if(argc<2){printf("usage: overlap-projectile-harness <runtime/client-image.bin>\n");return 2;}
  base=reinterpret_cast<uintptr_t>(VirtualAlloc(nullptr,0x96ae000,MEM_RESERVE,PAGE_READWRITE));
@@ -138,7 +187,11 @@ int main(int argc,char** argv){
    CHECK(saved[8]-imageBase==LocalOverlapTickSpec.rva);   // table[7]; saved[0] is table[-1]
    auto table=reinterpret_cast<uintptr_t*>(base+originalOverlapTables[i]);
    for(int j=-1;j<8;j++)table[j]=static_cast<uintptr_t>(saved[j+1]-imageBase)+base;
+#if SPECTRE_PRESENTATION_BUILD==61
    CHECK(originalOverlapImageEntry(i)==table+7&&*originalOverlapImageEntry(i)==base+LocalOverlapTickSpec.rva);
+#else
+   CHECK(table[7]==base+LocalOverlapTickSpec.rva);
+#endif
    // The private table starts one word earlier, so its [8] is the image's [7] (line 99).
    CHECK(&localOverlapTable[i][8]-&localOverlapTable[i][0]==(table+7)-(table-1));
   }
@@ -147,6 +200,7 @@ int main(int argc,char** argv){
   DWORD old=0;CHECK(VirtualProtect(reinterpret_cast<void*>(base+(originalOverlapTables[0]&~4095u)),0x1000,PAGE_READONLY,&old));
   CHECK(VirtualProtect(reinterpret_cast<void*>(base+(originalOverlapTables[1]&~4095u)),0x1000,PAGE_READONLY,&old));
  }
+#if SPECTRE_PRESENTATION_BUILD==61
  const uintptr_t tick=base+LocalOverlapTickSpec.rva,copy=0x7ff012340000ull;
  printf("A2. switched, then restored by removeOriginalOverlapIdentity (read-only pages)\n");
  {
@@ -198,6 +252,7 @@ int main(int argc,char** argv){
   removeOriginalOverlapIdentity();
   CHECK(*originalOverlapImageEntry(0)==tick&&*originalOverlapImageEntry(1)==tick);
  }
+#endif
  printf("A5. the sort wrapper: the game's sort as before unless every actor is in the range world\n");
  {
   resetObjects();
@@ -226,6 +281,7 @@ int main(int argc,char** argv){
   sortCalls=0;localOriginalActorSort(inRange,2,false,false);
   CHECK(sortCalls==1&&sortSawDriver==0&&at<uintptr_t>(world,0x48)==0);
  }
+#if SPECTRE_PRESENTATION_BUILD==61
  // ---- B. The projectile selector and the ownership decision.
  printf("B1. the selector: derives / does not derive / wrong entry / parameters\n");
  {
@@ -299,7 +355,178 @@ int main(int argc,char** argv){
   removeProjectilePresentation();
   CHECK(at<uintptr_t>(ourMovement,0xf8)==base+0x7661708&&projectilePawnClass.object==0);
  }
+#endif
+#if SPECTRE_PRESENTATION_BUILD>=62
+ // ---- C. v62: the sort's one call site, image+0x30c1838, redirected to the guard.
+ windowThread=GetCurrentThreadId();
+ const uintptr_t site=base+OverlapSortCallRva;
+ unsigned char saved[8]={};
+ printf("C1. the saved image's call site: accepted; only the four displacement bytes change, to the trampoline\n");
+ {
+  FILE* image=fopen(argv[1],"rb");
+  CHECK(image&&fseek(image,OverlapSortCallRva,SEEK_SET)==0&&fread(saved,1,8,image)==8);
+  if(image)fclose(image);
+  const unsigned char expected[8]={0xe8,0x63,0x18,0x02,0x00,0x49,0x8b,0x7f};
+  CHECK(!memcmp(saved,expected,8));                      // call image+0x30e30a0; mov rdi,[r15+0x28] begins
+  CHECK((site&7)==0&&(site&63)==0x38);                   // one aligned quadword, the last of its cache line
+  CHECK(commit(0x30c1000,0x1000,PAGE_EXECUTE_READWRITE));
+  writeCode(site,saved,8);
+  OverlapSortRedirect r={};const char* why="unset";uint64_t seen=0;
+  CHECK(overlapSortRedirectInstall(r,base,reinterpret_cast<uintptr_t>(countingReplacement),why,seen)==1&&why==nullptr&&seen==qwordOf(saved));
+  unsigned char now[8];memcpy(now,reinterpret_cast<void*>(site),8);
+  int32_t relative=0;memcpy(&relative,now+1,4);
+  CHECK(now[0]==0xe8&&!memcmp(now+5,saved+5,3));        // opcode and the next instruction untouched
+  CHECK(r.trampoline&&site+5+static_cast<intptr_t>(relative)==reinterpret_cast<uintptr_t>(r.trampoline));
+  const unsigned char jump[6]={0xff,0x25,0,0,0,0};
+  CHECK(!memcmp(r.trampoline,jump,6)&&overlapSortTrampolineTarget(r.trampoline)==reinterpret_cast<uintptr_t>(countingReplacement));
+  CHECK(protectionAt(site)==PAGE_EXECUTE_READ&&protectionAt(reinterpret_cast<uintptr_t>(r.trampoline))==PAGE_EXECUTE_READ);
+  // No unwind entry for the trampoline: it is never a frame (entered by a call, left by a jump).
+  DWORD64 unwindBase=0;
+  CHECK(RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(r.trampoline),&unwindBase,nullptr)==nullptr);
+  // The guard it jumps to is compiled code with an unwind entry of its own.
+  CHECK(RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(localOriginalActorSort),&unwindBase,nullptr)!=nullptr);
+  printf("C2. a second install changes nothing\n");
+  unsigned char* first=r.trampoline;const uint64_t patched=qwordAt(site);
+  CHECK(overlapSortRedirectInstall(r,base,reinterpret_cast<uintptr_t>(countingReplacement),why,seen)==2&&qwordAt(site)==patched&&r.trampoline==first);
+  printf("C3. restore puts the original bytes back; a second restore writes nothing\n");
+  CHECK(overlapSortRedirectRestore(r)==1&&qwordAt(site)==qwordOf(saved)&&!r.installed&&protectionAt(site)==PAGE_EXECUTE_READ);
+  CHECK(overlapSortRedirectRestore(r)==2&&qwordAt(site)==qwordOf(saved));
+  // Installed again: the same trampoline, the same bytes as the first time.
+  CHECK(overlapSortRedirectInstall(r,base,reinterpret_cast<uintptr_t>(countingReplacement),why,seen)==1&&r.trampoline==first&&qwordAt(site)==patched);
+  // Someone else rewrites the call afterwards: a further install refuses, and restore leaves their bytes alone.
+  const unsigned char foreign[8]={0xe8,0x11,0x22,0x33,0x00,0x49,0x8b,0x7f};
+  writeCode(site,foreign,8);
+  CHECK(overlapSortRedirectInstall(r,base,reinterpret_cast<uintptr_t>(countingReplacement),why,seen)==0&&why&&qwordAt(site)==qwordOf(foreign));
+  CHECK(overlapSortRedirectRestore(r)==0&&!r.installed&&qwordAt(site)==qwordOf(foreign));
+  writeCode(site,saved,8);
+ }
+ printf("C4. wrong opcode, wrong target, unreadable site: refused and nothing written\n");
+ {
+  const unsigned char jmpToSort[8]={0xe9,0x63,0x18,0x02,0x00,0x49,0x8b,0x7f};       // a jump, not a call
+  const unsigned char callElsewhere[8]={0xe8,0x73,0x18,0x02,0x00,0x49,0x8b,0x7f};   // call image+0x30e30b0
+  const unsigned char nops[8]={0x90,0x90,0x90,0x90,0x90,0x49,0x8b,0x7f};
+  const unsigned char* wrong[3]={jmpToSort,callElsewhere,nops};
+  for(const unsigned char* bytes:wrong){
+   writeCode(site,bytes,8);
+   OverlapSortRedirect r={};const char* why=nullptr;uint64_t seen=0;
+   CHECK(overlapSortRedirectInstall(r,base,reinterpret_cast<uintptr_t>(countingReplacement),why,seen)==0&&why);
+   CHECK(qwordAt(site)==qwordOf(bytes)&&seen==qwordOf(bytes)&&!r.installed&&!r.trampoline&&protectionAt(site)==PAGE_EXECUTE_READ);
+   CHECK(overlapSortRedirectRestore(r)==2&&qwordAt(site)==qwordOf(bytes));
+  }
+  // An image whose call site page is not committed: refused before any read.
+  OverlapSortRedirect r={};const char* why=nullptr;uint64_t seen=0;
+  CHECK(overlapSortRedirectInstall(r,base+0x10000,reinterpret_cast<uintptr_t>(countingReplacement),why,seen)==0&&why&&seen==0&&!r.trampoline);
+  writeCode(site,saved,8);
+ }
+ // The executable fake: sub rsp,28h; 4 nops; at +8 the call exactly as the image has
+ // it (the same displacement reaches the same sort); add rsp,28h; ret. Unwind data for
+ // it as the image's own .pdata would give the tick: a 4-byte prolog allocating 28h.
+ const unsigned char fakeCaller[18]={0x48,0x83,0xec,0x28,0x90,0x90,0x90,0x90,0xe8,0x63,0x18,0x02,0x00,0x48,0x83,0xc4,0x28,0xc3};
+ const unsigned char fakeUnwindInfo[8]={0x01,0x04,0x01,0x00,0x04,0x42,0x00,0x00};
+ writeCode(base+0x30c1830,fakeCaller,sizeof(fakeCaller));
+ writeCode(base+0x30c1900,fakeUnwindInfo,sizeof(fakeUnwindInfo));
+ fakeSiteUnwind[0]={0x30c1830,0x30c1830+sizeof(fakeCaller),0x30c1900};
+ CHECK(RtlAddFunctionTable(fakeSiteUnwind,1,base));
+ const uint64_t executable=qwordAt(site);
+ resetObjects();
+ const uintptr_t world=object(0x200,"ShootingRange_P"),driver=object(0x200,"DemoNetDriver");
+ at<uintptr_t>(driver,0x158)=block(0x40);sortWorld=world;
+ uintptr_t inRange[2]={makeActor(world,"GameNetDriver"),makeActor(world,"GameNetDriver")};
+ const auto configureFakes=[&](){localIdentityWorld=world;localIdentityWorldIndex=at<unsigned>(world,8);localIdentityDriver=driver;localIdentityDriverIndex=at<unsigned>(driver,8);};
+ printf("C5. the call executed: before, the game's sort without the driver; redirected, through the guard with it; restored, without\n");
+ {
+  configureFakes();
+  sortCalls=0;callFakeSite(inRange,2);
+  CHECK(sortCalls==1&&sortSawDriver==0);                 // the image's own path: what crashed in swap3
+  OverlapSortRedirect r={};const char* why=nullptr;uint64_t seen=0;
+  CHECK(overlapSortRedirectInstall(r,base,reinterpret_cast<uintptr_t>(localOriginalActorSort),why,seen)==1);
+  sortCalls=0;callFakeSite(inRange,2);
+  CHECK(sortCalls==1&&sortSawDriver==driver&&at<uintptr_t>(world,0x48)==0);
+  // Range left: the redirect stays, the guard falls back to the game's sort.
+  removeOriginalOverlapIdentity();
+  sortCalls=0;callFakeSite(inRange,2);
+  CHECK(sortCalls==1&&sortSawDriver==0&&at<uintptr_t>(world,0x48)==0);
+  CHECK(overlapSortRedirectRestore(r)==1&&qwordAt(site)==executable);
+  configureFakes();
+  sortCalls=0;callFakeSite(inRange,2);
+  CHECK(sortCalls==1&&sortSawDriver==0);
+  removeOriginalOverlapIdentity();
+ }
+ printf("C6. exceptions still unwind: a fault beneath the redirected call reaches a handler above it\n");
+ {
+  OverlapSortRedirect r={};const char* why=nullptr;uint64_t seen=0;
+  CHECK(overlapSortRedirectInstall(r,base,reinterpret_cast<uintptr_t>(localOriginalActorSort),why,seen)==1);
+  // The game's sort faults while the driver is lent: the guard's __finally gives the world back.
+  configureFakes();sortFaults=true;sortCalls=0;
+  CHECK(callFakeSiteFaults(inRange,2)&&sortCalls==1&&sortSawDriver==driver);
+  CHECK(at<uintptr_t>(world,0x48)==0);
+  // Faulting with nothing lent (fallback path), and again: the stack is intact each time.
+  removeOriginalOverlapIdentity();
+  CHECK(callFakeSiteFaults(inRange,2)&&at<uintptr_t>(world,0x48)==0);
+  sortFaults=false;sortCalls=0;callFakeSite(inRange,2);
+  CHECK(sortCalls==1);
+  CHECK(overlapSortRedirectRestore(r)==1&&qwordAt(site)==executable);
+ }
+ printf("C7. the bridge's entry: one line when installed, none for a second install, one with the bytes when refused\n");
+ {
+  const unsigned before=logged("Overlap sort call site redirected");
+  installOverlapSortRedirect();
+  CHECK(logged("Overlap sort call site redirected")==before+1&&localOverlapSortRedirect.installed);
+  CHECK(logged("bytes e8 63 18 02 00 48 83 c4 now e8 ")==1&&localOverlapSortRedirect.trampolineTarget==reinterpret_cast<uintptr_t>(localRedirectedActorSort));
+  installOverlapSortRedirect();
+  CHECK(logged("Overlap sort call site redirected")==before+1&&logged("refused")==0);
+  removeOverlapSortRedirect();
+  CHECK(qwordAt(site)==executable&&!localOverlapSortRedirect.installed);
+  // On another thread than the game window's: refused before anything is read.
+  windowThread=GetCurrentThreadId()+1;
+  installOverlapSortRedirect();
+  CHECK(logged("refused: not on the game window thread; bytes at game+0x30c1838: not read")==1&&qwordAt(site)==executable);
+  windowThread=GetCurrentThreadId();
+  // Wrong bytes: refused, and the line shows what was there.
+  const unsigned char jmpToSort[8]={0xe9,0x63,0x18,0x02,0x00,0x49,0x8b,0x7f};
+  writeCode(site,jmpToSort,8);
+  installOverlapSortRedirect();
+  CHECK(logged("refused: not a call (E8); bytes at game+0x30c1838: e9 63 18 02 00 49 8b 7f")==1&&qwordAt(site)==qwordOf(jmpToSort)&&!localOverlapSortRedirect.installed);
+  removeOverlapSortRedirect();
+  CHECK(qwordAt(site)==qwordOf(jmpToSort));
+  writeCode(site,reinterpret_cast<const unsigned char*>(&executable),8);
+ }
+ printf("C8. (review) the bridge's entry: the guard on the game window thread only; any other thread gets the game's own sort; counts at range leave\n");
+ {
+  const unsigned lines=logged("Overlap sort call site, this range:");
+  configureFakes();
+  installOverlapSortRedirect();
+  CHECK(localOverlapSortRedirect.installed&&localOverlapSortRedirect.trampolineTarget==reinterpret_cast<uintptr_t>(localRedirectedActorSort));
+  sortCalls=0;callFakeSite(inRange,2);
+  CHECK(sortCalls==1&&sortSawDriver==driver&&at<uintptr_t>(world,0x48)==0);
+  CHECK(localRedirectSorts==1&&localRedirectLent==1&&localRedirectOtherThread==0);
+  // The same call from another thread: the game's sort, nothing lent.
+  sortCalls=0;sortSawDriver=1;
+  HANDLE other=CreateThread(nullptr,0,otherThreadSort,inRange,0,nullptr);
+  CHECK(other&&WaitForSingleObject(other,10000)==WAIT_OBJECT_0);
+  if(other)CloseHandle(other);
+  CHECK(sortCalls==1&&sortSawDriver==0&&at<uintptr_t>(world,0x48)==0);
+  CHECK(localRedirectSorts==1&&localRedirectLent==1&&localRedirectOtherThread==1);
+  // A sort the guard does not lend for (one actor): counted, not lent.
+  sortCalls=0;callFakeSite(inRange,1);
+  CHECK(sortCalls==1&&sortSawDriver==0&&localRedirectSorts==2&&localRedirectLent==1);
+  // Range left: one line with the counts, which then start again.
+  removeOriginalOverlapIdentity();
+  CHECK(logged("Overlap sort call site, this range: sorts through the redirect=2, identity cache lent=1; on other threads, the game's own sort=1")==1);
+  CHECK(logged("Overlap sort call site, this range:")==lines+1&&localRedirectSorts==0&&localRedirectOtherThread==0);
+  // Left again with no range configured: no further line.
+  removeOriginalOverlapIdentity();
+  CHECK(logged("Overlap sort call site, this range:")==lines+1);
+  removeOverlapSortRedirect();
+  CHECK(qwordAt(site)==executable&&!localOverlapSortRedirect.installed);
+ }
+ RtlDeleteFunctionTable(fakeSiteUnwind);
+#endif
  if(failures){printf("FAILED: %d of %u checks\n",failures,checks);return 1;}
+#if SPECTRE_PRESENTATION_BUILD==61
  printf("PASS: %u overlap-table and projectile-selection checks against fakes (the game was not started)\n",checks);
+#else
+ printf("PASS: %u v62 checks: the sort's call-site redirect, the sort guard and the saved image's tables, against fakes (the game was not started)\n",checks);
+#endif
  return 0;
 }

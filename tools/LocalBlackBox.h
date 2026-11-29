@@ -17,6 +17,13 @@
 struct BlackBoxException{uint64_t tick;uint32_t thread,code;uint64_t address,info0,info1;};
 struct BlackBoxMarker{uint64_t tick;char text[56];};
 struct BlackBoxHitch{uint64_t tick;float frameMs,gameDeltaMs;};
+#if SPECTRE_PRESENTATION_BUILD>=62
+// v62: an access violation inside the game image also leaves up to 12 return
+// addresses of the faulting thread (raw; the image base is in the header, so a
+// reader prints them as game+offset). Appended after the hitches: every offset the
+// existing reader (tools/read-blackbox.py) uses is unchanged.
+struct BlackBoxStack{uint64_t tick;uint32_t thread,frames;uint64_t address;uint64_t returns[12];};
+#endif
 struct BlackBox{
  char magic[8];
  uint32_t version,pid;
@@ -33,9 +40,17 @@ struct BlackBox{
  BlackBoxException exceptions[128];
  BlackBoxMarker markers[96];
  BlackBoxHitch hitches[256];
+#if SPECTRE_PRESENTATION_BUILD>=62
+ char stackMagic[8];              // "SMSTK1": the stack ring below is present
+ uint32_t stackNext,stackSkipped; // stackSkipped: faults while another walk was running
+ BlackBoxStack stacks[16];
+#endif
 };
 static_assert(sizeof(BlackBoxException)==40&&sizeof(BlackBoxMarker)==64&&sizeof(BlackBoxHitch)==16,"recorder layout");
 static_assert(offsetof(BlackBox,exceptions)==200,"recorder layout");
+#if SPECTRE_PRESENTATION_BUILD>=62
+static_assert(sizeof(BlackBoxStack)==120&&offsetof(BlackBox,stackMagic)==200+128*40+96*64+256*16&&offsetof(BlackBox,stacks)==15576,"recorder layout");
+#endif
 static BlackBox* blackBox=nullptr;
 static LARGE_INTEGER blackBoxFrequency={},blackBoxLastFrame={};
 static void blackBoxMark(const char* format,...){
@@ -45,6 +60,41 @@ static void blackBoxMark(const char* format,...){
  va_list args;va_start(args,format);vsnprintf(m.text,sizeof(m.text),format,args);va_end(args);
  m.text[sizeof(m.text)-1]=0;
 }
+#if SPECTRE_PRESENTATION_BUILD>=62
+// The walk: from a copy of the fault's own context, one frame at a time with the
+// unwind data already registered for the code (the image's, this DLL's, the native
+// copies'); where there is none, the leaf rule (return address at [rsp]). Every
+// read is inside the thread's committed stack (TEB StackLimit..StackBase), at most
+// 12 frames, each strictly higher on the stack. Nothing is allocated: one static
+// context, one walk at a time. A fault inside the walk is in ntdll or this DLL,
+// never in the image, so it is not walked again; it is caught below.
+static CONTEXT blackBoxWalkContext;
+static volatile LONG blackBoxWalkBusy=0;
+__declspec(noinline) static void blackBoxWalkRaw(const CONTEXT* fault,BlackBoxStack& s){
+ const NT_TIB* tib=reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
+ const DWORD64 low=reinterpret_cast<DWORD64>(tib->StackLimit),high=reinterpret_cast<DWORD64>(tib->StackBase);
+ CONTEXT& c=blackBoxWalkContext;
+ memcpy(&c,fault,sizeof(c));
+ for(unsigned i=0;i<12;i++){
+  const DWORD64 rsp=c.Rsp;
+  if(rsp<low||rsp+8>high)return;
+  DWORD64 imageBase=0;
+  PRUNTIME_FUNCTION f=RtlLookupFunctionEntry(c.Rip,&imageBase,nullptr);
+  if(f){PVOID handler=nullptr;DWORD64 frame=0;RtlVirtualUnwind(UNW_FLAG_NHANDLER,imageBase,c.Rip,f,&c,&handler,&frame,nullptr);}
+  else{c.Rip=*reinterpret_cast<const DWORD64*>(rsp);c.Rsp=rsp+8;}
+  if(!c.Rip||c.Rsp<=rsp||c.Rsp>high)return;
+  s.returns[i]=c.Rip;s.frames=i+1;
+ }
+}
+static void blackBoxStack(BlackBox* b,const EXCEPTION_POINTERS* ep,const BlackBoxException& e){
+ if(!ep->ContextRecord)return;
+ if(InterlockedCompareExchange(&blackBoxWalkBusy,1,0)){InterlockedIncrement(reinterpret_cast<volatile LONG*>(&b->stackSkipped));return;}
+ BlackBoxStack& s=b->stacks[(InterlockedIncrement(reinterpret_cast<volatile LONG*>(&b->stackNext))-1)%16];
+ s.frames=0;s.tick=e.tick;s.thread=e.thread;s.address=e.address;
+ __try{blackBoxWalkRaw(ep->ContextRecord,s);}__except(EXCEPTION_EXECUTE_HANDLER){}
+ InterlockedExchange(&blackBoxWalkBusy,0);
+}
+#endif
 // Registered last in the vectored chain: it only sees exceptions that no earlier
 // handler resumed, and it never handles one itself.
 static LONG CALLBACK blackBoxException(EXCEPTION_POINTERS* ep){
@@ -66,6 +116,9 @@ static LONG CALLBACK blackBoxException(EXCEPTION_POINTERS* ep){
  e.info0=ep->ExceptionRecord->NumberParameters>0?ep->ExceptionRecord->ExceptionInformation[0]:0;
  e.info1=ep->ExceptionRecord->NumberParameters>1?ep->ExceptionRecord->ExceptionInformation[1]:0;
  InterlockedIncrement64(reinterpret_cast<volatile LONG64*>(&b->exceptionTotal));
+#if SPECTRE_PRESENTATION_BUILD>=62
+ if(code==0xC0000005&&e.address>=b->imageBase&&e.address<b->imageBase+0x96ae000ull)blackBoxStack(b,ep,e);
+#endif
  return EXCEPTION_CONTINUE_SEARCH;
 }
 // The last 8,192 calls of the simulation tick, one line each: how long after
@@ -117,6 +170,9 @@ static bool blackBoxOpen(const char* rootPath,uintptr_t imageBase){
  memset(view,0,size);
  memcpy(view->magic,"SMBBOX1",8);view->version=1;view->pid=GetCurrentProcessId();view->imageBase=imageBase;
  view->startTick=GetTickCount64();
+#if SPECTRE_PRESENTATION_BUILD>=62
+ memcpy(view->stackMagic,"SMSTK1",7);
+#endif
  FILETIME now;GetSystemTimeAsFileTime(&now);view->startFileTime=(static_cast<uint64_t>(now.dwHighDateTime)<<32)|now.dwLowDateTime;
  QueryPerformanceFrequency(&blackBoxFrequency);
  blackBox=view;

@@ -1074,5 +1074,11 @@ BOOL WINAPI DllMain(HINSTANCE instance,DWORD reason,void*){
     if(reason==DLL_PROCESS_ATTACH){module=instance;DisableThreadLibraryCalls(instance);HANDLE t=CreateThread(nullptr,0,Worker,nullptr,0,nullptr);if(t)CloseHandle(t);}
     // Reached when the process ends through ExitProcess; a killed process never gets here.
     if(reason==DLL_PROCESS_DETACH)blackBoxExit(1,0,0);
+#if SPECTRE_PRESENTATION_BUILD>=62
+    // The sort's call site goes back to the game's own bytes before this DLL's
+    // code goes away, if the image is still mapped and the bytes are still ours
+    // (LocalOverlapIdentity.h). The trampoline stays mapped. Nothing is logged here.
+    if(reason==DLL_PROCESS_DETACH)removeOverlapSortRedirect();
+#endif
     return TRUE;
 }
