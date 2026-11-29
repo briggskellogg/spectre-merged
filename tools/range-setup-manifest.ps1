@@ -85,6 +85,13 @@ function Get-RangeSetupSteps([int]$BuildVersion = 0) {
             # them through the client's own receiving ends. What the unattended run with this step
             # showed is written in FIRST-PRINCIPLES.md.
             [void]$more.Add(@('S','0','mod/restore-local-more-sounds.js',$installed))
+            # Also from v60, directly after it: the one-shot sounds of state-machine operations on the
+            # player's own bodies (the body swap's transfer sound), which the dedicated server's copy
+            # of each state machine asked for, and the playing of a sound meant for one viewer when
+            # that viewer is one of the player's own bodies. What the unattended runs with these two
+            # steps showed is written in FIRST-PRINCIPLES.md.
+            [void]$more.Add(@('S','0','mod/restore-local-operation-sounds.js',$installed))
+            [void]$more.Add(@('S','0','mod/restore-local-viewer-sounds.js',$installed))
         }
     }
     return $more.ToArray()
