@@ -94,7 +94,19 @@ function Get-RangeSetupSteps([int]$BuildVersion = 0) {
             [void]$more.Add(@('S','0','mod/restore-local-viewer-sounds.js',$installed))
         }
     }
-    return $more.ToArray()
+    if ($BuildVersion -lt 65) { return $more.ToArray() }
+    # From v65, directly after the viewer-sounds step: the same answer for the one-shot and
+    # looping sounds of every other actor's state machine (a placed trap, an ability's loop),
+    # which the dedicated server gave for every actor. What the unattended runs with this
+    # step showed is written in FIRST-PRINCIPLES.md.
+    $all = New-Object System.Collections.ArrayList
+    foreach ($step in $more) {
+        [void]$all.Add($step)
+        if ($step[2] -eq 'mod/restore-local-viewer-sounds.js') {
+            [void]$all.Add(@('S','0','mod/restore-local-all-operation-sounds.js',$installed))
+        }
+    }
+    return $all.ToArray()
 }
 
 function Write-RangeSetupManifest([string]$Path, [int]$BuildVersion = 0) {

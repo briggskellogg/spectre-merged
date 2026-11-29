@@ -22,6 +22,7 @@
   if(global.localBarrierSections){global.localBarrierSections.dispose();global.localBarrierSections=null;}
   if(global.localOperationSounds){global.localOperationSounds.dispose();global.localOperationSounds=null;}
   if(global.localViewerSounds){global.localViewerSounds.dispose();global.localViewerSounds=null;}
+  if(global.localOperationSoundsWide){global.localOperationSoundsWide.dispose();global.localOperationSoundsWide=null;}
   if(global.localBuying){global.debug._ShopEconomy.GiveWeaponToPawn=global.localBuying.originalFactory;global.localBuying=null;}
   if(global.localPuckFactory){LibDuality.SpawnRedeployDiscForPlayer=global.localPuckFactory.original;global.localPuckFactory=null;}
  };

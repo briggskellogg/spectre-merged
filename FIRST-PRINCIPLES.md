@@ -1243,6 +1243,32 @@ If one fails, `latest-build.json` gets v63's record back at once and the report 
 
 **State at 05:45 on November 29.** The shortcut opens **v65**: v63 (every overlap component covered from its construction, the crash with two bodies in one area gone) plus the dummy's visible death by the game's own client routine, on by itself after every range setup. `runtime/death-presentation.txt` with the word `off` keeps the death piece off. Earlier builds stay startable: `powershell -ExecutionPolicy Bypass -File tools\start-merged.ps1 -BuildVersion 63` (or 60). What v65 does not have: the server's half of a death (kill feed entry, kill count), a death direction (the deaths are the "forward" ones), anything for the player's own bodies; the trap's machine; the wider answer for sounds (prepared as a setup step for v65, next).
 
+**The wider sound answer as a step of v65's range setup, and run `sound65`** (terms written at 05:44 on November 29, before the run). The patch `tools/pending/v65-all-operation-sounds-setup.patch` is applied only now: v65's step list gets `mod/restore-local-all-operation-sounds.js` directly after the viewer-sounds step (33 steps; v60 to v64 keep their 32), and the leave handler takes it out again. It comes out (`git apply -R`) if a term fails. What the step is: where the game's question "is this operation on the server?" is answered no for a one-shot or looping sound operation of an actor that is not one of the player's own bodies, the answer is yes, as the dedicated server gave it for every actor. In the nine kits as they are today that starts three loop operations of abilities, of which one more than before comes back as a playing sound (run `wide2`); the trap's activation sound uses it only once the trap's machine runs, which is not in the build. Offline with the patch: the step-list test, the leave test and the candidate's 11 tests pass.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag sound65 -KitPass all -Stages gate,hitsetup,kits,script:mod/candidate/operation-sounds-wide.js:report,soundsreport,deathstatus,overlapcensus,leave,reenter,gate,hitsetup,script:mod/candidate/operation-sounds-wide.js:report,soundsreport,overlapcensus,leave
+
+The script stage with the word `report` only reads the adapter the setup installed. Terms:
+
+1. "(NativeLocal, v65): 33 setup steps ran in-game"; "reenter: second range entry completed its in-game setup"; feedback-1 and feedback-2 PASS.
+2. The step is in, in both entries (`logs/feel-sound65-script-1-operation-sounds-wide-report.json` and `...script-2-...`): `installed` true, `active` true, `enabled` true, `loops-too` true, `errors` empty.
+3. It does in the setup what it did as a candidate on the same walk: script 1 has `served-loop` 1 or more and `other-kinds` names no PlayLoopSoundOperation; "world sounds report 1" has `loop-start` with calls 6 or more and played 5 or more (`wide1` without it: 5 and 4; `wide2` with it: 8 and 5).
+4. "kits (all): walked 9 of 9"; both census lines "0 (must be 0: holds)"; the death status has `setup-outcome` on, `dropped` 0, `pending` 0.
+5. The sounds already in the build: "operation-sounds report 1" and "viewer-sounds report 1" with `errors` empty, the viewer's `played` equal to `served` and `silent` 0.
+6. "game still running 30 s after leaving the range" twice; "completed with the game still running"; nothing ENDED; no new crash folder.
+
+**Run `sound65` (05:44 to 05:52): all six terms hold. The step stays; v65's range setup has 33 steps.** From `logs/hands-off-sound65.txt` and the two report files.
+
+1. "(NativeLocal, v65): 33 setup steps ran in-game in 343 ms", the second entry completed, feedback-1 and feedback-2 PASS.
+2. In both entries the adapter the setup installed reports `installed`, `active`, `enabled` and `loops-too` true and no errors.
+3. First entry, the nine-kit walk: `served-loop` 3 (`loops`: "Recon_Reveal", "", "Remnant_Forcefield"), `loop-questions` 185, `other-kinds` empty; "world sounds report 1" has `loop-start` calls 8, played 5 (`wide1` without it: 5 and 4).
+4. "kits (all): walked 9 of 9" with the usual counts; both census lines 0; the death piece on, two deaths through the routine, nothing dropped or pending.
+5. "operation-sounds report 1" and "viewer-sounds report 1" without errors; the swap's sound played (`played` 1, `silent` 0).
+6. "game still running 30 s after leaving the range" twice, "completed with the game still running", no crash folder.
+
+One thing the candidate runs could not show, because the candidate was put in after the gate: as a setup step it is there from the range's first moment, and in both entries it served `S_Door_Wood_Open` for "[BP_Tutorial_Door - <<ASpectreStatefulActor>>]", a sound for everyone, handed on and played ("world sounds report 2": `instant` calls 1, played 1). That is the range's door. Its opening sound is the one refused request that every report of the operation-sounds step has shown since the step exists (`not-local` 1): the door has been opening without its sound all along.
+
+So the player's build has, new with this step: the door's opening sound, and one ability loop more than before (of "Recon_Reveal" and "Remnant_Forcefield" one plays, one is not in the game's loop table; which is which is not yet named). Not heard by a person.
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.
