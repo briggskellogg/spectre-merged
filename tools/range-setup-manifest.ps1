@@ -68,6 +68,11 @@ function Get-RangeSetupSteps([int]$BuildVersion = 0) {
         [void]$more.Add($step)
         if ($step[2] -eq 'mod/restore-local-grenades.js') {
             [void]$more.Add(@('S','0','mod/restore-local-explosion-actors.js',$installed))
+            # Also from v60, directly after it: the Hex Barrier's sections, which the dedicated
+            # server spawned when the barrier was placed; the script spawns them through the
+            # game's own spawn function. What the unattended run with this step showed is
+            # written in FIRST-PRINCIPLES.md.
+            [void]$more.Add(@('S','0','mod/restore-local-barrier-sections.js',$installed))
         }
         # Also from v60: world and ability sounds. The game's script plays them through the
         # vision manager as "server", which in the client does nothing; the script makes those

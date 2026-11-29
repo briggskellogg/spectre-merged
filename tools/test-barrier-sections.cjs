@@ -111,3 +111,10 @@ test('refuses outside the standalone range and answers Aux without a world',()=>
  assert.throws(()=>fixture({netMode:1}).install(),/standalone range/);
  assert.equal(fixture({noWorld:true}).install(),'Aux');
 });
+test('the script the range setup would load is the same code as the candidate, from the first code line on',()=>{
+ const file=path.join(path.resolve(__dirname,'..'),'mod/restore-local-barrier-sections.js');
+ if(!fs.existsSync(file))return;
+ const adapter=fs.readFileSync(file,'utf8'),from=text=>text.slice(text.indexOf('(function(){'));
+ assert.equal(from(adapter),from(source));
+ assert.ok(!/^\/\/ CANDIDATE/m.test(adapter));
+});

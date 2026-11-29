@@ -1532,8 +1532,9 @@ try {
                 try { Say "world sounds resumed: $(Get-GameValue "(global.localWorldSounds?(global.localWorldSounds.resume(),global.localWorldSounds.report()):null)")" } catch { Say "soundson: $_" }
             }
             'soundsreport' {
-                # What the world-sounds and more-sounds adapters counted so far (saved as
-                # feel-<Tag>-world-sounds-<n>.json and feel-<Tag>-more-sounds-<n>.json).
+                # What the world-sounds, more-sounds and barrier-sections adapters counted so far (saved as
+                # feel-<Tag>-world-sounds-<n>.json, feel-<Tag>-more-sounds-<n>.json and
+                # feel-<Tag>-barrier-sections-<n>.json).
                 try {
                     $script:soundReports = [int]$script:soundReports + 1
                     $report = Get-GameValue "(global.localWorldSounds?global.localWorldSounds.report():null)"
@@ -1543,6 +1544,10 @@ try {
                     $moreReport = Get-GameValue "(global.localMoreSounds?global.localMoreSounds.report():null)"
                     if ($moreReport -and $moreReport -ne 'null') { Save "more-sounds-$($script:soundReports)" $moreReport }
                     Say "more sounds report $($script:soundReports): $(if (!$moreReport -or $moreReport -eq 'null') { 'no more-sounds adapter' } elseif ("$moreReport".Length -gt 1400) { "$moreReport".Substring(0, 1400) } else { $moreReport })"
+                    # Then the barrier-sections adapter's report (feel-<Tag>-barrier-sections-<n>.json, same counter).
+                    $barrierReport = Get-GameValue "(global.localBarrierSections?global.localBarrierSections.report():null)"
+                    if ($barrierReport -and $barrierReport -ne 'null') { Save "barrier-sections-$($script:soundReports)" $barrierReport }
+                    Say "barrier sections report $($script:soundReports): $(if (!$barrierReport -or $barrierReport -eq 'null') { 'no barrier-sections adapter' } elseif ("$barrierReport".Length -gt 900) { "$barrierReport".Substring(0, 900) } else { $barrierReport })"
                 } catch { Say "soundsreport: $_" }
             }
             'presentation' {

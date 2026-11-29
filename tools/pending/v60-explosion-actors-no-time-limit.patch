@@ -1,0 +1,11 @@
+--- a/mod/restore-local-explosion-actors.js
++++ b/mod/restore-local-explosion-actors.js
+@@ -92,7 +92,7 @@
+  if(previous&&typeof previous.dispose==='function')previous.dispose();
+  global.localExplosionActors=null;
+  if(typeof AAbilityProjectile==='undefined'||typeof LibSpectre.SpectreSpawnActor!=='function')throw Error('Original projectile class or spawn function unavailable');
+- const SCAN_MS=50,WATCH_LIMIT_MS=30*60*1000;
++ const SCAN_MS=50,WATCH_LIMIT_MS=Infinity;
+  // The three the grenade factory serves (same prefixes as mod/restore-local-grenades.js).
+  const served=['[GAP_AreaControl_Secondary_C_','[GAP_AreaControl_VisionBlocker_C_','[GAP_Soldier_Splinter_C_'];
+  const bindings=new Map();

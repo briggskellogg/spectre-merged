@@ -51,7 +51,7 @@
  if(previous&&typeof previous.dispose==='function')previous.dispose();
  global.localBarrierSections=null;
  if(typeof AMedicShieldActor==='undefined'||typeof LibSpectre.SpectreSpawnActor!=='function')throw Error('Original barrier class or spawn function unavailable');
- const SCAN_MS=100,WATCH_LIMIT_MS=30*60*1000,MAX_SECTIONS=16;
+ const SCAN_MS=100,WATCH_LIMIT_MS=Infinity,MAX_SECTIONS=16;
  let seen=new Set(),timer=null,until=0;
  const state={version:VERSION,controller:pc,active:true,watching:false,
   seen:0,served:0,sections:0,noclass:0,nospawners:0,noinstigator:0,noitem:0,noactor:0,recent:[],errors:[]};

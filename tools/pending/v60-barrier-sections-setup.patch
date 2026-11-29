@@ -1,0 +1,82 @@
+--- a/tools/range-setup-manifest.ps1
++++ b/tools/range-setup-manifest.ps1
+@@ -68,6 +68,11 @@
+         [void]$more.Add($step)
+         if ($step[2] -eq 'mod/restore-local-grenades.js') {
+             [void]$more.Add(@('S','0','mod/restore-local-explosion-actors.js',$installed))
++            # Also from v60, directly after it: the Hex Barrier's sections, which the dedicated
++            # server spawned when the barrier was placed; the script spawns them through the
++            # game's own spawn function. What the unattended run with this step showed is
++            # written in FIRST-PRINCIPLES.md.
++            [void]$more.Add(@('S','0','mod/restore-local-barrier-sections.js',$installed))
+         }
+         # Also from v60: world and ability sounds. The game's script plays them through the
+         # vision manager as "server", which in the client does nothing; the script makes those
+--- a/mod/restore-local-navigation.js
++++ b/mod/restore-local-navigation.js
+@@ -19,6 +19,7 @@
+   if(global.localExplosionActors){global.localExplosionActors.dispose();global.localExplosionActors=null;}
+   if(global.localWorldSounds){global.localWorldSounds.dispose();global.localWorldSounds=null;}
+   if(global.localMoreSounds){global.localMoreSounds.dispose();global.localMoreSounds=null;}
++  if(global.localBarrierSections){global.localBarrierSections.dispose();global.localBarrierSections=null;}
+   if(global.localBuying){global.debug._ShopEconomy.GiveWeaponToPawn=global.localBuying.originalFactory;global.localBuying=null;}
+   if(global.localPuckFactory){LibDuality.SpawnRedeployDiscForPlayer=global.localPuckFactory.original;global.localPuckFactory=null;}
+  };
+--- a/tools/test-range-setup-manifest.ps1
++++ b/tools/test-range-setup-manifest.ps1
+@@ -79,6 +79,8 @@
+ $sounds = 'mod/restore-local-world-sounds.js'
+ # And the more-sounds step, directly after the world-sounds step.
+ $moreSounds = 'mod/restore-local-more-sounds.js'
++# And the barrier-sections step, directly after the explosion-actor step.
++$barrier = 'mod/restore-local-barrier-sections.js'
+ foreach ($version in 59, 60) {
+     $later = Read-Manifest $version
+     $laterSummary = Test-Lines $later
+@@ -86,12 +88,13 @@
+     $at = [array]::IndexOf($targets, $feedback)
+     Require ($at -gt 0 -and $targets[$at - 1] -eq 'mod/restore-local-dummy-lifecycle.js') "v${version}: the damage feedback step must follow the dummy's step."
+     Require ($at -lt [array]::IndexOf($targets, 'mod/restore-local-navigation.js')) "v${version}: the damage feedback step must come before the leave handler's step."
+-    Require ((@($later | Where-Object { ($_ -split "`t")[2] -notin @($feedback, $explosions, $sounds, $moreSounds) }) -join "`n") -ceq ($base -join "`n")) "v${version}: the list differs from the earlier one by more than the steps added for later builds."
++    Require ((@($later | Where-Object { ($_ -split "`t")[2] -notin @($feedback, $explosions, $sounds, $moreSounds, $barrier) }) -join "`n") -ceq ($base -join "`n")) "v${version}: the list differs from the earlier one by more than the steps added for later builds."
+     Require ($later[$at] -ceq ("S`t0`t$feedback`t" + '"installed":true' + "`t" + '"hooked":true')) "v${version}: unexpected damage feedback step: $($later[$at])"
+     $boom = [array]::IndexOf($targets, $explosions)
+     if ($version -lt 60) {
+         Require ([array]::IndexOf($targets, $sounds) -lt 0) "v${version}: this build passed without the world-sounds step and must not get it."
+         Require ([array]::IndexOf($targets, $moreSounds) -lt 0) "v${version}: this build passed without the more-sounds step and must not get it."
++        Require ([array]::IndexOf($targets, $barrier) -lt 0) "v${version}: this build passed without the barrier-sections step and must not get it."
+         Require ($boom -lt 0) "v${version}: this build passed without the explosion-actor step and must not get it."
+         Require ($later.Count -eq $base.Count + 1) "v${version}: unexpected number of steps: $($later.Count)"
+     } else {
+@@ -106,7 +109,11 @@
+         Require ($after -gt 0 -and $targets[$after - 1] -eq $sounds) "v${version}: the more-sounds step must follow the world-sounds step."
+         Require ($after -lt [array]::IndexOf($targets, 'mod/restore-local-navigation.js')) "v${version}: the more-sounds step must come before the leave handler's step."
+         Require ($later[$after] -ceq ("S`t0`t$moreSounds`t" + '"installed":true')) "v${version}: unexpected more-sounds step: $($later[$after])"
+-        Require ($later.Count -eq $base.Count + 4) "v${version}: unexpected number of steps: $($later.Count)"
++        $wall = [array]::IndexOf($targets, $barrier)
++        Require ($wall -gt 0 -and $targets[$wall - 1] -eq $explosions) "v${version}: the barrier-sections step must follow the explosion-actor step."
++        Require ($wall -lt [array]::IndexOf($targets, 'mod/restore-local-navigation.js')) "v${version}: the barrier-sections step must come before the leave handler's step."
++        Require ($later[$wall] -ceq ("S`t0`t$barrier`t" + '"installed":true')) "v${version}: unexpected barrier-sections step: $($later[$wall])"
++        Require ($later.Count -eq $base.Count + 5) "v${version}: unexpected number of steps: $($later.Count)"
+     }
+ }
+ # The leave handler removes what that step installs.
+@@ -115,6 +122,7 @@
+ Require ($navigation.Contains('if(global.localExplosionActors){global.localExplosionActors.dispose();global.localExplosionActors=null;}')) 'The leave handler does not remove the explosion-actor adapter.'
+ Require ($navigation.Contains('if(global.localWorldSounds){global.localWorldSounds.dispose();global.localWorldSounds=null;}')) 'The leave handler does not remove the world-sounds adapter.'
+ Require ($navigation.Contains('if(global.localMoreSounds){global.localMoreSounds.dispose();global.localMoreSounds=null;}')) 'The leave handler does not remove the more-sounds adapter.'
++Require ($navigation.Contains('if(global.localBarrierSections){global.localBarrierSections.dispose();global.localBarrierSections=null;}')) 'The leave handler does not remove the barrier-sections adapter.'
+ # The launcher passes the selected build's version to the list.
+ Require ($launcher.Contains("Write-RangeSetupManifest (Join-Path `$runtime 'range-setup-manifest.txt') ([int]`$selectedBuild.version)")) 'The launcher does not pass the build version to the setup list.'
+ Write-Output "PASS: $summary without a version and for v51 to v58; v59 one step more (damage feedback); from v60 $laterSummary; bridge limits, script presence, returned keys, parity with the step-by-step path, removal on leaving. No game launched."
+--- a/tools/test-range-leave.cjs
++++ b/tools/test-range-leave.cjs
+@@ -15,7 +15,7 @@
+  const adapter=name=>({dispose(){calls.push(name);}});
+  return {context,pc,calls,adapter,run:()=>JSON.parse(vm.runInContext(source,context))};
+ }
+-const disposable=['localInputPreferences','localDummyLifecycle','localScreenEffects','localSwapQueue','localGrenadeFactory','localSponsors','localDamageFeedback','localExplosionActors','localWorldSounds','localMoreSounds'];
++const disposable=['localInputPreferences','localDummyLifecycle','localScreenEffects','localSwapQueue','localGrenadeFactory','localSponsors','localDamageFeedback','localExplosionActors','localWorldSounds','localMoreSounds','localBarrierSections'];
+ 
+ test('leaving removes every adapter the setup installed, the damage feedback one included',()=>{
+  const f=fixture();

@@ -618,6 +618,24 @@ Whether a voice line or a viewer sound is the right one, and whether the speaker
 
 **Run `sounds2` (16:53 to 16:58): the more-sounds step stays.** All seven terms hold: 29 setup steps and the second entry set up; both feedback lines PASS; every function of the three parts wrapped, none missing or unreplaceable, no errors; seven team voice lines asked for and seven handed to the player state's own `ClientPostVOEvent` (all the player's own lines), the sponsor sound set loaded at install and again on a change (two more asks refused while the game's own load was pending, two because it was already loaded), one sound for a viewer played locally with a playing id, and no refusal `failed`; the three kits as before; the world-sounds counters as in `sounds1` (46 of 46); both leaves clean and the game still running at the end. So from 16:58 on November 28 v60's range setup has 29 steps. Not heard by anyone yet: whether the voice lines sound right and whether the speaker should hear their own.
 
+**A fault of mine in the explosion-actor step, and the run that decides the Hex Barrier step** (November 28, about 17:15). The agent that prepared the barrier step pointed out that the barrier adapter stops looking for new barriers 30 minutes after it is installed. The explosion-actor adapter, which has been in v60's setup since yesterday, has the same line (`WATCH_LIMIT_MS=30*60*1000`, written by me as a bound for a test): after 30 minutes in the range it stops serving, so the Swarm Grenade's cloud would stop appearing. Both get no time limit (`Infinity`; `dispose()` ends the looking). The candidates and the barrier's new setup file are changed; for the file the build loads the change is `tools/pending/v60-explosion-actors-no-time-limit.patch`, applied with the barrier patch just before the run.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File toolsun-hands-off-session.ps1 -Tag barrier2 -Stages gate,hitsetup,reload,kitsthree,soundsreport,leave,reenter,gate,hitsetup,soundsreport,leave
+
+Terms (`logs/hands-off-barrier2.txt` unless named); both patches stay only if all hold, otherwise both come out:
+
+1. "30 setup steps ran in-game" for the first entry, and "reenter: second range entry completed its in-game setup".
+2. Both lines "damage feedback from the range setup (feedback-N): PASS".
+3. `logs/feel-barrier2-barrier-sections-1.json`: `served` is at least 1, `sections` is at least 1, `noactor` is 0, `errors` is empty, and in `recent` the entry for the barrier has `registered-after` equal to `made`.
+4. `logs/feel-barrier2-kit-three-Sponsor_Guardian.json`, third slot (Swarm Grenade): an actor of class `BP_ToxinSphere_C` among the new actors and the dummy with less health or armour at the end of the slot than at its start (the explosion-actor step still works without its time limit).
+5. "kits (three): walked 3 of 3" with Soldier 3/3, AreaControl 3/3 and Guardian at least 2/3.
+6. `logs/feel-barrier2-world-sounds-1.json` and `-more-sounds-1.json`: `errors` empty in both.
+7. After the first entry "menu return: launcher reports the main menu ready again" and "game still running 30 s after leaving the range"; the run ends with "completed with the game still running".
+
+**Run `barrier2` (17:02 to 17:07): the Hex Barrier step stays and the time limit is gone.** All seven terms hold: 30 setup steps and the second entry set up; both feedback lines PASS; the barrier adapter served one barrier with four sections of `BP_Medic_ShieldSection_TS_C`, all four registered, no error; the Swarm Grenade made its `BP_ToxinSphere_C` and took the dummy from 77 health and 7 armour to 44 and 0; the three kits as before; no error in either sound adapter; both leaves clean and the game still running at the end. From 17:07 on November 28 v60's range setup has 30 steps. Not tested: what the sections do once they stand (blocking, their health, breaking), and a barrier placed in a session longer than this run.
+
+State at 17:10 for whoever continues: commit `2757b6f` is on GitHub; this run's changes are committed after it. Next, after the five-hour window resets at 18:40: the remaining silent sounds in the order of `tools/pending/presentation/census-sounds1.md` (the trap, the barrier's loop, the Adrena-Link notify, the two cue classes, a native census for weapon and impact sounds), then enemy hits (`tools/pending/presentation/enemy-hits.md`), then the first-aim sight lag.
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.
