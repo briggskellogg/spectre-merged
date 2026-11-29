@@ -1269,6 +1269,29 @@ One thing the candidate runs could not show, because the candidate was put in af
 
 So the player's build has, new with this step: the door's opening sound, and one ability loop more than before (of "Recon_Reveal" and "Remnant_Forcefield" one plays, one is not in the game's loop table; which is which is not yet named). Not heard by a person.
 
+**Run `names1`: the names behind the counts** (written at 05:55 on November 29, before the run). A measurement on the shortcut's build (v65, 33 setup steps), silent. `mod/probe/sound-names.js` sits above the vision manager's two functions for one-shot and looping sounds, lets every call through unchanged and keeps a table of names with what came back; offline its three tests pass.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag names1 -KitPass names -Stages gate,hitsetup,script:mod/probe/sound-names.js:start,kits,script:mod/probe/sound-names.js:stop,soundsreport,overlapcensus,leave
+
+For the measurement to count: "kits (names): walked 9 of 9", "completed with the game still running", the census "0 (must be 0: holds)", and the probe's stop reply (`logs/feel-names1-script-2-sound-names-stop.json`) with `errors` empty. Written down from it: `instant-silent` (the one-shot sounds that brought no playing sound), `loop-silent`, and the `loops` rows. It decides nothing about the build.
+
+**Run `names1` (05:55 to 06:01): the names.** The measurement counts: "kits (names): walked 9 of 9", "completed with the game still running", census 0, the probe's reply without errors (25 kinds of one-shot sound, 7 kinds of loop in the nine-kit walk).
+
+- The one one-shot sound that comes back silent is named "None": an operation asking for a sound that was never set. Nothing is missing there.
+- The loops: `Remnant_Forcefield`, `Momentum_ReflectionPoint`, `Recon_HeartbeatSensorActive` and `Soldier_Adrenaline_Inject` (twice) come back playing. `Recon_Reveal` and `MedicShieldActor` are asked for once each and come back silent, and so does one named "None". So the loop the new setup step added for the player is the Remnant kit's forcefield; the reveal's loop is asked for under a name the game's loop table does not answer, as the Hex Barrier's was found to be earlier; whether that is the original's own gap or a name this build resolves elsewhere is not known.
+
+**State at 06:05 on November 29, and what is open, in order.**
+
+The shortcut opens v65 with a range setup of 33 steps. Since v60 of yesterday evening the player's build has gained: the crash with the second body near the first is gone (v63); the dummy dies visibly by the game's own routine (v65); the range door's opening sound and the Remnant forcefield's loop (the 33rd step). All of it rests on unattended runs with terms written beforehand; none of it has been seen or heard by a person. Back to an earlier build: `tools\start-merged.ps1 -BuildVersion 63` or `60`; the death piece alone off: a file `runtime/death-presentation.txt` with the word `off`.
+
+Open, most useful first:
+1. The player's own verdict on v65: the crash, the dummy's death, the door, aiming (the first-aim lag still needs a recording from their own session).
+2. The trap: its machine runs with the candidate and it arms, with its sound once the 33rd step is there; it cannot trigger. The trigger is a reconstruction from traces and waits for the player's word.
+3. A death's other half: the kill feed entry and the kill count (the server's Die chain; layouts read in `tools/pending/presentation2/death-presentation.md`), and a death direction other than "forward".
+4. The six kits never gone through one by one: in the nine-kit walk Recon, Momentum, Lookout, the eighth kit and Remnant show an effect the probe counts in 0 or 1 of 3 slots. Each needs what Pinnacle, Bloom and Morrgen got.
+5. Smaller: the second body's portrait appearing a second late on load; the first forward run without footsteps; `Recon_Reveal` and `MedicShieldActor` loops; whether ordinary hits should show a crosshair marker and whether the dummy flinched (questions for the player); the note "relayed via Dispatch" at the end of this file, which is not mine and which I have not acted on.
+6. Tooling: the shooting stage loses a shot in a first entry under the bone watch; the launcher should refuse to start while a test runs.
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.
