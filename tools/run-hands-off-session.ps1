@@ -73,7 +73,7 @@ param([string]$Tag = 'auto',
       [string[]]$Stages = @('idle','frames','aim','recoil','reload','move','dummy','leave','reenter'),
       [int]$IdleSeconds = 20, [int]$BuildVersion = 0, [switch]$KeepOpen, [switch]$Visible, [switch]$DirectRange,
       [switch]$Audible, [switch]$Force, [switch]$HoldHandoff, [switch]$AimOriginalFirst,
-      [string]$Kits = '', [string]$KitPass = 'asis', [string]$MasterVolume = '', [string]$MenuStages = '', [string]$LoadStages = '', [switch]$NoNotice)
+      [string]$Kits = '', [string]$KitPass = 'asis', [string]$MasterVolume = '', [string]$MenuStages = '', [string]$LoadStages = '', [switch]$NoNotice, [switch]$Overwrite)
 $ErrorActionPreference = 'Stop'
 # Started with -File, a comma-separated list arrives as one string, not an array.
 $Stages = @($Stages | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -84,6 +84,9 @@ $log = Join-Path $logs "launcher-$Tag.txt"
 $transcript = Join-Path $logs "hands-off-$Tag.txt"
 $gameExe = [IO.Path]::GetFullPath((Join-Path $runtime 'client/LATEST_STOCK/Spectre/Binaries/Win64/SpectreClient-Win64-Shipping.exe'))
 $utf8 = [Text.UTF8Encoding]::new($false)
+# A tag names a run for good: its files are evidence that the record cites. On November 28, 2026 a second run
+# tagged 'hits1' deleted the files of the first. A tag that already has a transcript is refused unless -Overwrite.
+if ((Test-Path -LiteralPath $transcript) -and !$Overwrite -and $Tag -ne 'auto') { throw "A run tagged '$Tag' already exists (logs/hands-off-$Tag.txt). Choose another tag, or pass -Overwrite to replace its files." }
 Remove-Item -LiteralPath $transcript, $log, "$log.err" -ErrorAction SilentlyContinue
 Get-ChildItem -LiteralPath $logs -Filter "blackbox-$Tag-*.bin" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
 Get-ChildItem -LiteralPath $logs -Filter "feel-$Tag-*.json" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
@@ -1659,6 +1662,13 @@ try {
                     $barrierReport = Get-GameValue "(global.localBarrierSections?global.localBarrierSections.report():null)"
                     if ($barrierReport -and $barrierReport -ne 'null') { Save "barrier-sections-$($script:soundReports)" $barrierReport }
                     Say "barrier sections report $($script:soundReports): $(if (!$barrierReport -or $barrierReport -eq 'null') { 'no barrier-sections adapter' } elseif ("$barrierReport".Length -gt 900) { "$barrierReport".Substring(0, 900) } else { $barrierReport })"
+                    # Then the two swap-sound adapters' reports (feel-<Tag>-operation-sounds-<n>.json and
+                    # feel-<Tag>-viewer-sounds-<n>.json, same counter).
+                    foreach ($pair in @(@('operation-sounds', 'localOperationSounds'), @('viewer-sounds', 'localViewerSounds'))) {
+                        $swapReport = Get-GameValue "(global.$($pair[1])?global.$($pair[1]).report():null)"
+                        if ($swapReport -and $swapReport -ne 'null') { Save "$($pair[0])-$($script:soundReports)" $swapReport }
+                        Say "$($pair[0]) report $($script:soundReports): $(if (!$swapReport -or $swapReport -eq 'null') { 'no such adapter' } elseif ("$swapReport".Length -gt 700) { "$swapReport".Substring(0, 700) } else { $swapReport })"
+                    }
                 } catch { Say "soundsreport: $_" }
             }
             'presentation' {

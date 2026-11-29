@@ -40,7 +40,9 @@
  if(typeof GWorld==='undefined')return 'Aux';
  const pc=LocalRangeController,ps=pc.PlayerState,VERSION=1;
  if(LibJavascript.GetNetMode(GWorld)!==0||!String(pc).includes('ShootingRangeController')||global.Merged)throw Error('Original standalone range required');
- const word=String(global.scriptStageWord||'install');
+ // The word is taken once: one left behind by an earlier script stage must not turn a later plain run of this
+ // file (the range setup's) into anything but an install.
+ const word=String(global.scriptStageWord||'install');global.scriptStageWord=undefined;
  const previous=global.localViewerSounds;
  if(word==='report')return JSON.stringify(previous&&previous.report?previous.report():{installed:false});
  if(word==='pause'||word==='resume'){if(previous&&previous.active){previous.enabled=word==='resume';return JSON.stringify({installed:true,enabled:previous.enabled});}return JSON.stringify({installed:false});}
