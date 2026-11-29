@@ -1,0 +1,77 @@
+--- a/tools/range-setup-manifest.ps1
++++ b/tools/range-setup-manifest.ps1
+@@ -94,7 +94,19 @@
+             [void]$more.Add(@('S','0','mod/restore-local-viewer-sounds.js',$installed))
+         }
+     }
+-    return $more.ToArray()
++    if ($BuildVersion -lt 65) { return $more.ToArray() }
++    # From v65, directly after the viewer-sounds step: the same answer for the one-shot and
++    # looping sounds of every other actor's state machine (a placed trap, an ability's loop),
++    # which the dedicated server gave for every actor. What the unattended runs with this
++    # step showed is written in FIRST-PRINCIPLES.md.
++    $all = New-Object System.Collections.ArrayList
++    foreach ($step in $more) {
++        [void]$all.Add($step)
++        if ($step[2] -eq 'mod/restore-local-viewer-sounds.js') {
++            [void]$all.Add(@('S','0','mod/restore-local-all-operation-sounds.js',$installed))
++        }
++    }
++    return $all.ToArray()
+ }
+ 
+ function Write-RangeSetupManifest([string]$Path, [int]$BuildVersion = 0) {
+--- a/mod/restore-local-navigation.js
++++ b/mod/restore-local-navigation.js
+@@ -22,6 +22,7 @@
+   if(global.localBarrierSections){global.localBarrierSections.dispose();global.localBarrierSections=null;}
+   if(global.localOperationSounds){global.localOperationSounds.dispose();global.localOperationSounds=null;}
+   if(global.localViewerSounds){global.localViewerSounds.dispose();global.localViewerSounds=null;}
++  if(global.localOperationSoundsWide){global.localOperationSoundsWide.dispose();global.localOperationSoundsWide=null;}
+   if(global.localBuying){global.debug._ShopEconomy.GiveWeaponToPawn=global.localBuying.originalFactory;global.localBuying=null;}
+   if(global.localPuckFactory){LibDuality.SpawnRedeployDiscForPlayer=global.localPuckFactory.original;global.localPuckFactory=null;}
+  };
+--- a/tools/test-range-setup-manifest.ps1
++++ b/tools/test-range-setup-manifest.ps1
+@@ -84,6 +84,8 @@
+ # And the two swap-sound steps, directly after the more-sounds step.
+ $operationSounds = 'mod/restore-local-operation-sounds.js'
+ $viewerSounds = 'mod/restore-local-viewer-sounds.js'
++# And, from v65 only, the step for every other actor's operation sounds, directly after the viewer-sounds step.
++$allOperationSounds = 'mod/restore-local-all-operation-sounds.js'
+ foreach ($version in 59, 60) {
+     $later = Read-Manifest $version
+     $laterSummary = Test-Lines $later
+@@ -134,6 +136,21 @@
+ Require ($navigation.Contains('if(global.localBarrierSections){global.localBarrierSections.dispose();global.localBarrierSections=null;}')) 'The leave handler does not remove the barrier-sections adapter.'
+ Require ($navigation.Contains('if(global.localOperationSounds){global.localOperationSounds.dispose();global.localOperationSounds=null;}')) 'The leave handler does not remove the operation-sounds adapter.'
+ Require ($navigation.Contains('if(global.localViewerSounds){global.localViewerSounds.dispose();global.localViewerSounds=null;}')) 'The leave handler does not remove the viewer-sounds adapter.'
++Require ($navigation.Contains('if(global.localOperationSoundsWide){global.localOperationSoundsWide.dispose();global.localOperationSoundsWide=null;}')) 'The leave handler does not remove the all-operation-sounds adapter.'
++# v61 to v64 keep the list v60 passed with; v65 has one step more, directly after the viewer-sounds step.
++$sixty = Read-Manifest 60
++foreach ($version in 61, 62, 63, 64) {
++    Require (((Read-Manifest $version) -join "`n") -ceq ($sixty -join "`n")) "The list for v$version differs from the list that build passed with."
++}
++Require (@($sixty | Where-Object { ($_ -split "`t")[2] -eq $allOperationSounds }).Count -eq 0) 'v60 passed without the all-operation-sounds step and must not get it.'
++$sixtyFive = Read-Manifest 65
++$targets65 = @($sixtyFive | ForEach-Object { ($_ -split "`t")[2] })
++$wide = [array]::IndexOf($targets65, $allOperationSounds)
++Require ($wide -gt 0 -and $targets65[$wide - 1] -eq $viewerSounds) 'v65: the all-operation-sounds step must follow the viewer-sounds step.'
++Require ($wide -lt [array]::IndexOf($targets65, 'mod/restore-local-navigation.js')) 'v65: the all-operation-sounds step must come before the leave handler''s step.'
++Require ($sixtyFive[$wide] -ceq ("S`t0`t$allOperationSounds`t" + '"installed":true')) "v65: unexpected all-operation-sounds step: $($sixtyFive[$wide])"
++Require ((@($sixtyFive | Where-Object { ($_ -split "`t")[2] -ne $allOperationSounds }) -join "`n") -ceq ($sixty -join "`n")) 'v65: the list differs from v60''s in more than the one step.'
++Require ($sixtyFive.Count -eq $sixty.Count + 1) "v65: unexpected number of steps: $($sixtyFive.Count)"
+ # The launcher passes the selected build's version to the list.
+ Require ($launcher.Contains("Write-RangeSetupManifest (Join-Path `$runtime 'range-setup-manifest.txt') ([int]`$selectedBuild.version)")) 'The launcher does not pass the build version to the setup list.'
+ Write-Output "PASS: $summary without a version and for v51 to v58; v59 one step more (damage feedback); from v60 $laterSummary; bridge limits, script presence, returned keys, parity with the step-by-step path, removal on leaving. No game launched."
+--- a/tools/test-range-leave.cjs
++++ b/tools/test-range-leave.cjs
+@@ -15,7 +15,7 @@
+  const adapter=name=>({dispose(){calls.push(name);}});
+  return {context,pc,calls,adapter,run:()=>JSON.parse(vm.runInContext(source,context))};
+ }
+-const disposable=['localInputPreferences','localDummyLifecycle','localScreenEffects','localSwapQueue','localGrenadeFactory','localSponsors','localDamageFeedback','localExplosionActors','localWorldSounds','localMoreSounds','localBarrierSections','localOperationSounds','localViewerSounds'];
++const disposable=['localInputPreferences','localDummyLifecycle','localScreenEffects','localSwapQueue','localGrenadeFactory','localSponsors','localDamageFeedback','localExplosionActors','localWorldSounds','localMoreSounds','localBarrierSections','localOperationSounds','localViewerSounds','localOperationSoundsWide'];
+ 
+ test('leaving removes every adapter the setup installed, the damage feedback one included',()=>{
+  const f=fixture();

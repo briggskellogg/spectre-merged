@@ -28,19 +28,21 @@
 // (the engine's, or the range setup's wrapper around it) answers no for an
 // InstantPlaySoundOperation that has a state machine with an owner, the answer
 // given is yes. Every other question keeps the answer from below.
-// Looping sounds, only with the word 'install-loops'. PlayLoopSoundOperation
+// Looping sounds (not with the word 'install-oneshots'). PlayLoopSoundOperation
 // (74655-74720) plays where shouldSimulate() says so: where the operation is on
 // the server, or else where its emitter's remote role is 2 (74699-74707).
 // Measured in run wide1 (November 29, 2026): in a walk of all nine kits three
 // kinds of loop operation asked the question six times in all, got no, and
 // never asked again, which they would have done on every fixed tick had they
-// been playing (74693-74698). With that word the same yes is given to a loop
-// operation that has a state machine with an owner; the operation's own code
-// then starts, follows and stops its loop through LibAudio as it always did.
+// been playing (74693-74698). Run wide2: with the same yes given to a loop
+// operation that has a state machine with an owner, the three start their
+// loops and one more loop plays; the operation's own code starts, follows and
+// stops its loop through LibAudio as it always did.
 //
 // Words (the runner's 'script:' stage sets global.scriptStageWord, taken once):
-// none or 'install' installs for one-shot sounds, 'install-loops' for looping
-// sounds as well; 'report', 'pause', 'resume', 'remove'.
+// none or 'install' installs for one-shot and looping sounds,
+// 'install-oneshots' for one-shot sounds only; 'report', 'pause', 'resume',
+// 'remove'.
 // report(): calls, yes-below (the function below already said yes), served
 // (answered yes here; served-world and served-viewer split it by where the
 // operation sends the sound next), other-object, no-owner, paused, recent (last
@@ -59,8 +61,8 @@
  if(word==='report')return JSON.stringify(previous&&previous.report?previous.report():{installed:false});
  if(word==='pause'||word==='resume'){if(previous&&previous.active){previous.enabled=word==='resume';return JSON.stringify({installed:true,enabled:previous.enabled});}return JSON.stringify({installed:false});}
  if(word==='remove'){if(previous&&typeof previous.dispose==='function')previous.dispose();global.localOperationSoundsWide=null;return JSON.stringify({removed:!!previous});}
- if(word!=='install'&&word!=='install-loops')return JSON.stringify({installed:false,reason:'unknown word'});
- const loopsToo=word==='install-loops';
+ if(word!=='install'&&word!=='install-oneshots')return JSON.stringify({installed:false,reason:'unknown word'});
+ const loopsToo=word!=='install-oneshots';
  if(previous&&previous.active&&previous.controller===pc&&previous.version===VERSION&&previous['loops-too']===loopsToo)return JSON.stringify({installed:true,alreadyInstalled:true});
  if(previous&&typeof previous.dispose==='function')previous.dispose();
  global.localOperationSoundsWide=null;

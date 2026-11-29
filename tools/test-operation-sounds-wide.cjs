@@ -55,7 +55,7 @@ function fixture(options={}){
   setNetMode:v=>{netMode=v;},loseController:()=>{controllerIsOurs=false;}};
 }
 // The range as it is: the setup's step first, then this candidate on top.
-function ranged(options){const f=fixture(options);assert.equal(f.send('',narrow).installed,true);assert.deepEqual(f.send(''),{installed:true,candidate:true,version:1,'own-function':true,'loops-too':false});return f;}
+function ranged(options){const f=fixture(options);assert.equal(f.send('',narrow).installed,true);assert.deepEqual(f.send('install-oneshots'),{installed:true,candidate:true,version:1,'own-function':true,'loops-too':false});return f;}
 // A PlayLoopSoundOperation as the bundle defines it (74655-74720): shouldSimulate and the start of the loop restated.
 function loopOperation(f,owner,name,extra){const started=[];return Object.assign({LoopSoundId:name,bShouldFollowEmitter:true,SoundEmitter:owner,CurrentPlayingId:0,started,
   StateMachine:{OwnerPawn:null,OwnerActor:owner},toString:()=>'['+name+' - PlayLoopSoundOperation <<USpectreStateOperation>>]',
@@ -114,7 +114,7 @@ test('without this candidate the trap\'s operation plays nothing (the fault as m
 });
 test('pause, resume, a second install and an unknown word',()=>{
  const f=ranged();
- assert.deepEqual(f.send('install'),{installed:true,alreadyInstalled:true});
+ assert.deepEqual(f.send('install-oneshots'),{installed:true,alreadyInstalled:true});
  assert.deepEqual(f.send('pause'),{installed:true,enabled:false});
  assert.equal(f.library.Object_IsServer(f.operation(f.trap)),false);
  assert.deepEqual(f.send('resume'),{installed:true,enabled:true});
@@ -153,9 +153,9 @@ test('the text keeps to the rules for names in script sent to the engine',()=>{
  const labels=Array.from(code.matchAll(/'([A-Za-z][A-Za-z-]*)'\s*[:\]]|\b([A-Za-z]+):/g)).map(m=>m[1]||m[2]).filter(k=>/[A-Z]/.test(k));
  assert.deepEqual(Array.from(new Set(labels)).sort(),['alreadyInstalled']);
 });
-test('looping sounds are answered only with the word for them, once counted per operation however often it asks',()=>{
+test('looping sounds are answered by a plain install and not by the one-shot word, once counted per operation however often it asks',()=>{
  const body=f=>Object.assign(f.trap,{GetRemoteRole:()=>1});
- // Without the word: the loop asks, gets no, does not start (the fault as measured in run wide1).
+ // With the one-shot word: the loop asks, gets no, does not start (the fault as measured in run wide1).
  let f=ranged();let loop=loopOperation(f,body(f),'RevealingLoop');
  loop.internal_playSound();
  assert.deepEqual([loop.started.length,loop.CurrentPlayingId],[0,0]);
@@ -163,7 +163,8 @@ test('looping sounds are answered only with the word for them, once counted per 
  assert.deepEqual([report['served-loop'],report['loop-questions'],report['other-object'],report['loops-too']],[0,0,1,false]);
  // With it: the same operation starts its loop, and its questions on later fixed ticks do not count it again.
  f=fixture({capture:true});f.send('',narrow);
- assert.deepEqual(f.send('install-loops'),{installed:true,candidate:true,version:1,'own-function':true,'loops-too':true});
+ assert.deepEqual(f.send(''),{installed:true,candidate:true,version:1,'own-function':true,'loops-too':true});
+ assert.deepEqual(f.send('install'),{installed:true,alreadyInstalled:true});
  loop=loopOperation(f,body(f),'RevealingLoop');
  loop.internal_playSound();
  assert.deepEqual(loop.started,['RevealingLoop']);
@@ -179,7 +180,14 @@ test('looping sounds are answered only with the word for them, once counted per 
  f.send('pause');assert.equal(f.library.Object_IsServer(loopOperation(f,body(f),'LoopingAudio')),false);f.send('resume');
  report=f.send('report');
  assert.deepEqual([report.served,report['no-owner'],report.paused,report['served-loop']],[1,1,1,2]);
- // The plain word after the loops word is a new install without loops.
- assert.deepEqual(f.send('install'),{installed:true,candidate:true,version:1,'own-function':true,'loops-too':false});
+ // The one-shot word after a plain install is a new install without loops.
+ assert.deepEqual(f.send('install-oneshots'),{installed:true,candidate:true,version:1,'own-function':true,'loops-too':false});
  assert.equal(f.library.Object_IsServer(loopOperation(f,body(f),'LoopingAudio')),false);
+});
+test('the range setup\'s file is this candidate\'s code from the first code line on',()=>{
+ const setupFile=path.join(root,'mod/restore-local-all-operation-sounds.js');
+ assert.ok(fs.existsSync(setupFile),'mod/restore-local-all-operation-sounds.js');
+ const step=fs.readFileSync(setupFile,'utf8');
+ assert.equal(step.slice(step.indexOf('(function(){')),wide.slice(wide.indexOf('(function(){')));
+ assert.ok(!/^\/\/ CANDIDATE/m.test(step));
 });
