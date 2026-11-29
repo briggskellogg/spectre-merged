@@ -28,17 +28,27 @@
 // (the engine's, or the range setup's wrapper around it) answers no for an
 // InstantPlaySoundOperation that has a state machine with an owner, the answer
 // given is yes. Every other question keeps the answer from below.
-// Not done here: PlayLoopSoundOperation (74699-74707), which asks the same
-// question on a different path; this file only counts who else asks.
+// Looping sounds, only with the word 'install-loops'. PlayLoopSoundOperation
+// (74655-74720) plays where shouldSimulate() says so: where the operation is on
+// the server, or else where its emitter's remote role is 2 (74699-74707).
+// Measured in run wide1 (November 29, 2026): in a walk of all nine kits three
+// kinds of loop operation asked the question six times in all, got no, and
+// never asked again, which they would have done on every fixed tick had they
+// been playing (74693-74698). With that word the same yes is given to a loop
+// operation that has a state machine with an owner; the operation's own code
+// then starts, follows and stops its loop through LibAudio as it always did.
 //
 // Words (the runner's 'script:' stage sets global.scriptStageWord, taken once):
-// none or 'install' installs; 'report', 'pause', 'resume', 'remove'.
+// none or 'install' installs for one-shot sounds, 'install-loops' for looping
+// sounds as well; 'report', 'pause', 'resume', 'remove'.
 // report(): calls, yes-below (the function below already said yes), served
 // (answered yes here; served-world and served-viewer split it by where the
 // operation sends the sound next), other-object, no-owner, paused, recent (last
 // eight: the sound's name, local-only or not, the owner as the engine prints
 // it), sounds (up to 24 distinct names served), other-kinds (up to eight
-// distinct other askers), errors. Hyphenated labels on
+// distinct other askers), served-loop (loop operations answered yes, each
+// counted once), loop-questions (all such answers: a playing loop asks on every
+// fixed tick), loops (up to 24 distinct loop names), errors. Hyphenated labels on
 // purpose: the engine rewrites reflected names in script text.
 (function(){
  if(typeof GWorld==='undefined')return 'Aux';
@@ -49,20 +59,25 @@
  if(word==='report')return JSON.stringify(previous&&previous.report?previous.report():{installed:false});
  if(word==='pause'||word==='resume'){if(previous&&previous.active){previous.enabled=word==='resume';return JSON.stringify({installed:true,enabled:previous.enabled});}return JSON.stringify({installed:false});}
  if(word==='remove'){if(previous&&typeof previous.dispose==='function')previous.dispose();global.localOperationSoundsWide=null;return JSON.stringify({removed:!!previous});}
- if(word!=='install')return JSON.stringify({installed:false,reason:'unknown word'});
- if(previous&&previous.active&&previous.controller===pc&&previous.version===VERSION)return JSON.stringify({installed:true,alreadyInstalled:true});
+ if(word!=='install'&&word!=='install-loops')return JSON.stringify({installed:false,reason:'unknown word'});
+ const loopsToo=word==='install-loops';
+ if(previous&&previous.active&&previous.controller===pc&&previous.version===VERSION&&previous['loops-too']===loopsToo)return JSON.stringify({installed:true,alreadyInstalled:true});
  if(previous&&typeof previous.dispose==='function')previous.dispose();
  global.localOperationSoundsWide=null;
  const holder=UJavascriptLibrary,NAME='Object_IsServer';
  // The function in place now: the engine's own, or the range setup's wrapper around it.
  const below=holder[NAME];
  if(typeof below!=='function')throw Error('Original server test unavailable');
- const state={version:VERSION,controller:pc,active:true,enabled:true,
+ const state={version:VERSION,controller:pc,active:true,enabled:true,'loops-too':loopsToo,'served-loop':0,'loop-questions':0,loops:[],
   calls:0,'yes-below':0,served:0,'served-world':0,'served-viewer':0,'other-object':0,'no-owner':0,paused:0,recent:[],'other-kinds':[],sounds:[],errors:[]};
  const fail=e=>{if(state.errors.length<20)state.errors.push(String(e).slice(0,160));};
  const live=()=>state.active&&LibGameplay.GetPlayerController(GWorld,0)===pc&&LibJavascript.GetNetMode(GWorld)===0&&pc.PlayerState===ps;
  // An InstantPlaySoundOperation, told by what the class itself carries (73630-73697): its play function and its fields.
  const isInstantSound=o=>!!o&&typeof o==='object'&&typeof o.internal_playSound==='function'&&typeof o.playSound==='function'&&('bIsLocalOnly' in o)&&('PlayType' in o)&&('AkAudioEvent' in o);
+ // A PlayLoopSoundOperation, told the same way (74655-74720).
+ const isLoopSound=o=>!!o&&typeof o==='object'&&typeof o.internal_playSound==='function'&&typeof o.shouldSimulate==='function'&&('LoopSoundId' in o)&&('bShouldFollowEmitter' in o);
+ // Loop operations already answered yes: a playing loop asks again on every fixed tick.
+ const known=typeof WeakSet==='function'?new WeakSet():new Set();
  const ownerOf=o=>{const machine=o.StateMachine;if(!machine)return null;return machine.OwnerPawn||machine.OwnerActor||null;};
  const soundName=o=>{try{return String(LibJavascript.GetName(o.AkAudioEvent)).slice(0,60);}catch(e){return 'unnamed';}};
  // How the engine prints an object, without the instance number, so that kinds can be told apart.
@@ -74,6 +89,18 @@
    if(answer===true){state['yes-below']++;return answer;}
    if(!live())return answer;
    if(!isInstantSound(object)){
+    if(loopsToo&&isLoopSound(object)){
+     if(!state.enabled){state.paused++;return answer;}
+     if(!ownerOf(object)){state['no-owner']++;return answer;}
+     state['loop-questions']++;
+     if(!known.has(object)){
+      known.add(object);state['served-loop']++;
+      const loopName=String(object.LoopSoundId).slice(0,60);
+      if(state.loops.length<24&&state.loops.indexOf(loopName)<0)state.loops.push(loopName);
+      if(global.soundCapture)try{global.soundCapture.mark('wide loop '+loopName);}catch(e){}
+     }
+     return true;
+    }
     state['other-object']++;
     if(object&&state['other-kinds'].length<8){const kind=kindOf(object);if(state['other-kinds'].indexOf(kind)<0)state['other-kinds'].push(kind);}
     return answer;
@@ -103,8 +130,8 @@
  }
  state.report=function(){
   const r={installed:true};
-  for(const k of ['active','enabled','calls','yes-below','served','served-world','served-viewer','other-object','no-owner','paused'])r[k]=state[k];
-  r.recent=state.recent.slice();r.sounds=state.sounds.slice();r['other-kinds']=state['other-kinds'].slice();r.errors=state.errors.slice(-6);
+  for(const k of ['active','enabled','loops-too','calls','yes-below','served','served-world','served-viewer','served-loop','loop-questions','other-object','no-owner','paused'])r[k]=state[k];
+  r.recent=state.recent.slice();r.sounds=state.sounds.slice();r.loops=state.loops.slice();r['other-kinds']=state['other-kinds'].slice();r.errors=state.errors.slice(-6);
   return r;
  };
  state.pause=function(){state.enabled=false;return true;};
@@ -120,5 +147,5 @@
   }catch(e){fail(e);}
  };
  global.localOperationSoundsWide=state;
- return JSON.stringify({installed:true,candidate:true,version:VERSION,'own-function':own});
+ return JSON.stringify({installed:true,candidate:true,version:VERSION,'own-function':own,'loops-too':loopsToo});
 })();

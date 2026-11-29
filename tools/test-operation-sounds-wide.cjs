@@ -55,7 +55,13 @@ function fixture(options={}){
   setNetMode:v=>{netMode=v;},loseController:()=>{controllerIsOurs=false;}};
 }
 // The range as it is: the setup's step first, then this candidate on top.
-function ranged(options){const f=fixture(options);assert.equal(f.send('',narrow).installed,true);assert.deepEqual(f.send(''),{installed:true,candidate:true,version:1,'own-function':true});return f;}
+function ranged(options){const f=fixture(options);assert.equal(f.send('',narrow).installed,true);assert.deepEqual(f.send(''),{installed:true,candidate:true,version:1,'own-function':true,'loops-too':false});return f;}
+// A PlayLoopSoundOperation as the bundle defines it (74655-74720): shouldSimulate and the start of the loop restated.
+function loopOperation(f,owner,name,extra){const started=[];return Object.assign({LoopSoundId:name,bShouldFollowEmitter:true,SoundEmitter:owner,CurrentPlayingId:0,started,
+  StateMachine:{OwnerPawn:null,OwnerActor:owner},toString:()=>'['+name+' - PlayLoopSoundOperation <<USpectreStateOperation>>]',
+  shouldSimulate(){if(!this.SoundEmitter)return false;if(f.context.LibJavascript.Object_IsServer(this))return true;return this.SoundEmitter.GetRemoteRole()===2;},
+  internal_playSound(){if(this.SoundEmitter&&this.shouldSimulate()){this.CurrentPlayingId=7;started.push(this.LoopSoundId);}},
+  onFixedTick(){return !!(this.bShouldFollowEmitter&&this.CurrentPlayingId&&this.shouldSimulate());}},extra||{});}
 
 test('an operation of an actor that is not one of the player\'s bodies is answered yes here, and counted with its sound and owner',()=>{
  const f=ranged({capture:true});
@@ -146,4 +152,34 @@ test('the text keeps to the rules for names in script sent to the engine',()=>{
  // Result labels are lower-case or hyphenated, except the key the precedents share.
  const labels=Array.from(code.matchAll(/'([A-Za-z][A-Za-z-]*)'\s*[:\]]|\b([A-Za-z]+):/g)).map(m=>m[1]||m[2]).filter(k=>/[A-Z]/.test(k));
  assert.deepEqual(Array.from(new Set(labels)).sort(),['alreadyInstalled']);
+});
+test('looping sounds are answered only with the word for them, once counted per operation however often it asks',()=>{
+ const body=f=>Object.assign(f.trap,{GetRemoteRole:()=>1});
+ // Without the word: the loop asks, gets no, does not start (the fault as measured in run wide1).
+ let f=ranged();let loop=loopOperation(f,body(f),'RevealingLoop');
+ loop.internal_playSound();
+ assert.deepEqual([loop.started.length,loop.CurrentPlayingId],[0,0]);
+ let report=f.send('report');
+ assert.deepEqual([report['served-loop'],report['loop-questions'],report['other-object'],report['loops-too']],[0,0,1,false]);
+ // With it: the same operation starts its loop, and its questions on later fixed ticks do not count it again.
+ f=fixture({capture:true});f.send('',narrow);
+ assert.deepEqual(f.send('install-loops'),{installed:true,candidate:true,version:1,'own-function':true,'loops-too':true});
+ loop=loopOperation(f,body(f),'RevealingLoop');
+ loop.internal_playSound();
+ assert.deepEqual(loop.started,['RevealingLoop']);
+ for(let i=0;i<50;i++)assert.equal(loop.onFixedTick(),true);
+ const second=loopOperation(f,body(f),'ChargingUpAudio');second.internal_playSound();
+ report=f.send('report');
+ assert.deepEqual([report['served-loop'],report['loop-questions'],report.loops,report['other-object'],report.served],[2,52,['RevealingLoop','ChargingUpAudio'],0,0]);
+ assert.deepEqual(f.marks,['wide loop RevealingLoop','wide loop ChargingUpAudio']);
+ // One-shot sounds are still served with this word, a loop without an owner is not, and pause holds for loops too.
+ assert.equal(f.library.Object_IsServer(f.operation(f.trap)),true);
+ const orphan=loopOperation(f,body(f),'LoopingAudio',{StateMachine:{OwnerPawn:null,OwnerActor:null}});
+ assert.equal(f.library.Object_IsServer(orphan),false);
+ f.send('pause');assert.equal(f.library.Object_IsServer(loopOperation(f,body(f),'LoopingAudio')),false);f.send('resume');
+ report=f.send('report');
+ assert.deepEqual([report.served,report['no-owner'],report.paused,report['served-loop']],[1,1,1,2]);
+ // The plain word after the loops word is a new install without loops.
+ assert.deepEqual(f.send('install'),{installed:true,candidate:true,version:1,'own-function':true,'loops-too':false});
+ assert.equal(f.library.Object_IsServer(loopOperation(f,body(f),'LoopingAudio')),false);
 });

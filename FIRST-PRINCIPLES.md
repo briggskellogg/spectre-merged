@@ -1073,6 +1073,28 @@ If one fails, `latest-build.json` gets v60's record back at once and the report 
 - v61 and v62 remain staged and must not be started. The fallback route (the dispatcher inside the bridge's own copy) was not needed.
 - Two candidates of tonight are NOT in the build: the trap's state machine (it arms; it cannot trigger; the trigger would be a reconstruction and waits for the player's word) and the wider answer for one-shot sounds (served the trap's activation sound; what else it turns on in six kits is unread).
 
+**Run `wide1`: which one-shot sounds the wider answer turns on in all nine kits** (written at 02:05 on November 29, before the run). A measurement on v63, silent (no recording is needed: the candidate names what it serves). Both candidates of tonight are on for the one range entry and are removed at its end.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag wide1 -KitPass wide -Stages gate,hitsetup,script:mod/candidate/trap-state-machine.js:install,script:mod/candidate/operation-sounds-wide.js:install,kits,script:mod/candidate/operation-sounds-wide.js:report,script:mod/candidate/trap-state-machine.js:report,soundsreport,overlapcensus,script:mod/candidate/operation-sounds-wide.js:remove,script:mod/candidate/trap-state-machine.js:remove,leave
+
+For the measurement to count: "kits (wide): walked 9 of 9" and "completed with the game still running"; the wide report (`logs/feel-wide1-script-3-operation-sounds-wide-report.json`) has `errors` empty; "world sounds report 1" has `instant` with `silent` 0 and `played` equal to `calls`; the census has `image-table-range-world` 0 with `range-configured` 1. What is then written down: `served`, `served-world`, `served-viewer`, `sounds`, `recent` and `other-kinds` from the wide report, and the viewer-sounds line. It decides nothing about the build.
+
+**Run `wide1` (02:05 to 02:11): the walk and the census are as required, one condition is not, and the list it was run for is short.** "kits (wide): walked 9 of 9: Soldier 3/3, Guardian 2/3, AreaControl 3/3, AugmentedReality 3/3, Recon 1/3, Momentum 0/3, Lookout 0/3, Kit8 1/3, Remnant 1/3", "completed with the game still running", census `image-table-range-world` 0. The wide report has no errors. The condition that does not hold: "world sounds report 1" has `instant` calls 78, played 77, silent 1, where I required silent 0. One one-shot sound of the nine kits was handed on and came back without a playing sound; which one, the report does not say (it counts and does not name). It is not the trap's: three kits with the trap's sound gave 47 of 47 in `trap3`. Open.
+
+What the run was for:
+- In all nine kits the wider answer served exactly one sound, the trap's `S_Trap_PlaceonGround`. Two other one-shot sounds were asked for by state operations, `S_Recon_Reveal_Activate` and `S_Lookout_Secondary_MineLandOnGround`, and both belong to the player's own bodies, so the step in the build already serves them. So today the wider answer matters only together with the trap's candidate.
+- Looping sounds are the larger find. Three kinds of loop operation asked the same question, six times in all, and got no: "ChargingUpAudio", "RevealingLoop" and "LoopingAudio" (`other-kinds`). A loop operation plays where it is on the server or where its emitter's remote role is 2 (bundle 74699 to 74707), and one that plays asks again on every fixed tick (74693 to 74698). Six questions for three operations means none of them ever played. Other loops do play in this walk ("loop-start" calls 5, played 4, silent 1; "loop-update" 3,888 calls): those are started by other code, not by these operations.
+
+**Looping sounds of state operations: the candidate's second word, and run `wide2`** (written at 02:16, before the run). `mod/candidate/operation-sounds-wide.js` with the word `install-loops` gives the same yes to a loop operation that has a state machine with an owner; the operation's own code then starts, follows and stops its loop as it always did. Offline 10 tests pass and ten deliberate breaks are each caught. The run is `wide1` again with that word, silent, on v63, with the committed runner copied out (an agent is editing the working copy for bridge v64):
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.head.ps1 -Tag wide2 -KitPass loops -Stages gate,hitsetup,script:mod/candidate/trap-state-machine.js:install,script:mod/candidate/operation-sounds-wide.js:install-loops,kits,script:mod/candidate/operation-sounds-wide.js:report,soundsreport,overlapcensus,script:mod/candidate/operation-sounds-wide.js:remove,script:mod/candidate/trap-state-machine.js:remove,leave
+
+1. "kits (loops): walked 9 of 9"; "completed with the game still running"; the census has `image-table-range-world` 0 with `range-configured` 1.
+2. The wide report (`logs/feel-wide2-script-3-operation-sounds-wide-report.json`): `loops-too` true, `errors` empty, `served-loop` 1 or more, and `other-kinds` names no PlayLoopSoundOperation.
+3. The loops are then started: in "world sounds report 1", `loop-start` has calls 6 or more and played 5 or more (`wide1`, the same walk without the word: 5 and 4).
+
+Written down, not deciding: `loops`, `loop-questions` (a loop that follows its emitter asks on every fixed tick while it plays), the `loop-stop` and silent counts, and the `instant` counts again.
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.
