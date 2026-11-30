@@ -45,10 +45,10 @@
   }
   if(old&&old.active)return say({word,started:false,'already-armed':true});
   global.deathPictures=undefined;
-  const VERSION=1,POLL_MS=16,LIMIT_MS=60000,SCAN_MS=200,OFFSETS=[100,300,500,650,800,1000,1300],MAX_ERRORS=16;
+  const VERSION=1,POLL_MS=16,LIMIT_MS=60000,SCAN_MS=200,OFFSETS=[100,300,500,650,800,1000,1300],MAX_ERRORS=16,MAX_TICK_ERRORS=10;
   const pawnclass=typeof ASpectrePlayerPawn!=='undefined'?ASpectrePlayerPawn:AActor;
   const began=Date.now(),at=()=>Date.now()-began;
-  const st={version:VERSION,active:true,why:'',ended:null,'kill-ms':null,'kill-dummy':null,pictures:[],failed:0,errors:[],polls:0};
+  const st={version:VERSION,active:true,why:'',ended:null,'kill-ms':null,'kill-dummy':null,pictures:[],failed:0,errors:[],polls:0,'tick-errors':0};
   const fail=(label,e)=>{if(st.errors.length<MAX_ERRORS)st.errors.push(at()+' '+label+': '+text(e).slice(0,140));};
   const field=(label,f)=>{try{const v=f();return v===true?1:v===false?0:(v===undefined||v===null?'none':v);}catch(e){fail(label,e);return 'error: '+text(e).slice(0,60);}};
   const known=[];let lastScan=-1e9,victim=null,next=0,timer=null;
@@ -89,7 +89,17 @@
     }
     while(next<OFFSETS.length&&now-st['kill-ms']>=OFFSETS[next]){shoot(OFFSETS[next]);next++;}
     if(next>=OFFSETS.length)st.dispose('pictures taken');
-   }catch(e){fail('tick',e);}
+   }catch(e){
+    // A throw before the limit test (the range check above) would otherwise skip the
+    // 60 s limit and keep the timer forever (tools/pending/death/facts-probe.md, second
+    // reading): the limit and a run of failed ticks end it here, as in death-facts.js.
+    fail('tick',e);
+    try{
+     st['tick-errors']++;
+     if(st.active&&at()>=LIMIT_MS)st.dispose('time cap');
+     else if(st.active&&st['tick-errors']>=MAX_TICK_ERRORS)st.dispose('the range check failed');
+    }catch(x){if(timer!==null){clearInterval(timer);timer=null;}}
+   }
   };
   st.dispose=function(why){
    if(!st.active)return {already:true,why:st.why};
@@ -98,7 +108,7 @@
    return {why:st.why};
   };
   st.record=function(){return {version:VERSION,active:st.active,why:st.why,at:at(),ended:st.ended,'poll-ms':POLL_MS,'limit-ms':LIMIT_MS,offsets:OFFSETS.slice(),
-   'kill-ms':st['kill-ms'],'kill-dummy':st['kill-dummy'],'dummies-seen':known.length,polls:st.polls,pictures:st.pictures.slice(),failed:st.failed,errors:st.errors.slice()};};
+   'kill-ms':st['kill-ms'],'kill-dummy':st['kill-dummy'],'dummies-seen':known.length,polls:st.polls,'tick-errors':st['tick-errors'],pictures:st.pictures.slice(),failed:st.failed,errors:st.errors.slice()};};
   global.deathPictures=st;
   tick();
   if(st.active&&timer===null)timer=setInterval(()=>{try{tick();}catch(e){fail('tick',e);}},POLL_MS);

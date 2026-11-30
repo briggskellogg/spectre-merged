@@ -19,11 +19,11 @@ function fixture(opt={}){
  const mesh=guard('mesh',{GetAnimInstance:()=>anim,IsAnySimulatingPhysics:()=>w.physics});
  const dummy=guard('dummy',{toString:()=>'[BP_Spectre_Bot_ShootingRange_Dummy_C_1 - <<ASpectrePlayerPawn>>]',Mesh:mesh,AvatarState:guard('avatar',{getHealth:()=>w.hp})});
  const pc={toString:()=>'[BP_ShootingRangeController_C_1 - <<APlayerController>>]'};
- const scene={other:false};
+ const scene={other:false,throws:false};
  const ctx={
   LocalRangeController:pc,
   LibJavascript:{GetNetMode:()=>0},
-  LibGameplay:{GetPlayerController:()=>scene.other?{}:pc,GetAllActorsOfClass:()=>({OutActors:[dummy]})},
+  LibGameplay:{GetPlayerController:()=>{if(scene.throws)throw new Error('no controller');return scene.other?{}:pc;},GetAllActorsOfClass:()=>({OutActors:[dummy]})},
   LibSystem:{GetFrameCount:()=>Math.floor(clock/4)},
   UKismetSystemLibrary:{ExecuteConsoleCommand:(world,command,who)=>{if(w.failCommand)throw new Error('no viewport');commands.push([clock,command,who===pc]);}},
   ASpectrePlayerPawn:function(){},
@@ -93,4 +93,24 @@ test('no kill: the probe ends at 60 s without a picture; the range left ends it;
  const h=fixture();h.send('start');h.advance(100);
  const s=h.send('stop');assert.equal(s.removed,true);assert.equal(h.ctx.deathPictures,undefined);assert.equal(h.timers.size,0);
  assert.equal(h.send('start').started,true,'a new start after stop');
+});
+
+test('fault (facts-probe.md, second reading): a range check that throws on every tick ends the probe after 10 failed ticks, before and after the kill',()=>{
+ // Before the fix the throw skipped the 60 s limit, so the 16 ms timer ran for ever.
+ const f=fixture();f.send('start');f.scene.throws=true;f.advance(70000);
+ const r=f.send('state').record;
+ assert.equal(r.why,'the range check failed');assert.equal(r.active,false);assert.equal(f.timers.size,0,'no timer left');
+ assert.equal(r['tick-errors'],10);assert.equal(f.commands.length,0);
+ // After the kill (the 1 ms timer): the same end, with the pictures taken so far kept.
+ const g=fixture();g.send('start');g.advance(500);g.w.hp=0;g.advance(350);g.scene.throws=true;g.advance(5000);
+ const s=g.send('state').record;
+ assert.equal(s.why,'the range check failed');assert.equal(g.timers.size,0);assert.equal(s.pictures.length,2,'100 and 300 ms taken before the throws');
+});
+
+test('fault, the limit: failed ticks below 10 do not keep the probe past 60 s',()=>{
+ const f=fixture();f.send('start');
+ for(let i=0;i<9;i++){f.scene.throws=true;f.advance(16);f.scene.throws=false;f.advance(6000);}
+ f.advance(10000);
+ const r=f.send('state').record;
+ assert.equal(f.timers.size,0);assert.equal(r.active,false);assert.match(r.why,/no kill in the time|time cap/);assert.equal(r['tick-errors'],9);
 });
