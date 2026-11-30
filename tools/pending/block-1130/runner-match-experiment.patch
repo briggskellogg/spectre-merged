@@ -1,0 +1,158 @@
+diff --git a/tools/run-hands-off-session.ps1 b/tools/run-hands-off-session.ps1
+index a522217..a71a33a 100644
+--- a/tools/run-hands-off-session.ps1
++++ b/tools/run-hands-off-session.ps1
+@@ -84,14 +84,30 @@
+ # 'baseline' then 'client' (v56 or later) record the same aim and movement inputs under the
+ # frame pacing the range starts with and with the fixed-tick frame limiter switched off.
+ # 'pace' needs build v54 or later (frame trace and timer period commands).
++# -MatchExperiment (block-1130, tools/pending/block-1130/matchload.md): a session that never asks for Practice and
++# sends no bridge range command (no rangebatch, deathstatus, overlapcensus, leave): at the main menu, after
++# -MenuStages, it sends mod/probe/match-load.js 'facts' and then the travel word -MatchTravel (default 'travel'; the
++# probe calls the menu controller's own travel function), waits for the new world by sending the probe's 'state'
++# every 5 s (at most -MatchLoadSeconds, default 180), sends 'watch', then mod/probe/screen-shot.js with the word
++# -MatchPictures (default 'series-6-25000-match'; empty for none), waits -MatchWatchSeconds (default 150), and
++# saves 'collect-<n>' pages, 'stop' and a last 'state' as feel-<Tag>-script-<n>-match-load-<word>.json. -Stages
++# and -LoadStages are not used; -DirectRange is refused. The session then ends as every session does: the runner
++# closes the test game (the bridge cannot travel back from a match map: it finds its world only by the range's name).
++# While the watch runs, a quiet 'state' every 10 s ends the wait early if the watch's world has gone (match-watch-gone).
++# At the end it also names any file that is new in Saved\Config\WindowsClient or Saved\SaveGames (not removed).
+ param([string]$Tag = 'auto',
+       [string[]]$Stages = @('idle','frames','aim','recoil','reload','move','dummy','leave','reenter'),
+       [int]$IdleSeconds = 20, [int]$BuildVersion = 0, [switch]$KeepOpen, [switch]$Visible, [switch]$DirectRange,
+       [switch]$Audible, [switch]$Force, [switch]$HoldHandoff, [switch]$AimOriginalFirst,
+-      [string]$Kits = '', [string]$KitPass = 'asis', [string]$MasterVolume = '', [string]$MenuStages = '', [string]$LoadStages = '', [switch]$NoNotice, [switch]$Overwrite)
++      [string]$Kits = '', [string]$KitPass = 'asis', [string]$MasterVolume = '', [string]$MenuStages = '', [string]$LoadStages = '', [switch]$NoNotice, [switch]$Overwrite,
++      [switch]$MatchExperiment, [string]$MatchTravel = 'travel', [int]$MatchLoadSeconds = 180, [int]$MatchWatchSeconds = 150, [string]$MatchPictures = 'series-6-25000-match')
+ $ErrorActionPreference = 'Stop'
+ # Started with -File, a comma-separated list arrives as one string, not an array.
+ $Stages = @($Stages | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
++if ($MatchExperiment -and $DirectRange) { throw '-MatchExperiment never asks for the range: -DirectRange is refused with it.' }
++if ($MatchExperiment -and $MatchTravel -notmatch '^travel(-guess|-[A-Za-z]+_P)?$') { throw "-MatchTravel '$MatchTravel' is not a travel word of mod/probe/match-load.js." }
++if ($MatchExperiment -and $MatchPictures -notmatch '^[A-Za-z0-9._-]*$') { throw "-MatchPictures '$MatchPictures' refused." }
++if ($MatchExperiment) { $Stages = @(); $LoadStages = '' }
+ $root = Split-Path $PSScriptRoot -Parent
+ $runtime = Join-Path $root 'runtime'
+ $logs = Join-Path $root 'logs'
+@@ -139,6 +155,11 @@ foreach ($folder in 'Spectre\Saved\Config\WindowsClient', 'Spectre\Saved\SaveGam
+         foreach ($file in Get-ChildItem -LiteralPath $path -File) { if ($file.Length -lt 4MB) { $saved[$file.FullName] = [IO.File]::ReadAllBytes($file.FullName) } }
+     }
+ }
++# -MatchExperiment only (second reading, block-1130): the copy above puts back files that changed, but a file a match map
++# writes anew in these two folders would not be named at all. Their names now, to compare at the end (reported, never removed).
++function Get-SavedFolderFiles { foreach ($folder in 'Spectre\Saved\Config\WindowsClient', 'Spectre\Saved\SaveGames') { $path = Join-Path $env:LOCALAPPDATA $folder; if (Test-Path -LiteralPath $path) { foreach ($file in Get-ChildItem -LiteralPath $path -File) { $file.FullName } } } }
++$savedNamesBefore = @()
++if ($MatchExperiment) { $savedNamesBefore = @(Get-SavedFolderFiles) }
+ Say "session $Tag starting: build $(if ($BuildVersion) { "v$BuildVersion" } else { 'latest' }), stages $($Stages -join ', '); $($saved.Count) saved settings files copied"
+ Say ('in front: {0}; last keyboard or mouse use {1:0} s ago' -f [SpectreMerged.Desktop]::ForegroundProcess(), [SpectreMerged.Desktop]::IdleSeconds())
+ $script:notice = $null
+@@ -1353,6 +1374,79 @@ function Start-Practice([int]$ExpectedLoads) {
+     } catch { Say "practice fallback failed: $_"; return $false }
+     return (Wait-LogCount 'Loading the local practice range' $ExpectedLoads 20)
+ }
++function Invoke-MatchWord([string]$Word, [int]$Timeout = 30, [switch]$Keep) {
++    # One word of mod/probe/match-load.js with the same globals the 'script:' stage sets. -Keep saves the reply as
++    # feel-<Tag>-script-<n>-match-load-<word>.json and prints it; without it (the 'state' polls) nothing is saved.
++    $codes = ($logs.Replace('\', '/').ToCharArray() | ForEach-Object { [int]$_ }) -join ','
++    $text = "if(typeof GWorld!=='undefined'){global.scriptStageWord='$Word';global.scriptStageTag='$captureTag';global.scriptStageLogs=String.fromCharCode($codes);}`n" + (Get-Content -LiteralPath (Join-Path $root 'mod/probe/match-load.js') -Raw)
++    $reply = $null
++    try { $reply = Invoke-GameScript $text $Timeout } catch { if ($Keep) { Say "match: '$Word' gave no reply: $_" }; return $null }
++    if ($Keep) {
++        $script:scriptStages = [int]$script:scriptStages + 1
++        if ($reply) { Save ('script-{0}-match-load-{1}' -f $script:scriptStages, $Word) $reply; Say "match: '$Word' answered: $(if ("$reply".Length -gt 1400) { "$reply".Substring(0, 1400) } else { $reply })" }
++        else { Say "match: '$Word' gave no reply" }
++    }
++    return $reply
++}
++function Invoke-MatchExperiment {
++    # -MatchExperiment (see the header). Only scripts are sent; no bridge command, no Practice request.
++    Say "match experiment: travel word '$MatchTravel', load wait at most $MatchLoadSeconds s, watch $MatchWatchSeconds s, pictures '$MatchPictures'; -Stages and -LoadStages are not used"
++    Snapshot-Recorder 'match-facts'
++    $null = Invoke-MatchWord 'facts' 30 -Keep
++    Snapshot-Recorder 'match-travel'
++    $travel = Invoke-MatchWord $MatchTravel 30 -Keep
++    if ("$travel" -notmatch '"travel-asked":true') { Say 'match: no travel was made (the reply above says why); the session ends here'; return }
++    $travelAt = [datetime]::UtcNow
++    # While the level loads a script cannot be answered: those tries time out quietly (as the -LoadStages tries do).
++    $ready = $null; $menuAgain = 0; $tries = 0; $last = ''
++    $deadline = $travelAt.AddSeconds($MatchLoadSeconds)
++    do {
++        Start-Sleep -Seconds 5
++        if (!(Test-GameAlive)) { Say ('match: THE GAME ENDED while the match map was loading ({0:0} s after the travel)' -f ([datetime]::UtcNow - $travelAt).TotalSeconds); return }
++        $tries++
++        $state = Invoke-MatchWord 'state' 6
++        if ($state -and $state -ne $last) { $last = $state; Say ('match: state {0:0} s after the travel: {1}' -f ([datetime]::UtcNow - $travelAt).TotalSeconds, $(if ("$state".Length -gt 600) { "$state".Substring(0, 600) } else { $state })) }
++        if ("$state" -match '"ready":1') { $ready = $state; break }
++        # A fresh realm on the main menu that knows of no travel: the travel failed and the menu came back.
++        if ("$state" -match '"not-ready":"still the main menu"' -and "$state" -match '"knows-travel":0') { $menuAgain++; if ($menuAgain -ge 2) { Say 'match: the main menu came back in a fresh script realm: the travel did not reach the map'; return } }
++    } while ([datetime]::UtcNow -lt $deadline)
++    if (!$ready) { Say "match: the new world never answered ready ($tries tries in $MatchLoadSeconds s)"; return }
++    Save 'match-ready' $ready
++    Say ('match: the new world answered ready {0:0} s after the travel, on try {1}' -f ([datetime]::UtcNow - $travelAt).TotalSeconds, $tries)
++    Set-Silence 'match map'
++    Snapshot-Recorder 'match-watch'
++    $watch = Invoke-MatchWord 'watch' 30 -Keep
++    if ("$watch" -notmatch '"started":true') { Say 'match: the watch did not start' }
++    if ($MatchPictures) { try { Invoke-ScriptStage "script:mod/probe/screen-shot.js:$MatchPictures" } catch { Say "match pictures: $_" } }
++    $watchFrom = [datetime]::UtcNow
++    # Second reading: the watch's rows live only in this world's script realm. If the game's own code leaves the map
++    # during the watch (an aborted match returning to the menu, for instance), the rows are gone with the realm and only
++    # the moment can still be written down. So a quiet 'state' every 10th second while the watch runs: an answer without
++    # an active watch is saved as match-watch-gone, printed, and ends the wait (the pages are then asked at once).
++    $looks = 0
++    while (([datetime]::UtcNow - $watchFrom).TotalSeconds -lt $MatchWatchSeconds) {
++        if (!(Test-GameAlive)) { Say ('match: THE GAME ENDED {0:0} s after the watch began' -f ([datetime]::UtcNow - $watchFrom).TotalSeconds); return }
++        Start-Sleep -Seconds 1
++        $looks++
++        if ("$watch" -match '"started":true' -and $looks % 10 -eq 0) {
++            $look = Invoke-MatchWord 'state' 6
++            if ($look -and "$look" -notmatch '"watch":\{"active":true') {
++                Save 'match-watch-gone' $look
++                Say ('match: the watch is no longer running {0:0} s after it began; the world answers: {1}' -f ([datetime]::UtcNow - $watchFrom).TotalSeconds, $(if ("$look".Length -gt 600) { "$look".Substring(0, 600) } else { $look }))
++                break
++            }
++        }
++    }
++    Snapshot-Recorder 'match-collect'
++    for ($page = 0; $page -lt 12; $page++) {
++        $collected = Invoke-MatchWord "collect-$page" 30 -Keep
++        if (!$collected -or "$collected" -match '"done":true' -or "$collected" -match '"error"') { break }
++    }
++    $null = Invoke-MatchWord 'stop' 30 -Keep
++    $null = Invoke-MatchWord 'state' 10 -Keep
++    if ($MatchPictures) { try { Invoke-ScriptStage 'script:mod/probe/screen-shot.js:state' } catch { Say "match pictures: $_" } }
++    Say ("match: game " + $(if (Test-GameAlive) { 'still running at the end of the match experiment' } else { 'ENDED during the match experiment' }))
++}
+ $outcome = 'incomplete'
+ try {
+     Wait-Log 'Project mod loaded \(RangeBridge\)' 240
+@@ -1376,6 +1470,8 @@ try {
+         if ($menuStage -like 'script:*') { Say "menu stage: $menuStage"; try { Invoke-ScriptStage $menuStage } catch { Say "menu stage: $_" } }
+         else { Say "menu stage '$menuStage' skipped: only script: stages run at the menu" }
+     }
++    # Everything from the Practice request to the last range stage is skipped by a match experiment (not re-indented).
++    if ($MatchExperiment) { Invoke-MatchExperiment } else {
+     if (!$DirectRange) {
+         Start-Sleep -Seconds 3
+         if (!(Start-Practice 1)) { throw 'Practice could not be started.' }
+@@ -1979,6 +2075,7 @@ try {
+             }
+         }
+     }
++    }
+     Snapshot-Recorder 'end'
+     Save-GameConsole 'end'
+     $outcome = if (Test-GameAlive) { 'completed with the game still running' } else { 'completed; the game had already ended' }
+@@ -2021,6 +2118,12 @@ try {
+         }
+     }
+     Say $(if ($changed.Count) { "saved settings changed by this run and restored: $($changed -join ', ')" } else { 'saved settings unchanged' })
++    if ($MatchExperiment) {
++        try {
++            $newFiles = @(Get-SavedFolderFiles | Where-Object { $savedNamesBefore -notcontains $_ } | ForEach-Object { Split-Path $_ -Leaf })
++            Say $(if ($newFiles.Count) { "saved settings: NEW FILES written by this run, left in place for the owner to decide: $($newFiles -join ', ')" } else { 'saved settings: no new file in Saved\Config\WindowsClient or Saved\SaveGames' })
++        } catch { Say "saved settings: new files not checked: $_" }
++    }
+     try { if ($script:notice -and !$script:notice.HasExited) { Stop-Process -Id $script:notice.Id -Force } } catch { }
+     Say 'runner finished'
+ }
