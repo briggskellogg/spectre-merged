@@ -1361,6 +1361,17 @@ First step, started at 17:30 and file-only: one reader per kit, each checked by 
 
 So one mechanism serves seven items and the trap: start an actor's own machine in its first state once its begin-play has run, as sibling classes whose server lines survive do it. That is being built now as one candidate driven by a table, each entry with its evidence and label; entries whose first state is only inferred sit behind a word of their own. A second builder's work, later: the bridge's projectile display for the other projectile classes (a bridge build), and the two single cases. Nothing is in the player's build yet.
 
+**The kits' state machines: one candidate for eight actor classes, built and gone through (18:10 to 18:50); nothing has run in the game.** `mod/candidate/actor-state-machines.js` with `tools/pending/kits/actor-state-machines.md` (the table, the evidence per entry, the "## Review") and the watch `mod/probe/actor-machine-watch.js`. The engine is the trap candidate's, generalised: an actor of a listed class gets its own machine started once, in its first state, after its own begin-play. The entries and their labels, each re-read by the second reader:
+
+- Umbra's Glare Burst drone: DIRECT. The class's own start line (bundle 30426) sits in the else of a test for "client", which is never taken here because this game is client and server at once.
+- Ghostlink's Dead Zone field, Vector Dynamics' Nano Sphere, Ryker's thrown Wave Scan dagger and Arc Sentry, the eighth kit's Pathmaker dome and Patches robot: SIBLING-IDIOM (the first state is the one no transition leads into, and siblings start theirs the same way in their begin-play). The robot's entry does nothing today: nothing in the client spawns the robot.
+- Ryker's planted Wave Scan device: INFERRED and behind a word of its own, because once started it spawns three waves that are never launched and never end, each with a looping sound.
+- The Arc Sentry's detection (its overlap handler bound to the scan component): INFERRED and behind the same kind of word; with it a spot would repeat on every sweep, because whatever ended a spot on the server is not in the client.
+
+Left out, with the reasons in the notes: Monark's Siphon Wave, Ryker's Hull Mine (a binding on a machine that already runs: another mechanism), the robot's spawn, the waves after the device fires, the sphere's latch and drain, the dome's end. Offline: 62 tests pass (the trap's 20 among them), and the candidate was broken in more than twenty ways, each caught.
+
+The proving runs are five, one per kit with an entry, each a session of two range entries: the walk of that one kit without the candidate, then with it (plain word `install`: the DIRECT and SIBLING-IDIOM entries only), with the machine watch, the sound-name table and a recording at volume 0.15. Their command lines and terms were written by the second reader before any run and are committed with this paragraph as `tools/pending/kits/proving-runs.json` (tags `asmar1`, `asmrecon1`, `asmmom1`, `asmlook1`, `asmkit81`). They wait for the player's word, because together they need the game closed for about forty minutes.
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.
