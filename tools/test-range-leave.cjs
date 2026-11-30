@@ -15,7 +15,7 @@ function fixture(){
  const adapter=name=>({dispose(){calls.push(name);}});
  return {context,pc,calls,adapter,run:()=>JSON.parse(vm.runInContext(source,context))};
 }
-const disposable=['localInputPreferences','localDummyLifecycle','localScreenEffects','localSwapQueue','localGrenadeFactory','localSponsors','localDamageFeedback','localExplosionActors','localWorldSounds','localMoreSounds','localBarrierSections','localOperationSounds','localViewerSounds','localOperationSoundsWide','localKillFeed'];
+const disposable=['localInputPreferences','localDummyLifecycle','localScreenEffects','localSwapQueue','localGrenadeFactory','localSponsors','localDamageFeedback','localExplosionActors','localWorldSounds','localMoreSounds','localBarrierSections','localOperationSounds','localViewerSounds','localOperationSoundsWide','localKillFeed','localActorMachines'];
 
 test('leaving removes every adapter the setup installed, the damage feedback one included',()=>{
  const f=fixture();

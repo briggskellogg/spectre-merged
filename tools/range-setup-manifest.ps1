@@ -101,6 +101,15 @@ function Get-RangeSetupSteps([int]$BuildVersion = 0) {
     # step showed is written in FIRST-PRINCIPLES.md.
     $all = New-Object System.Collections.ArrayList
     foreach ($step in $more) {
+        # Also from v65, directly before the step that installs the leave handler, which
+        # takes it out again: the state machines of placed and spawned kit actors that the
+        # dedicated server started (the Dead Zone field, the Nano Sphere, the Pathmaker
+        # dome), started in their first state by the machine's own start once the actor's
+        # own begin-play has run. It needs nothing but the range: no other step's adapter.
+        # What the unattended runs with this step showed is written in FIRST-PRINCIPLES.md.
+        if ($step[2] -eq 'mod/restore-local-navigation.js') {
+            [void]$all.Add(@('S','0','mod/restore-local-actor-state-machines.js',$installed))
+        }
         [void]$all.Add($step)
         if ($step[2] -eq 'mod/restore-local-viewer-sounds.js') {
             [void]$all.Add(@('S','0','mod/restore-local-all-operation-sounds.js',$installed))
