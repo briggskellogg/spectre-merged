@@ -3,38 +3,43 @@
 // dummy pawn is Role 3, and a Role-3 mesh shows neither (MEASURED: flinch1, deathfacts1,
 // deathpics1); at Role 1, the Role a client's copy had, both are shown (MEASURED: flinch2,
 // deathshow1, deathshow2), but a body still at Role 1 is not removed by the range (MEASURED:
-// lingering-dead 1). This step gives every range dummy Role 1 from the moment it is seen and
-// gives a dead one its Role back when its ragdoll starts, before the range removes it; and for
-// each hit the damage feedback adapter reports on a living dummy it broadcasts that dummy's own
-// point-damage delegate, so the Blueprint's own bound event plays the flinch. Stand-ins: the
-// Role value (1), the moments (a look every 200 ms for new dummies, every 50 ms for the ragdoll
-// start), the flinch sender and four of its arguments (mod/candidate/enemy-presentation.js's
-// header names them).
+// lingering-dead 1). With no word, as the range setup sends it, this step keeps a dummy at Role 3
+// until its first hit (or its death call), gives it Role 1 then, and gives the dead body its Role
+// back when its ragdoll starts, before the range removes it; and for each hit the damage feedback
+// adapter reports on a living dummy it broadcasts that dummy's own point-damage delegate, so the
+// Blueprint's own bound event plays the flinch. That arrangement held for the first dummy and for
+// the dummy the range spawned after it in run enemy3 (tools/pending/block-1130c/run-enemy3.md);
+// Role 1 from a dummy's spawn froze the respawned dummy (enemy2) and is kept for tests only, under
+// its own word. Stand-ins: the Role value (1), the moments (a look every 200 ms for dummies, every
+// 50 ms for the ragdoll start), the flinch sender and four of its arguments
+// (mod/candidate/enemy-presentation.js's header names them).
 // Prepared as a step of the range setup from build v65 on (tools/range-setup-manifest.ps1),
 // directly after the kill-feed step: it wraps the dummy lifecycle adapter's death call
 // (global.localDummyLifecycle, an earlier step) and chains after the kill feed's consumer on the
 // damage feedback adapter's hook (global.localDamageFeedback.onAnnounce, the two steps before
-// it), so that the kill feed keeps getting every hit first, as in the runs flinch1 and flinch2.
-// The range's leave handler takes it out again (mod/restore-local-navigation.js,
-// global.localEnemyPresentation). NOT APPLIED: the step list does not name this file until
-// tools/pending/v65-enemy-presentation-setup.patch is applied. What has been measured with it
-// belongs in FIRST-PRINCIPLES.md, not here, so this file does not change while a build that
-// loads it is in use. The code is the same as in mod/candidate/enemy-presentation.js from the
-// first code line on, which tools/test-enemy-presentation.cjs and
-// tools/test-range-setup-manifest.ps1 check; tools/pending/death/enemy-presentation.md gives
-// the evidence.
-//
-// In the setup no word is set, which is the plain word 'install': Role 1 from the moment a dummy
-// is seen. It returns {"installed":true,...}. The candidate's other words (install-at-hit,
-// report, remove) are in its header; a script stage that sends the candidate with 'report'
-// reads this step's install (global.localEnemyPresentation).
+// it), so that the kill feed keeps getting every hit first, as in the runs flinch1, flinch2 and
+// enemy3. Its setup line's success text is "ran":true, which every reply of this file begins
+// with: a missing adapter or an error of its own gives installed false and a reason, and the
+// setup goes on without it. The range's leave handler takes it out again
+// (mod/restore-local-navigation.js, global.localEnemyPresentation). NOT APPLIED: the step list
+// does not name this file until tools/pending/v65-enemy-presentation-setup.patch is applied. What
+// has been measured with it belongs in FIRST-PRINCIPLES.md, not here, so this file does not
+// change while a build that loads it is in use. The code is the same as in
+// mod/candidate/enemy-presentation.js from the first code line on, which
+// tools/test-enemy-presentation.cjs and tools/test-range-setup-manifest.ps1 check;
+// tools/pending/death/enemy-presentation.md gives the evidence.
 (function(){
  if(typeof GWorld==='undefined')return 'Aux';
+ const say=v=>{
+  try{return JSON.stringify(Object.assign({ran:true},v));}
+  catch(e){try{return JSON.stringify({ran:true,installed:!!v&&v.installed===true,error:'reply not serializable'});}catch(x){return '{"ran":true,"error":"reply not serializable"}';}}
+ };
+ const text=e=>{try{return String(e).slice(0,160);}catch(x){return 'error without readable text';}};
+ let partial=null;
+ try{
  const word=String(global.scriptStageWord||'install');
  global.scriptStageWord='';
- const version=1;
- const say=v=>{try{return JSON.stringify(v);}catch(e){return '{"error":"reply not serializable"}';}};
- const text=e=>{try{return String(e).slice(0,160);}catch(x){return 'error without readable text';}};
+ const version=2;
  const existing=global.localEnemyPresentation;
  if(word==='report'){
   try{return say(existing&&typeof existing.report==='function'?existing.report():{installed:false});}
@@ -47,7 +52,7 @@
   global.localEnemyPresentation=null;
   return say(out);
  }
- const modes={'install':'from-start','install-at-hit':'at-hit'};
+ const modes={'install':'at-hit','install-at-hit':'at-hit','install-from-spawn':'from-start'};
  if(!Object.prototype.hasOwnProperty.call(modes,word))return say({installed:false,reason:'unknown word '+word});
  const mode=modes[word];
  const refuse=reason=>say({installed:false,mode,reason});
@@ -371,6 +376,7 @@
   if(global.localEnemyPresentation===state)global.localEnemyPresentation=null;
   return out;
  };
+ partial=state;
 
  try{life.onDamage=wrapper;}catch(e){return refuse('the death call cannot be wrapped: '+text(e));}
  if(life.onDamage!==wrapper)return refuse('the death call did not take the wrapper');
@@ -384,4 +390,12 @@
  return say({installed:true,version,mode,'death-call-attached':life.onDamage===wrapper,attached:feed.onAnnounce===consumer,chained:!!earlier,
   acting:state.acting,halted:state.halted,'halt-reason':state['halt-reason'],writes:state.writes,changed,dummies:Array.from(seen.keys()).length,
   'adapter-version':life.version,'feedback-version':feed.version,errors:state.errors,replaced});
+ }catch(e){
+  // Anything attached before the error is taken off again; the setup goes on without the arrangement.
+  let undone=null;
+  try{global.scriptStageWord='';}catch(x){}
+  try{if(partial&&typeof partial.dispose==='function')undone=partial.dispose('the step threw');}catch(x){undone={error:text(x)};}
+  try{if(partial&&global.localEnemyPresentation===partial)global.localEnemyPresentation=null;}catch(x){}
+  return say({installed:false,reason:'the step threw: '+text(e),undone});
+ }
 })();

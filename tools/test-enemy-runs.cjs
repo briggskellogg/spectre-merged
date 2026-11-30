@@ -78,3 +78,58 @@ test('enemysetup1 (a) writes down that a respawned dummy at Role 1 is not shot i
  assert.ok(/in neither run is a dummy shot that got Role 1 after its own spawn/.test(t));
  assert.ok(t.includes('NEEDS THE PATCH')===false&&r.terms[0].startsWith('NEEDS THE PATCH'));
 });
+
+// Block 1201: the proving run of the adopted default through the setup (tools/pending/block-1201/enemysetup2-run.json).
+const SETUP2=path.join(ROOT,'tools/pending/block-1201/enemysetup2-run.json');
+test('enemysetup2: the step installs by itself; two entries, each with hitsetup then the dummy stage; the watch from before the second entry\'s first shot',{skip:!fs.existsSync(SETUP2)&&'no file'},()=>{
+ const runs=JSON.parse(fs.readFileSync(SETUP2,'utf8'));
+ assert.deepEqual(runs.map(r=>r.kit),['enemysetup2']);
+ const r=runs[0];
+ assert.deepEqual(Object.keys(r),['kit','command','terms']);
+ assert.ok(r.command.startsWith(PREFIX+' -Tag enemysetup2 -Stages '));
+ for(const ch of '%"&>|^<')assert.ok(!r.command.includes(ch),ch);
+ const st=stagesOf(r);
+ assert.equal(st.filter(s=>s==='reenter').length,1);
+ const cut=st.indexOf('reenter');
+ for(const part of [st.slice(0,cut),st.slice(cut)]){
+  assert.equal(part.filter(s=>s==='hitsetup').length,1);assert.equal(part.filter(s=>s==='dummy').length,1);
+  assert.ok(part.indexOf('dummy')>part.indexOf('hitsetup'),'the dummy stage after hitsetup');
+  assert.equal(part[part.length-1],'leave');
+  const report=part.indexOf('script:mod/candidate/enemy-presentation.js:report');
+  assert.ok(report>part.indexOf('dummy'),'the step read after both kills');
+  assert.ok(part.indexOf('script:mod/candidate/kill-feed.js:report')>part.indexOf('dummy'));
+ }
+ // No script stage installs or removes the arrangement: the step does it.
+ assert.deepEqual(st.filter(s=>s.includes('enemy-presentation')).map(s=>s.split(':')[2]),['report','report']);
+ const watch=st.indexOf('script:mod/probe/hit-reaction-watch.js:start:6'),facts=st.indexOf('script:mod/probe/death-facts.js:start');
+ assert.ok(watch>cut&&facts>cut&&watch<st.lastIndexOf('hitsetup')&&facts<st.lastIndexOf('hitsetup'),'both watches in the second entry, before its first shot');
+ assert.ok(st.slice(0,cut).every(s=>!s.includes('mod/probe/')),'nothing watched in the first entry');
+ const sent=st.filter(s=>s.startsWith('script:')).map(s=>{const p=s.split(':');return path.basename(p[1],'.js')+' '+(p[2]||'');});
+ const listed=r.terms[0].match(/Script stages, saved as [^:]+: (.*?)\. Death status/)[1].split('; ').map(x=>x.replace(/^\d+ /,''));
+ assert.deepEqual(listed,sent);
+ assert.ok(r.terms[0].startsWith('NEEDS THE PATCH'));
+ const t=start=>r.terms.find(x=>x.startsWith(start));
+ assert.ok(t('S0 ').includes('36 setup steps ran in-game')&&t('S0 ').includes('(DECIDING)'));
+ assert.ok(t('S1 ').includes("mode 'at-hit'")&&t('S1 ').includes('{"ran":true,')&&t('S1 ').includes('version 2'));
+ assert.ok(t('K ').includes('kills-seen 2, feed-calls 2')&&t('K ').includes('do not decide'));
+ assert.ok(t('Y2 ').includes('between 1,400 and 1,700 ms after the second kill'));
+ assert.ok(t('MEANING. ').includes('git -c core.autocrlf=false apply -R tools/pending/v65-enemy-presentation-setup.patch'));
+ for(const id of ['S0 ','S1 ','K ','C ','Y1 ','Y2 ','E1 ','F ','X '])assert.ok(t(id),id);
+});
+
+// Second reading of block 1201: the .cmd the lead starts must send exactly the entry's command for its own tag, keep
+// CRLF line ends (cmd.exe's goto over LF-only lines is unreliable), and stop before a launch while the setup patch is
+// not applied (a run without the patch says nothing about the step: S0).
+const SETUP2CMD=path.join(ROOT,'tools/pending/block-1201/run-enemysetup2.cmd');
+test('enemysetup2: the .cmd sends the entry\'s command for its tag and stops while the patch is not applied',{skip:!(fs.existsSync(SETUP2)&&fs.existsSync(SETUP2CMD))&&'no file'},()=>{
+ const r=JSON.parse(fs.readFileSync(SETUP2,'utf8'))[0];
+ const text=fs.readFileSync(SETUP2CMD,'latin1');
+ assert.ok(!/[^\r]\n/.test(text)&&text.endsWith('\r\n'),'CRLF line ends');
+ const lines=text.split('\r\n');
+ const run=lines.filter(l=>l.startsWith('powershell '));
+ assert.equal(run.length,1);
+ assert.equal(run[0],r.command+' > logs\\runner-enemysetup2.out 2> logs\\runner-enemysetup2.err');
+ const guard=lines.findIndex(l=>l.startsWith('findstr /c:"mod/restore-local-enemy-presentation.js" tools\\range-setup-manifest.ps1 > nul || (')&&l.endsWith('& goto done)'));
+ assert.ok(guard>0&&guard<lines.indexOf(run[0]),'the patch check before the launch');
+ assert.ok(lines.indexOf(':done')>lines.indexOf(run[0]));
+});

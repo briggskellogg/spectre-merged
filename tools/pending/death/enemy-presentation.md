@@ -218,3 +218,35 @@ Checked in a scratch worktree (`git -c core.autocrlf=false worktree add --detach
   2. D3 allowed four 16 ms rows between physics on and Role 3; a 50 ms look plus a late frame plus the next sample can take six. Now seven rows (about 110 ms) and before +1,400.
   3. enemysetup1 (a) kept the step without the limit that no dummy given Role 1 after its own spawn is shot in either run. Written beside (a) now.
 - Open, added: neither run shoots a respawned dummy under the arrangement (its draw froze at Role 1 in deathshow2); a run with a second kill in one entry is needed before the step is trusted for the player's second kill. Not fixed: on 'the range is no longer live' the look stops without putting Roles back (the leave handler's dispose does it).
+
+## Adoption (block 1201, 2026-11-30, file-only)
+
+The owner said "Yes, adopt it". Nothing was launched; the patch is regenerated, not applied.
+
+- **Default changed** (`mod/candidate/enemy-presentation.js`, and the step file `mod/restore-local-enemy-presentation.js` with the same code from `(function(){` on). No word and `install` now mean `at-hit`: a dummy keeps role 3 until its first hit or its death call. `install-at-hit` names the same arrangement. The from-spawn arrangement is reachable for tests only, under `install-from-spawn` (mode label `from-start`, as before). The report's `version` is now 2, so that a run can tell the new file from the old one.
+  - MEASURED basis: enemy3 held every term for the first dummy and the respawned one. enemy2 showed the respawned dummy freezing under from-spawn.
+- **The step cannot fail the range setup.**
+  - READ, `tools/LocalRangeBridge.cpp` `lifeRunStep`: the setup judges a script step by `strstr` of its success texts in the reply. A reply over the 8 KB buffer keeps only a prefix. A failed step stops the setup with the player's input held (`tools/start-merged.ps1` line 203).
+  - Every reply of the file now begins with `"ran":true`. That covers every word, every refusal, the not-serializable fallback and an error of its own. The manifest line's success text is `"ran":true` (`T 'ran'`), not `"installed":true`.
+  - `installed` and `reason` still say what happened. A missing or other-version lifecycle adapter, a missing feedback adapter or consumer hook, a missing dummy class, a refused wrapper or hook, an unreadable word, or an error after the hooks were set each give installed false with a reason. Anything already attached is disposed. Nothing throws.
+  - Tests cover each case, including the reply prefix.
+- **Tests.**
+  - `tools/test-enemy-presentation.cjs`: 22 of 22. New checks cover the defaults, all three words, a dummy spawned after the install keeping role 3 through its draw until its first hit, the never-fail cases and the step file. 14 new breaks of the changed parts, 36 in all, are each caught.
+  - `tools/test-enemy-runs.cjs`: 6 of 6, with one check of the new run file.
+- **Patch** (`tools/pending/v65-enemy-presentation-setup.patch`, regenerated against the working tree at ff76d97). It touches the same four files as before. The only changes are the manifest line's success text and the manifest test's checks: the line, the `at-hit` default and the reply prefix.
+  - In a scratch worktree it applies. The manifest test says PASS. v60 to v64 have 32 steps and v65 has 36, with this step at index 28 directly after the kill feed.
+  - `node --test` passes 106 of 106 for range-leave, enemy-presentation, kill-feed, dummy-flinch and actor-state-machines. The worktree was given a copy of the runtime script bundle that the last test reads.
+  - The working tree stays unpatched: `apply --check` passes and `apply -R --check` fails.
+- **Kill feed under the candidate.**
+  - READ, enemy3 script 10: kills-seen 2, feed-calls 2, both rows sent true and heard 1. heard 1 means the HUD's own OnKillEvent fired during the ShowKillEvent call. enemy1 script 10 shows one kill and one call, sent true and heard 1.
+  - The kill feed's `attached false, chained false` is expected. The candidate's consumer sits on top of the hook and calls the kill feed's first; the candidate reports attached true and chained true.
+  - Not shown: that the entry is drawn on screen.
+  - The proving run reads the same fields in scripts 2 and 11.
+- **Proving run** `enemysetup2`: `tools/pending/block-1201/enemysetup2-run.json`, started by `tools/pending/block-1201/run-enemysetup2.cmd`. It needs the patch applied first.
+  - Limits found while composing it (READ): `logs/range-setup-result.txt` is rewritten at every setup, so only the second entry's step reply is kept and the first entry's state comes from its report. The `dummy` stage's recordings keep fixed names, so the second entry overwrites the first's.
+- **Open.**
+  - Not second-read: this session had no reviewer agents.
+  - Everything about the step in the player's path is unmeasured until `enemysetup2`.
+  - The first entry's flinch and death are not watched.
+  - Whether the kill feed entry is drawn on screen is not read.
+  - The open items listed above still stand: idle drift, the removal call, the double death call, and the flinch stand-ins.

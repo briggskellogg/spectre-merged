@@ -27,13 +27,20 @@
 // So this file gives a range dummy Role 1 while its animation is to be shown and gives it its Role
 // back once its death animation is over, before the spawner's Delay ends:
 //  - Role 1 (STAND-IN, named: the value a client's copy had; RemoteRole is not changed):
-//      'install'         every range dummy as soon as it is seen (a look every 200 ms, and at the
-//                        death call or a hit if the look has not seen it yet): the arrangement the
-//                        runs flinch2 and deathshow2 measured. MEASURED cost: a fresh dummy's
-//                        weapon-draw pose did not move at Role 1 (deathshow2, observation 3).
-//      'install-at-hit'  only a dummy that is hit: just before its flinch is sent, or right after
+//      'install', 'install-at-hit' (the default; no word means 'install')
+//                        only a dummy that is hit: just before its flinch is sent, or right after
 //                        the lifecycle adapter's death call (deathshow1's order); a fresh dummy keeps
-//                        Role 3 through its weapon draw (deathshow1's dummy 1 moved).
+//                        Role 3 through its weapon draw. MEASURED in run enemy3 (block 1130c,
+//                        tools/pending/block-1130c/run-enemy3.md): flinch on every non-killing hit
+//                        and the death animation on the first dummy and on the one the range spawned
+//                        after it, whose weapon draw moved for 54 samples; each body removed and the
+//                        next dummy about 1.5 s after each kill.
+//      'install-from-spawn'  for tests only: every range dummy as soon as it is seen (a look every
+//                        200 ms, and at the death call or a hit if the look has not seen it yet): the
+//                        arrangement the runs flinch2, deathshow2, enemy1 and enemy2 measured. MEASURED
+//                        cost: a dummy given Role 1 about 140 ms after its own spawn froze (its draw
+//                        stopped after 10 samples, its flinch montages started and no bone moved:
+//                        enemy2; deathshow2, observation 3).
 //  - Role 3 back (the value read before the write, not a number of this file's own): when the dead
 //    body's mesh simulates physics, the game's own ragdoll start at the death montage's end
 //    (MEASURED one 16 ms row after the montage's last in deathfacts1, deathshow1, deathshow2; a
@@ -45,7 +52,7 @@
 // chained after any consumer already on the damage feedback's consumer hook (the kill feed's step).
 //
 // Words (global.scriptStageWord, taken once; none means install, as in the range setup):
-//   install, install-at-hit   as above
+//   install, install-at-hit, install-from-spawn   as above
 //   report                    the record
 //   remove                    dispose: the death call and the hook are put back when they still hold
 //                             this file's; Role 3 goes back on every body it changed that is still in
@@ -54,13 +61,25 @@
 // its own it halts ('halted', 'halt-reason'), puts the Roles back and passes every call and hit on
 // unchanged. Labels are lower-case and hyphenated on purpose: the engine rewrites reflected names
 // in script text.
+// Every reply, whatever the word and whatever happened, begins with "ran":true: the range setup
+// judges a step by a text its reply must contain (tools/LocalRangeBridge.cpp, lifeRunStep: strstr;
+// a reply longer than its 8 KB buffer keeps only a prefix) and stops with the player's input held
+// when that text is missing, so the setup's success text for this optional step is that field and
+// nothing else. Whether the arrangement was installed is in 'installed', and why not in 'reason'.
+// No error of this file leaves it: one that is not answered on its own is answered as installed
+// false, after anything already attached is taken off again.
 (function(){
  if(typeof GWorld==='undefined')return 'Aux';
+ const say=v=>{
+  try{return JSON.stringify(Object.assign({ran:true},v));}
+  catch(e){try{return JSON.stringify({ran:true,installed:!!v&&v.installed===true,error:'reply not serializable'});}catch(x){return '{"ran":true,"error":"reply not serializable"}';}}
+ };
+ const text=e=>{try{return String(e).slice(0,160);}catch(x){return 'error without readable text';}};
+ let partial=null;
+ try{
  const word=String(global.scriptStageWord||'install');
  global.scriptStageWord='';
- const version=1;
- const say=v=>{try{return JSON.stringify(v);}catch(e){return '{"error":"reply not serializable"}';}};
- const text=e=>{try{return String(e).slice(0,160);}catch(x){return 'error without readable text';}};
+ const version=2;
  const existing=global.localEnemyPresentation;
  if(word==='report'){
   try{return say(existing&&typeof existing.report==='function'?existing.report():{installed:false});}
@@ -73,7 +92,7 @@
   global.localEnemyPresentation=null;
   return say(out);
  }
- const modes={'install':'from-start','install-at-hit':'at-hit'};
+ const modes={'install':'at-hit','install-at-hit':'at-hit','install-from-spawn':'from-start'};
  if(!Object.prototype.hasOwnProperty.call(modes,word))return say({installed:false,reason:'unknown word '+word});
  const mode=modes[word];
  const refuse=reason=>say({installed:false,mode,reason});
@@ -397,6 +416,7 @@
   if(global.localEnemyPresentation===state)global.localEnemyPresentation=null;
   return out;
  };
+ partial=state;
 
  try{life.onDamage=wrapper;}catch(e){return refuse('the death call cannot be wrapped: '+text(e));}
  if(life.onDamage!==wrapper)return refuse('the death call did not take the wrapper');
@@ -410,4 +430,12 @@
  return say({installed:true,version,mode,'death-call-attached':life.onDamage===wrapper,attached:feed.onAnnounce===consumer,chained:!!earlier,
   acting:state.acting,halted:state.halted,'halt-reason':state['halt-reason'],writes:state.writes,changed,dummies:Array.from(seen.keys()).length,
   'adapter-version':life.version,'feedback-version':feed.version,errors:state.errors,replaced});
+ }catch(e){
+  // Anything attached before the error is taken off again; the setup goes on without the arrangement.
+  let undone=null;
+  try{global.scriptStageWord='';}catch(x){}
+  try{if(partial&&typeof partial.dispose==='function')undone=partial.dispose('the step threw');}catch(x){undone={error:text(x)};}
+  try{if(partial&&global.localEnemyPresentation===partial)global.localEnemyPresentation=null;}catch(x){}
+  return say({installed:false,reason:'the step threw: '+text(e),undone});
+ }
 })();
