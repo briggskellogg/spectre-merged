@@ -58,9 +58,14 @@
 // sounds in order, counters exact) and the leave handler removed it. Whether
 // the step is switched on, and what is still unproven, is in
 // FIRST-PRINCIPLES.md, sixth session.
+// Version 4 adds a consumer hook (state.onAnnounce(entry, owned, victim, hit),
+// null unless a consumer sets it; hit.tags holds the names of the execution's
+// source tags) and changes nothing announced; it is the code of
+// mod/candidate/damage-feedback-v4.js, sent by a script stage in run 'hits1'. From
+// v65 the kill-feed step (mod/restore-local-kill-feed.js) attaches to it.
 (function(){
  if(typeof GWorld==='undefined')return 'Aux';
- const pc=LocalRangeController,ps=pc.PlayerState,VERSION=3;
+ const pc=LocalRangeController,ps=pc.PlayerState,VERSION=4;
  if(LibJavascript.GetNetMode(GWorld)!==0||!String(pc).includes('ShootingRangeController')||global.Merged)throw Error('Original standalone range required');
  const previous=global.localDamageFeedback;
  if(previous&&previous.active&&previous.controller===pc&&previous.version===VERSION)return JSON.stringify({installed:true,alreadyInstalled:true,hooked:previous.hooked,match:previous.match});
@@ -72,7 +77,7 @@
  // components/adds: library calls seen. unmatched: values for an attribute other than
  // Health or Armor. executions: completed damage applications. notAvatar: the target
  // was not a body. notApplied: the game changed neither health nor armour.
- const state={version:VERSION,controller:pc,active:true,fields,hooked:false,match:'',
+ const state={version:VERSION,controller:pc,active:true,fields,hooked:false,match:'',onAnnounce:null,
   components:0,adds:0,unmatched:0,executions:0,notAvatar:0,notApplied:0,sent:0,kills:0,noKillHandler:0,
   otherShooters:0,selfDamage:0,noVictimPlayerState:0,leftToGame:0,unsolicited:0,recent:[],errors:[]};
  const fail=e=>{state.errors.push(String(e).slice(0,160));if(state.errors.length>12)state.errors.shift();};
@@ -126,6 +131,8 @@
   }
   state.recent.push(entry);
   if(state.recent.length>24)state.recent.shift();
+  // A second consumer of the same facts (session-only candidates). It cannot disturb the announcement.
+  if(typeof state.onAnnounce==='function'){try{state.onAnnounce(entry,hit.owned,hit.victim,hit);}catch(e){fail('consumer: '+e);}}
  };
  const flush=()=>{
   timer=null;
@@ -175,15 +182,16 @@
   // Walls, deployables and other objects with a health component report hits through their own delegates.
   if(!victim){state.notAvatar++;return;}
   const owned=source?ASpectreAvatarState.Cast(source.OwnerActor):null;
-  let head=false,limb=false,weapon=null;
+  let head=false,limb=false,weapon=null;const tags=[];
   try{
    for(const tag of Calc.GetExecutionTags(record.params,0).GameplayTags){
+    tags.push(String(tag.TagName));
     if(tag.TagName==='Effect.Damage.Head')head=true;else if(tag.TagName==='Effect.Damage.Limb')limb=true;
    }
   }catch(e){fail(e);}
   try{weapon=Calc.GetExecutionSourceEquippableItem(record.params);}catch(e){fail(e);}
   // The amounts have been handed back but not applied yet: these are the values before the hit.
-  queue.push({order:++order,victim,owned,weapon,head,limb,health:record.health,armor:record.armor,
+  queue.push({order:++order,victim,owned,weapon,head,limb,tags,health:record.health,armor:record.armor,
    healthBefore:victim.getHealth(),armorBefore:victim.getArmor(),lastLiving:read(()=>victim.IsLastLivingAvatar())});
   schedule();
  };
@@ -217,7 +225,7 @@
   return r;
  };
  state.dispose=function(){
-  state.active=false;state.hooked=false;queue=[];current=null;announcedByGame.clear();
+  state.active=false;state.hooked=false;state.onAnnounce=null;queue=[];current=null;announcedByGame.clear();
   if(timer!==null){clearTimeout(timer);timer=null;}
   // Put the two library functions back only if nothing else has replaced them since.
   try{if(Calc.GetAbilitySystemComponent===watchComponent)Calc.GetAbilitySystemComponent=originals.component;}catch(e){}

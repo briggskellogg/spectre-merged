@@ -1292,6 +1292,61 @@ Open, most useful first:
 5. Smaller: the second body's portrait appearing a second late on load; the first forward run without footsteps; `Recon_Reveal` and `MedicShieldActor` loops; whether ordinary hits should show a crosshair marker and whether the dummy flinched (questions for the player); the note "relayed via Dispatch" at the end of this file, which is not mine and which I have not acted on.
 6. Tooling: the shooting stage loses a shot in a first entry under the bone watch; the launcher should refuse to start while a test runs.
 
+**The kill feed: the player's choice for the next block (November 29, 16:34, "Kill feed"), a candidate, and run `killfeed1`** (terms written at 17:11, before the run). Built by one agent, gone through by a second (`tools/pending/presentation3/kill-feed.md` with "## Review"). Read from the image by both: the body of the death multicast (image+0x31bec60) goes through every local controller and (a) has the controller's HUD show the kill (image+0x32a2030, then the HUD's `ShowKillEvent` with killer, victim, causer, a handle to a copy of the effect context, and the tags), (b) broadcasts a controller delegate with the victim (not identified), and (c) on the killer's own controller calls `BP_InformAboutKill`, which the build's damage-feedback adapter already does. `ScriptHUD.ShowKillEvent` (bundle 101237) is the client's own function that makes the feed entry. So the one missing call is (a), and `mod/candidate/kill-feed.js` makes it once per death, at the kill the damage-feedback adapter establishes (it needs that adapter's newer form with a hook for consumers, `mod/candidate/damage-feedback-v4.js`). The five arguments: killer and victim avatar states as the adapter has them (the same objects the server forwarded); the causer is the execution's equippable item (inferred to be what the server passed); the tags are the execution's source tags, re-placed by name (inferred; what the server passed to its kill routine is not in the image); the effect context is an EMPTY handle, because no script path reaches the killing effect's context. That last one is a state no original client saw, and the HUD's native part was not read: the run may end there, and the terms catch it. Not recovered: the round's kill count (the server's scoring; the range's elimination rules could even end a round if the server's kill functions were called), the context's hit data, the controller delegate. Offline: 21 tests pass and 21 deliberate breaks are each caught.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag killfeed1 -BuildVersion 65 -Stages gate,hitsetup,script:mod/probe/screen-shot.js:shot-control,deathstatus,overlapcensus,leave,reenter,gate,deathstatus,script:mod/candidate/damage-feedback-v4.js,script:mod/candidate/kill-feed.js:install,hitsetup,script:mod/probe/screen-shot.js:shot-killfeed,script:mod/candidate/kill-feed.js:report,script:mod/candidate/kill-feed.js:remove,deathstatus,overlapcensus,leave
+
+On the tree as it is (v65, 33 steps; the kill feed's patch is not applied). The first entry is the control; pictures are taken only after a kill. Script stages are numbered 1 to 6. The reviewer's terms:
+
+1. "33 setup steps ran in-game"; the second entry completed its setup; "session killfeed1 completed with the game still running".
+2. feedback-1 PASS (if FAIL, the control picture and status 1 are not judged).
+3. feedback-2 PASS, or FAIL only because of extra sounds after the eight expected ones, with its counters exact (executions +6, kills +1, sent +6, the rest +0) and no adapter errors; the second entry's adapter line shows "version":4.
+4. `script-2-damage-feedback-v4`: `installed` true, `hooked` true, no errors; `script-3-kill-feed-install`: `installed` true, `attached` true, `chained` false, `adapter-version` 4.
+5. `script-5-kill-feed-report`: `hits-seen` 6, `kills-seen` 1, `feed-calls` 1; every `skipped-...` counter and `tags-unavailable` 0; `errors` empty; `attached` true; `listening-huds` 1; one row in `recent` with `sent` true, a killer and a victim that are non-empty, not "null" and different, a causer beginning "[BP_Pistol_SemiAuto_C_", non-empty `tags`, and `placed` equal to the number of distinct tag names.
+6. The HUD made its entry: in the same file `heard` plus `heard-outside` is 1 (the HUD's own `OnKillEvent` broadcast, which it sends after adding the entry).
+7. `script-6-kill-feed-remove`: `disposed` true.
+8. `script-4-screen-shot-shot-killfeed`: `taken` true, `failed` 0, and the picture was asked for 0 to 8000 ms after the kill row's time (an entry starts to hide after 8 s); `script-1-screen-shot-shot-control`: `taken` true.
+9. For the eye, not deciding: `logs/shot-killfeed1-001.png` (control) shows no kill entry, `-002.png` shows one with the names of term 5.
+10. The rest of the build: death status 1 `calls` 1, status 2 `calls` 0, status 3 `calls` 1; both census lines "0 (must be 0: holds)"; "game still running 30 s after leaving the range" twice; no new crash folder.
+
+**Run `killfeed1` (17:11 to 17:15): all ten terms hold. A kill puts an entry into the kill feed.** From `logs/hands-off-killfeed1.txt`, the script replies and the two pictures.
+
+1. "33 setup steps ran in-game", the second entry completed, "completed with the game still running".
+2. and 3. feedback-1 and feedback-2 PASS; the second entry's adapter is "version":4.
+4. The newer adapter installed and hooked without errors; the candidate `installed`, `attached`, not chained, `adapter-version` 4.
+5. The report: `hits-seen` 6, `kills-seen` 1, `feed-calls` 1, nothing skipped, no errors, `listening-huds` 1; the one row: killer "SpectreMergeLoca...", victim "Bot 1", causer "[BP_Pistol_SemiAuto_C_2147475306 - <<ASpectreWeapon>>]", seven tags (Cheat.UnlimitedHealth, Cheat.UnlimitedArmor, Damage.Type.Physical, Weapon.Pistol.SemiAuto, Effect.Damage.Body, Item.Weapon.Pistol.SemiAuto, Effect.Damage.Point), `placed` 7, `sent` true, `killer-round-kills` 0.
+6. `heard` 1: the HUD sent its own `OnKillEvent` after making the entry. So the HUD's native part took the empty context without harm, which was the one thing no reading could settle.
+7. `disposed` true.
+8. The picture was asked for 5,286 ms after the kill; both pictures taken.
+9. For the eye: `logs/shot-killfeed1-001.png` (the build as it is) has no entry; `-002.png` has one at the left edge, the killer's name on teal, the pistol's icon, "Bot 1" on red (`logs/sheet-killfeed1.png` has both side by side).
+10. Death status `calls` 1, 0, 1; both census lines 0; "game still running 30 s after leaving the range" twice; no crash folder.
+
+Stand-ins in it, said once more: the call itself (for the server's broadcast), the tags (the execution's source tags; the two cheat tags of the range's demigod player ride along, as they are on the source), and the empty effect context. Not in it: the round's kill count, which stays 0 in the entry.
+
+**The kill feed as a step of v65's range setup, and run `killfeed2`** (terms written at 17:16, before the run). The patch `tools/pending/v65-kill-feed-setup.patch` is applied only now: `mod/restore-local-damage-feedback.js` becomes the adapter's newer form with the hook (the same code as `mod/candidate/damage-feedback-v4.js`, which ran as the adapter in `hits1` and in `killfeed1`'s second entry); v65's step list gets `mod/restore-local-kill-feed.js` directly after it (34 steps; v60 to v64 keep 32); the leave handler takes it out. It comes out again (`git apply -R`) if a term fails. One thing the reviewer left to me: builds v59 to v64, if someone starts them, now load the newer form of the damage-feedback file too; it does what the old one did plus the hook nobody there uses.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag killfeed2 -Stages gate,hitsetup,script:mod/probe/screen-shot.js:shot-feed,script:mod/candidate/kill-feed.js:report,deathstatus,overlapcensus,puck,swap,kitsthree,script:mod/candidate/kill-feed.js:report,overlapcensus,leave,reenter,gate,hitsetup,script:mod/candidate/kill-feed.js:report,soundsreport,overlapcensus,leave
+
+The script stage with the word `report` only reads the adapter the setup installed. Script stages are numbered 1 to 4.
+
+1. "(NativeLocal, v65): 34 setup steps ran in-game"; the second entry completed its setup; feedback-1 and feedback-2 PASS; both "damage feedback as the range setup left it" lines show "version":4.
+2. First entry, after the kill (`script-2-kill-feed-report`): `kills-seen` 1, `feed-calls` 1, `heard` plus `heard-outside` 1, every `skipped-...` counter 0, `errors` empty, one row with `sent` true and a killer and a victim that are non-empty and different.
+3. `script-1-screen-shot-shot-feed`: `taken` true; for the eye, `logs/shot-killfeed2-001.png` shows the entry.
+4. After the puck, the swap and the three-kit walk (`script-3-kill-feed-report`): `errors` empty, `skipped-no-hud` 0, and `feed-calls` equal to `kills-seen` minus `skipped-repeat`.
+5. Second entry (`script-4-kill-feed-report`): `kills-seen` 1, `feed-calls` 1, `errors` empty.
+6. The rest of the build: "kits (three): walked 3 of 3" with "AreaControl 3/3"; all three census lines "0 (must be 0: holds)"; the death status with `dropped` 0 and `pending` 0; "game still running 30 s after leaving the range" twice; "completed with the game still running"; no new crash folder.
+
+**Run `killfeed2` (17:16 to 17:21): all six terms hold. The step stays; v65's range setup has 34 steps and a kill shows in the feed.** From `logs/hands-off-killfeed2.txt` and the script replies.
+
+1. "(NativeLocal, v65): 34 setup steps ran in-game in 297 ms", the second entry completed, feedback-1 and feedback-2 PASS, both adapter lines "version":4.
+2. First entry after the kill: `kills-seen` 1, `feed-calls` 1, `heard` 1, nothing skipped, no errors; the row has killer "SpectreMergeLoca...", victim "Bot 1", the pistol as causer.
+3. The picture was taken (`logs/shot-killfeed2-001.png`).
+4. After the puck, the swap and the three-kit walk: `kills-seen` 2, `feed-calls` 2, `skipped-repeat` 0, no errors. The second kill was the respawned dummy ("Bot 2") dying to an ability during the walk: an entry was made for it too, with no causer (an ability has no weapon item) and eight tags.
+5. Second entry: `kills-seen` 1, `feed-calls` 1, no errors.
+6. "kits (three): walked 3 of 3: Soldier 2/3, Guardian 2/3, AreaControl 3/3"; three census lines 0; the death piece on with nothing dropped or pending; "game still running 30 s after leaving the range" twice; "completed with the game still running"; no crash folder.
+
+**State at 17:25 on November 29.** The shortcut opens v65 with a range setup of 34 steps. New for the player since this morning's report: a kill of the dummy puts an entry into the kill feed (killer, the weapon's icon, victim), by the HUD's own function; for a kill by an ability the entry has no weapon item. In it as stand-ins: the call, the tags, an empty effect context. Not in it: the round's kill count (0 in every entry), entries for kills by anyone but the player, a death direction. Open items otherwise as listed at 06:05, minus this one.
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.

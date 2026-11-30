@@ -105,6 +105,13 @@ function Get-RangeSetupSteps([int]$BuildVersion = 0) {
         if ($step[2] -eq 'mod/restore-local-viewer-sounds.js') {
             [void]$all.Add(@('S','0','mod/restore-local-all-operation-sounds.js',$installed))
         }
+        # Also from v65, directly after the damage-feedback step, whose consumer hook it
+        # attaches to: the kill feed entry, the call of the HUD's own ShowKillEvent that every
+        # client's copy of the victim's death multicast made. What the unattended runs with
+        # this step showed is written in FIRST-PRINCIPLES.md.
+        if ($step[2] -eq 'mod/restore-local-damage-feedback.js') {
+            [void]$all.Add(@('S','0','mod/restore-local-kill-feed.js',$installed))
+        }
     }
     return $all.ToArray()
 }

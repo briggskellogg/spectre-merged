@@ -1,0 +1,152 @@
+diff --git a/mod/restore-local-damage-feedback.js b/mod/restore-local-damage-feedback.js
+index 6c86131..69e5723 100644
+--- a/mod/restore-local-damage-feedback.js
++++ b/mod/restore-local-damage-feedback.js
+@@ -58,9 +58,14 @@
+ // sounds in order, counters exact) and the leave handler removed it. Whether
+ // the step is switched on, and what is still unproven, is in
+ // FIRST-PRINCIPLES.md, sixth session.
++// Version 4 adds a consumer hook (state.onAnnounce(entry, owned, victim, hit),
++// null unless a consumer sets it; hit.tags holds the names of the execution's
++// source tags) and changes nothing announced; it is the code of
++// mod/candidate/damage-feedback-v4.js, sent by a script stage in run 'hits1'. From
++// v65 the kill-feed step (mod/restore-local-kill-feed.js) attaches to it.
+ (function(){
+  if(typeof GWorld==='undefined')return 'Aux';
+- const pc=LocalRangeController,ps=pc.PlayerState,VERSION=3;
++ const pc=LocalRangeController,ps=pc.PlayerState,VERSION=4;
+  if(LibJavascript.GetNetMode(GWorld)!==0||!String(pc).includes('ShootingRangeController')||global.Merged)throw Error('Original standalone range required');
+  const previous=global.localDamageFeedback;
+  if(previous&&previous.active&&previous.controller===pc&&previous.version===VERSION)return JSON.stringify({installed:true,alreadyInstalled:true,hooked:previous.hooked,match:previous.match});
+@@ -72,7 +77,7 @@
+  // components/adds: library calls seen. unmatched: values for an attribute other than
+  // Health or Armor. executions: completed damage applications. notAvatar: the target
+  // was not a body. notApplied: the game changed neither health nor armour.
+- const state={version:VERSION,controller:pc,active:true,fields,hooked:false,match:'',
++ const state={version:VERSION,controller:pc,active:true,fields,hooked:false,match:'',onAnnounce:null,
+   components:0,adds:0,unmatched:0,executions:0,notAvatar:0,notApplied:0,sent:0,kills:0,noKillHandler:0,
+   otherShooters:0,selfDamage:0,noVictimPlayerState:0,leftToGame:0,unsolicited:0,recent:[],errors:[]};
+  const fail=e=>{state.errors.push(String(e).slice(0,160));if(state.errors.length>12)state.errors.shift();};
+@@ -126,6 +131,8 @@
+   }
+   state.recent.push(entry);
+   if(state.recent.length>24)state.recent.shift();
++  // A second consumer of the same facts (session-only candidates). It cannot disturb the announcement.
++  if(typeof state.onAnnounce==='function'){try{state.onAnnounce(entry,hit.owned,hit.victim,hit);}catch(e){fail('consumer: '+e);}}
+  };
+  const flush=()=>{
+   timer=null;
+@@ -175,15 +182,16 @@
+   // Walls, deployables and other objects with a health component report hits through their own delegates.
+   if(!victim){state.notAvatar++;return;}
+   const owned=source?ASpectreAvatarState.Cast(source.OwnerActor):null;
+-  let head=false,limb=false,weapon=null;
++  let head=false,limb=false,weapon=null;const tags=[];
+   try{
+    for(const tag of Calc.GetExecutionTags(record.params,0).GameplayTags){
++    tags.push(String(tag.TagName));
+     if(tag.TagName==='Effect.Damage.Head')head=true;else if(tag.TagName==='Effect.Damage.Limb')limb=true;
+    }
+   }catch(e){fail(e);}
+   try{weapon=Calc.GetExecutionSourceEquippableItem(record.params);}catch(e){fail(e);}
+   // The amounts have been handed back but not applied yet: these are the values before the hit.
+-  queue.push({order:++order,victim,owned,weapon,head,limb,health:record.health,armor:record.armor,
++  queue.push({order:++order,victim,owned,weapon,head,limb,tags,health:record.health,armor:record.armor,
+    healthBefore:victim.getHealth(),armorBefore:victim.getArmor(),lastLiving:read(()=>victim.IsLastLivingAvatar())});
+   schedule();
+  };
+@@ -217,7 +225,7 @@
+   return r;
+  };
+  state.dispose=function(){
+-  state.active=false;state.hooked=false;queue=[];current=null;announcedByGame.clear();
++  state.active=false;state.hooked=false;state.onAnnounce=null;queue=[];current=null;announcedByGame.clear();
+   if(timer!==null){clearTimeout(timer);timer=null;}
+   // Put the two library functions back only if nothing else has replaced them since.
+   try{if(Calc.GetAbilitySystemComponent===watchComponent)Calc.GetAbilitySystemComponent=originals.component;}catch(e){}
+diff --git a/mod/restore-local-navigation.js b/mod/restore-local-navigation.js
+index 6023810..394eb90 100644
+--- a/mod/restore-local-navigation.js
++++ b/mod/restore-local-navigation.js
+@@ -23,6 +23,7 @@
+   if(global.localOperationSounds){global.localOperationSounds.dispose();global.localOperationSounds=null;}
+   if(global.localViewerSounds){global.localViewerSounds.dispose();global.localViewerSounds=null;}
+   if(global.localOperationSoundsWide){global.localOperationSoundsWide.dispose();global.localOperationSoundsWide=null;}
++  if(global.localKillFeed){global.localKillFeed.dispose();global.localKillFeed=null;}
+   if(global.localBuying){global.debug._ShopEconomy.GiveWeaponToPawn=global.localBuying.originalFactory;global.localBuying=null;}
+   if(global.localPuckFactory){LibDuality.SpawnRedeployDiscForPlayer=global.localPuckFactory.original;global.localPuckFactory=null;}
+  };
+diff --git a/tools/range-setup-manifest.ps1 b/tools/range-setup-manifest.ps1
+index cd1c850..f43bd81 100644
+--- a/tools/range-setup-manifest.ps1
++++ b/tools/range-setup-manifest.ps1
+@@ -105,6 +105,13 @@ function Get-RangeSetupSteps([int]$BuildVersion = 0) {
+         if ($step[2] -eq 'mod/restore-local-viewer-sounds.js') {
+             [void]$all.Add(@('S','0','mod/restore-local-all-operation-sounds.js',$installed))
+         }
++        # Also from v65, directly after the damage-feedback step, whose consumer hook it
++        # attaches to: the kill feed entry, the call of the HUD's own ShowKillEvent that every
++        # client's copy of the victim's death multicast made. What the unattended runs with
++        # this step showed is written in FIRST-PRINCIPLES.md.
++        if ($step[2] -eq 'mod/restore-local-damage-feedback.js') {
++            [void]$all.Add(@('S','0','mod/restore-local-kill-feed.js',$installed))
++        }
+     }
+     return $all.ToArray()
+ }
+diff --git a/tools/test-range-leave.cjs b/tools/test-range-leave.cjs
+index 936b9c3..40a73f3 100644
+--- a/tools/test-range-leave.cjs
++++ b/tools/test-range-leave.cjs
+@@ -15,7 +15,7 @@ function fixture(){
+  const adapter=name=>({dispose(){calls.push(name);}});
+  return {context,pc,calls,adapter,run:()=>JSON.parse(vm.runInContext(source,context))};
+ }
+-const disposable=['localInputPreferences','localDummyLifecycle','localScreenEffects','localSwapQueue','localGrenadeFactory','localSponsors','localDamageFeedback','localExplosionActors','localWorldSounds','localMoreSounds','localBarrierSections','localOperationSounds','localViewerSounds','localOperationSoundsWide'];
++const disposable=['localInputPreferences','localDummyLifecycle','localScreenEffects','localSwapQueue','localGrenadeFactory','localSponsors','localDamageFeedback','localExplosionActors','localWorldSounds','localMoreSounds','localBarrierSections','localOperationSounds','localViewerSounds','localOperationSoundsWide','localKillFeed'];
+ 
+ test('leaving removes every adapter the setup installed, the damage feedback one included',()=>{
+  const f=fixture();
+diff --git a/tools/test-range-setup-manifest.ps1 b/tools/test-range-setup-manifest.ps1
+index ae417d1..a196240 100644
+--- a/tools/test-range-setup-manifest.ps1
++++ b/tools/test-range-setup-manifest.ps1
+@@ -86,6 +86,8 @@ $operationSounds = 'mod/restore-local-operation-sounds.js'
+ $viewerSounds = 'mod/restore-local-viewer-sounds.js'
+ # And, from v65 only, the step for every other actor's operation sounds, directly after the viewer-sounds step.
+ $allOperationSounds = 'mod/restore-local-all-operation-sounds.js'
++# And, from v65 only, the kill-feed step, directly after the damage feedback step.
++$killFeed = 'mod/restore-local-kill-feed.js'
+ foreach ($version in 59, 60) {
+     $later = Read-Manifest $version
+     $laterSummary = Test-Lines $later
+@@ -137,7 +139,9 @@ Require ($navigation.Contains('if(global.localBarrierSections){global.localBarri
+ Require ($navigation.Contains('if(global.localOperationSounds){global.localOperationSounds.dispose();global.localOperationSounds=null;}')) 'The leave handler does not remove the operation-sounds adapter.'
+ Require ($navigation.Contains('if(global.localViewerSounds){global.localViewerSounds.dispose();global.localViewerSounds=null;}')) 'The leave handler does not remove the viewer-sounds adapter.'
+ Require ($navigation.Contains('if(global.localOperationSoundsWide){global.localOperationSoundsWide.dispose();global.localOperationSoundsWide=null;}')) 'The leave handler does not remove the all-operation-sounds adapter.'
+-# v61 to v64 keep the list v60 passed with; v65 has one step more, directly after the viewer-sounds step.
++Require ($navigation.Contains('if(global.localKillFeed){global.localKillFeed.dispose();global.localKillFeed=null;}')) 'The leave handler does not remove the kill-feed adapter.'
++# v61 to v64 keep the list v60 passed with; v65 has two steps more, the all-operation-sounds step
++# directly after the viewer-sounds step and the kill-feed step directly after the damage feedback step.
+ $sixty = Read-Manifest 60
+ foreach ($version in 61, 62, 63, 64) {
+     Require (((Read-Manifest $version) -join "`n") -ceq ($sixty -join "`n")) "The list for v$version differs from the list that build passed with."
+@@ -149,8 +153,16 @@ $wide = [array]::IndexOf($targets65, $allOperationSounds)
+ Require ($wide -gt 0 -and $targets65[$wide - 1] -eq $viewerSounds) 'v65: the all-operation-sounds step must follow the viewer-sounds step.'
+ Require ($wide -lt [array]::IndexOf($targets65, 'mod/restore-local-navigation.js')) 'v65: the all-operation-sounds step must come before the leave handler''s step.'
+ Require ($sixtyFive[$wide] -ceq ("S`t0`t$allOperationSounds`t" + '"installed":true')) "v65: unexpected all-operation-sounds step: $($sixtyFive[$wide])"
+-Require ((@($sixtyFive | Where-Object { ($_ -split "`t")[2] -ne $allOperationSounds }) -join "`n") -ceq ($sixty -join "`n")) 'v65: the list differs from v60''s in more than the one step.'
+-Require ($sixtyFive.Count -eq $sixty.Count + 1) "v65: unexpected number of steps: $($sixtyFive.Count)"
++Require (@($sixty | Where-Object { ($_ -split "`t")[2] -eq $killFeed }).Count -eq 0) 'v60 passed without the kill-feed step and must not get it.'
++$kill = [array]::IndexOf($targets65, $killFeed)
++Require ($kill -gt 0 -and $targets65[$kill - 1] -eq $feedback) 'v65: the kill-feed step must follow the damage feedback step.'
++Require ($kill -lt [array]::IndexOf($targets65, 'mod/restore-local-navigation.js')) 'v65: the kill-feed step must come before the leave handler''s step.'
++Require ($sixtyFive[$kill] -ceq ("S`t0`t$killFeed`t" + '"installed":true')) "v65: unexpected kill-feed step: $($sixtyFive[$kill])"
++Require ((@($sixtyFive | Where-Object { ($_ -split "`t")[2] -notin @($allOperationSounds, $killFeed) }) -join "`n") -ceq ($sixty -join "`n")) 'v65: the list differs from v60''s in more than the two steps.'
++Require ($sixtyFive.Count -eq $sixty.Count + 2) "v65: unexpected number of steps: $($sixtyFive.Count)"
++# The damage feedback adapter the kill-feed step attaches to has the consumer hook.
++$adapter = Get-Content -LiteralPath (Join-Path $root $feedback) -Raw
++Require ($adapter.Contains("if(typeof state.onAnnounce==='function'){try{state.onAnnounce(entry,hit.owned,hit.victim,hit);}catch(e){fail('consumer: '+e);}}")) 'The damage feedback adapter has no consumer hook for the kill-feed step.'
+ # The launcher passes the selected build's version to the list.
+ Require ($launcher.Contains("Write-RangeSetupManifest (Join-Path `$runtime 'range-setup-manifest.txt') ([int]`$selectedBuild.version)")) 'The launcher does not pass the build version to the setup list.'
+ Write-Output "PASS: $summary without a version and for v51 to v58; v59 one step more (damage feedback); from v60 $laterSummary; bridge limits, script presence, returned keys, parity with the step-by-step path, removal on leaving. No game launched."

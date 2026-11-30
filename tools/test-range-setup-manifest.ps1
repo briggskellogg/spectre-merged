@@ -86,6 +86,8 @@ $operationSounds = 'mod/restore-local-operation-sounds.js'
 $viewerSounds = 'mod/restore-local-viewer-sounds.js'
 # And, from v65 only, the step for every other actor's operation sounds, directly after the viewer-sounds step.
 $allOperationSounds = 'mod/restore-local-all-operation-sounds.js'
+# And, from v65 only, the kill-feed step, directly after the damage feedback step.
+$killFeed = 'mod/restore-local-kill-feed.js'
 foreach ($version in 59, 60) {
     $later = Read-Manifest $version
     $laterSummary = Test-Lines $later
@@ -137,7 +139,9 @@ Require ($navigation.Contains('if(global.localBarrierSections){global.localBarri
 Require ($navigation.Contains('if(global.localOperationSounds){global.localOperationSounds.dispose();global.localOperationSounds=null;}')) 'The leave handler does not remove the operation-sounds adapter.'
 Require ($navigation.Contains('if(global.localViewerSounds){global.localViewerSounds.dispose();global.localViewerSounds=null;}')) 'The leave handler does not remove the viewer-sounds adapter.'
 Require ($navigation.Contains('if(global.localOperationSoundsWide){global.localOperationSoundsWide.dispose();global.localOperationSoundsWide=null;}')) 'The leave handler does not remove the all-operation-sounds adapter.'
-# v61 to v64 keep the list v60 passed with; v65 has one step more, directly after the viewer-sounds step.
+Require ($navigation.Contains('if(global.localKillFeed){global.localKillFeed.dispose();global.localKillFeed=null;}')) 'The leave handler does not remove the kill-feed adapter.'
+# v61 to v64 keep the list v60 passed with; v65 has two steps more, the all-operation-sounds step
+# directly after the viewer-sounds step and the kill-feed step directly after the damage feedback step.
 $sixty = Read-Manifest 60
 foreach ($version in 61, 62, 63, 64) {
     Require (((Read-Manifest $version) -join "`n") -ceq ($sixty -join "`n")) "The list for v$version differs from the list that build passed with."
@@ -149,8 +153,16 @@ $wide = [array]::IndexOf($targets65, $allOperationSounds)
 Require ($wide -gt 0 -and $targets65[$wide - 1] -eq $viewerSounds) 'v65: the all-operation-sounds step must follow the viewer-sounds step.'
 Require ($wide -lt [array]::IndexOf($targets65, 'mod/restore-local-navigation.js')) 'v65: the all-operation-sounds step must come before the leave handler''s step.'
 Require ($sixtyFive[$wide] -ceq ("S`t0`t$allOperationSounds`t" + '"installed":true')) "v65: unexpected all-operation-sounds step: $($sixtyFive[$wide])"
-Require ((@($sixtyFive | Where-Object { ($_ -split "`t")[2] -ne $allOperationSounds }) -join "`n") -ceq ($sixty -join "`n")) 'v65: the list differs from v60''s in more than the one step.'
-Require ($sixtyFive.Count -eq $sixty.Count + 1) "v65: unexpected number of steps: $($sixtyFive.Count)"
+Require (@($sixty | Where-Object { ($_ -split "`t")[2] -eq $killFeed }).Count -eq 0) 'v60 passed without the kill-feed step and must not get it.'
+$kill = [array]::IndexOf($targets65, $killFeed)
+Require ($kill -gt 0 -and $targets65[$kill - 1] -eq $feedback) 'v65: the kill-feed step must follow the damage feedback step.'
+Require ($kill -lt [array]::IndexOf($targets65, 'mod/restore-local-navigation.js')) 'v65: the kill-feed step must come before the leave handler''s step.'
+Require ($sixtyFive[$kill] -ceq ("S`t0`t$killFeed`t" + '"installed":true')) "v65: unexpected kill-feed step: $($sixtyFive[$kill])"
+Require ((@($sixtyFive | Where-Object { ($_ -split "`t")[2] -notin @($allOperationSounds, $killFeed) }) -join "`n") -ceq ($sixty -join "`n")) 'v65: the list differs from v60''s in more than the two steps.'
+Require ($sixtyFive.Count -eq $sixty.Count + 2) "v65: unexpected number of steps: $($sixtyFive.Count)"
+# The damage feedback adapter the kill-feed step attaches to has the consumer hook.
+$adapter = Get-Content -LiteralPath (Join-Path $root $feedback) -Raw
+Require ($adapter.Contains("if(typeof state.onAnnounce==='function'){try{state.onAnnounce(entry,hit.owned,hit.victim,hit);}catch(e){fail('consumer: '+e);}}")) 'The damage feedback adapter has no consumer hook for the kill-feed step.'
 # The launcher passes the selected build's version to the list.
 Require ($launcher.Contains("Write-RangeSetupManifest (Join-Path `$runtime 'range-setup-manifest.txt') ([int]`$selectedBuild.version)")) 'The launcher does not pass the build version to the setup list.'
 Write-Output "PASS: $summary without a version and for v51 to v58; v59 one step more (damage feedback); from v60 $laterSummary; bridge limits, script presence, returned keys, parity with the step-by-step path, removal on leaving. No game launched."
