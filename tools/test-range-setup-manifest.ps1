@@ -90,6 +90,8 @@ $allOperationSounds = 'mod/restore-local-all-operation-sounds.js'
 $killFeed = 'mod/restore-local-kill-feed.js'
 # And, from v65 only, the kit actors' state machines, directly before the leave handler's step.
 $actorMachines = 'mod/restore-local-actor-state-machines.js'
+# And, from v65 only, the range dummy's flinch and death animation, directly after the kill-feed step.
+$enemy = 'mod/restore-local-enemy-presentation.js'
 foreach ($version in 59, 60) {
     $later = Read-Manifest $version
     $laterSummary = Test-Lines $later
@@ -143,9 +145,11 @@ Require ($navigation.Contains('if(global.localViewerSounds){global.localViewerSo
 Require ($navigation.Contains('if(global.localOperationSoundsWide){global.localOperationSoundsWide.dispose();global.localOperationSoundsWide=null;}')) 'The leave handler does not remove the all-operation-sounds adapter.'
 Require ($navigation.Contains('if(global.localKillFeed){global.localKillFeed.dispose();global.localKillFeed=null;}')) 'The leave handler does not remove the kill-feed adapter.'
 Require ($navigation.Contains('if(global.localActorMachines){global.localActorMachines.dispose();global.localActorMachines=null;}')) 'The leave handler does not remove the actor-state-machines adapter.'
-# v61 to v64 keep the list v60 passed with; v65 has three steps more, the all-operation-sounds step
+Require ($navigation.Contains('if(global.localEnemyPresentation){global.localEnemyPresentation.dispose();global.localEnemyPresentation=null;}')) 'The leave handler does not remove the enemy-presentation adapter.'
+# v61 to v64 keep the list v60 passed with; v65 has four steps more, the all-operation-sounds step
 # directly after the viewer-sounds step, the kill-feed step directly after the damage feedback step,
-# and the actor-state-machines step directly before the leave handler's step.
+# the enemy-presentation step directly after the kill-feed step, and the actor-state-machines step
+# directly before the leave handler's step.
 $sixty = Read-Manifest 60
 foreach ($version in 61, 62, 63, 64) {
     Require (((Read-Manifest $version) -join "`n") -ceq ($sixty -join "`n")) "The list for v$version differs from the list that build passed with."
@@ -167,8 +171,25 @@ $machines = [array]::IndexOf($targets65, $actorMachines)
 Require ($machines -gt 0 -and $targets65[$machines + 1] -eq 'mod/restore-local-navigation.js') 'v65: the actor-state-machines step must come directly before the leave handler''s step.'
 Require ($sixtyFive[$machines] -ceq ("S`t0`t$actorMachines`t" + '"installed":true')) "v65: unexpected actor-state-machines step: $($sixtyFive[$machines])"
 Require (@($targets65 | Where-Object { $_ -eq $actorMachines }).Count -eq 1) 'v65: the actor-state-machines step must be in the list once.'
-Require ((@($sixtyFive | Where-Object { ($_ -split "`t")[2] -notin @($allOperationSounds, $killFeed, $actorMachines) }) -join "`n") -ceq ($sixty -join "`n")) 'v65: the list differs from v60''s in more than the three steps.'
-Require ($sixtyFive.Count -eq $sixty.Count + 3) "v65: unexpected number of steps: $($sixtyFive.Count)"
+Require (@($sixty | Where-Object { ($_ -split "`t")[2] -eq $enemy }).Count -eq 0) 'v60 passed without the enemy-presentation step and must not get it.'
+$enemyAt = [array]::IndexOf($targets65, $enemy)
+Require ($enemyAt -gt 0 -and $targets65[$enemyAt - 1] -eq $killFeed) 'v65: the enemy-presentation step must come directly after the kill-feed step.'
+Require ($enemyAt -gt [array]::IndexOf($targets65, 'mod/restore-local-dummy-lifecycle.js')) 'v65: the enemy-presentation step must come after the dummy lifecycle step, whose death call it wraps.'
+Require ($enemyAt -lt [array]::IndexOf($targets65, 'mod/restore-local-navigation.js')) 'v65: the enemy-presentation step must come before the leave handler''s step.'
+# Its success text is the field every reply of the script begins with, never 'installed': an optional step must not be
+# able to stop the setup (tools/test-enemy-presentation.cjs shows the field first in every reply, also on a refusal).
+Require ($sixtyFive[$enemyAt] -ceq ("S`t0`t$enemy`t" + '"ran":true')) "v65: unexpected enemy-presentation step: $($sixtyFive[$enemyAt])"
+Require (@($targets65 | Where-Object { $_ -eq $enemy }).Count -eq 1) 'v65: the enemy-presentation step must be in the list once.'
+Require ((@($sixtyFive | Where-Object { ($_ -split "`t")[2] -notin @($allOperationSounds, $killFeed, $actorMachines, $enemy) }) -join "`n") -ceq ($sixty -join "`n")) 'v65: the list differs from v60''s in more than the four steps.'
+Require ($sixtyFive.Count -eq $sixty.Count + 4) "v65: unexpected number of steps: $($sixtyFive.Count)"
+# The step's file is the candidate's code from the first code line on (tools/test-enemy-presentation.cjs checks it
+# too), and with no word it installs the arrangement run enemy3 proved (Role 1 from a dummy's first hit), and every
+# reply begins with the setup's success text.
+$enemyStep = Get-Content -LiteralPath (Join-Path $root $enemy) -Raw
+$enemyCandidate = Get-Content -LiteralPath (Join-Path $root 'mod/candidate/enemy-presentation.js') -Raw
+Require ($enemyStep.Substring($enemyStep.IndexOf('(function(){')) -ceq $enemyCandidate.Substring($enemyCandidate.IndexOf('(function(){'))) 'The enemy-presentation step is not the candidate''s code.'
+Require ($enemyStep.Contains("const word=String(global.scriptStageWord||'install');") -and $enemyStep.Contains("const modes={'install':'at-hit','install-at-hit':'at-hit','install-from-spawn':'from-start'};")) 'The enemy-presentation step''s plain word is not the install at the first hit.'
+Require ($enemyStep.Contains("const say=v=>{") -and $enemyStep.Contains("try{return JSON.stringify(Object.assign({ran:true},v));}")) 'The enemy-presentation step''s replies do not begin with the setup''s success text.'
 # The step's file is the candidate's code from the first code line on (tools/test-actor-state-machines.cjs checks it
 # too), and with no word it takes only the entries proven in the game.
 $machinesStep = Get-Content -LiteralPath (Join-Path $root $actorMachines) -Raw

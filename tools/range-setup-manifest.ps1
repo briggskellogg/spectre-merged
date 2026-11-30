@@ -120,6 +120,16 @@ function Get-RangeSetupSteps([int]$BuildVersion = 0) {
         # this step showed is written in FIRST-PRINCIPLES.md.
         if ($step[2] -eq 'mod/restore-local-damage-feedback.js') {
             [void]$all.Add(@('S','0','mod/restore-local-kill-feed.js',$installed))
+            # Also from v65, directly after the kill-feed step: the range dummy's own flinch and
+            # death animation, which a client's copy of an enemy showed (Role 1 from a dummy's
+            # first hit, Role 3 back at its ragdoll). It wraps the dummy lifecycle adapter's death
+            # call and chains after the kill feed's consumer on the damage-feedback hook, so both
+            # must be installed first; the leave handler takes it out again. It is optional: its
+            # success text is "ran":true, which every reply of the script begins with, so that a
+            # missing adapter or an error of its own (installed false, with a reason, in the
+            # reply) never stops the setup with the player's input held. What the unattended runs
+            # with this step showed is written in FIRST-PRINCIPLES.md.
+            [void]$all.Add(@('S','0','mod/restore-local-enemy-presentation.js',(T 'ran')))
         }
     }
     return $all.ToArray()
