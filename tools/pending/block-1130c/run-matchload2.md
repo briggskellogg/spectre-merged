@@ -1,0 +1,36 @@
+# matchload2: judged by the letter (2026-11-30, run 01:06:29 to 01:09:49)
+
+Terms: tools/pending/block-1130c/match-runs.json, entry -Tag matchload2. W1, W2, O2, O3, O4, P1, O5 and S9 are matchload1's terms of those names (tools/pending/block-1130/runs.json). The outcome is L1: the map loaded in net mode 0 with the Defusal mode. Under L1 the series stops here, so matchload3 and matchload4 are not run and no travel word is next.
+
+## Pre-run (patch paragraph)
+- The md5 values match: tools/run-hands-off-session.ps1 is f676cb94d6d8a5889b5684e662313a48 and mod/probe/match-load.js is 551c73c2b3df09778cf4d951aea99b43 (md5sum, now).
+- Dry runs, node tests and parse: **not read**. They were before-run checks, and this judge starts nothing.
+
+## Terms
+- **S0 holds.** In hands-off-matchload2.txt: 'session matchload2 starting: build latest, stages ;' at 01:06:29.739, 'main menu ready' at 01:06:54.871, and the 'match experiment: travel word ...' line at 01:07:00.633. There is no 'practice start', 'Loading the local practice range' or 'practice range loaded' in the transcript or in launcher-matchload2.txt. In range-bridge.log, the matchload2 bridge (pid 39772, lines 122879 on) has 0 lines with Requesting, menu travel or lifecycle. Its lines are Command, Objects and Script context (INFERRED: pid 39772 is this run's process, from the order of the blocks and the times).
+- **F0 holds.** From script-1 facts.routes: open-level-kind is 'function', console-command-kind is 'function', client-travel-internal-kind is 'undefined' (the control), and pc-console-command-kind and pc-client-travel-kind are both 'undefined'. registry.helpers is 'none' ('no asset registry binding in this script layer'). facts.mode: min-players 6, max-players 6, max-players-per-team 3, waiting-to-start-seconds 120, delayed-start 0, max-bots 5, max-rounds-per-match 14. The comparison of facts.mode with matchload1's values was not made.
+- **T1 holds.** From script-2: travel-asked is true, route 'level', form 'long', map 'Greenbelt_P', level '/Game/Maps/Production/Greenbelt/Greenbelt_P', options 'game=/Game/Gameplay/GameModes/BP_DefusalGameMode.BP_DefusalGameMode_C'. source is 'guessed: ...' (the registry did not answer), call 'LibGameplay.OpenLevel(GWorld, level, true, options)', called 1, returned 'none', travel-type 'absolute', at 1562 ms.
+- **L1 occurred.** The transcript has 'match: the new world answered ready 6 s after the travel, on try 1' at 01:07:08.596. In feel-matchload2-match-ready.json, sees.level is 'Greenbelt_P', sees.net-mode is 0 and sees.mode-class is BP_DefusalGameMode_C, so the game= option was taken. sees.state is BP_DefusalGameState_C, match-state 'WaitingToStart', and pawn 'none'.
+- **W1 holds.** From script-3 watch: started is true. once.level is Greenbelt_P. once.mode-class, state-class and controller-class are BP_DefusalGameMode_C, BP_DefusalGameState_C and BP_SpectrePlayerController_C. Also in once: net-mode 0, waiting-to-start-seconds 120, min-players-field 6, max-players 6, delayed-start 0, elimination-rules 1, objective-manager JS_DefusalObjectiveManager_2147480091, max-avatars-per-player 2 and site-class 'found'. round-timers: Sponsor 30, Preparation 40, Combat 120 and PostCombat 8. Rows: 154 (collect-0..2, ms 0 to 153005), which meets the 140 required. The stop report has tick-errors 0 and cell-errors 0. cost-ms has a max of 0 and a median of 0.
+- **W2 (table).** Three rows: the first, the one change and the last. All three rows have round-state 0, round 0, num-players 1, num-bots 0, min-players 6, min-players-field 6, players-in-array 1, one player with team 0, bot 0, avatars 2, bodies 0, alive 0, pc.pawn 'none', pawn-role 'none', fully-initialized 1, sites 2, planted 0, carrier 'none' and fixed-frame -1.
+
+  | ms | match-state | remaining | frame |
+  |---|---|---|---|
+  | 0 | WaitingToStart | -3.52 | 1490 |
+  | 117008 | Aborted | -120.559 | 8704 |
+  | 153005 | Aborted | -156.557 | 10921 |
+
+- **O2 holds.** match-state is 'WaitingToStart' from the first row, with num-players 1 and min-players 6. 'Aborted' first appears in the row at ms 117008, which is inside the 95,000 to 125,000 window. The last 'state' (script-9) also says 'Aborted'. By the term's own words, the next run is the stand-in: one test-only write chosen on min-players against min-players-field.
+- **O3 does not occur.** No row has 'InProgress'. round-state is always 0, num-bots is always 0 and no player has bot 1. Sites holds at 2 in every row, and feel-matchload2-script-8-match-load-stop.json watch.sites names BP_Obj_Bombsite_A_3 and BP_Obj_Bombsite_B_1. carrier is always 'none'. The findings: no bots (FillBots) and no bomb hand-out. The sites are present.
+- **O4: not advancing, by the letter.** fixed-frame is -1 in all 154 rows, while frame rises in every row (1490 to 10921, which is monotonic). The cell is a number, not an error (cell-errors 0), so the "not read" clause does not apply. That -1 means "no fixed tick running" is INFERRED. See the surprise below.
+- **P1 holds.** Script-4: started true, count 6, gap 25000. Script-10 state: asked-count 6, failed 0. Runner line: 'pictures: 6 moved to logs as shot-matchload2-001 to shot-matchload2-006'. What they show: 001, 003 and 006 were opened, and each is a black screen with 'LOADING' and the logo at the bottom right. None shows the menu or the map. 002, 004 and 005 have nearly the same size (20.4 to 20.5 KB) and are INFERRED to be the same.
+- **O1a, O1b, O1c, O5: did not occur.** The game was closed by the runner.
+- **S9 holds.** The transcript has 'completed with the game still running', 'stop-client: Project test client stopped.', 'game exit code 0xFFFFFFFF at 01:09:46 (closed by this runner)', 'saved settings unchanged', 'saved settings: no new file in Saved\Config\WindowsClient or Saved\SaveGames' and 'window guard:'. runtime/aim-presentation.txt is absent. runtime/local-practice-request.json is dated 01:10:31.23, which matches postcheck2's 'practice start' at 01:10:31.228, so it was not written by this run. read-blackbox prints 'exit path: NOT OBSERVED: the process was killed or terminated itself without unloading', which has no 'unhandled exception'. In read-crash-dump list, the newest folder is 2026-11-29 01:31:13. git status shows only FIRST-PRINCIPLES.md and tools/tests/match-experiment-dry-run.ps1 as modified, and nothing untracked outside logs/. The block's own files were committed in aaedc33 (00:57:36), before the block started.
+- **Written down.** script-1 cost-ms is 618. The first unanswered poll: none; the first poll at 6 s answered ready.
+
+## Not foreseen
+- The picture series only ever showed the loading screen: all six frames over about 125 s, while the world answered Greenbelt_P with a Defusal game state. INFERRED: the loading screen stays up with no pawn spawned.
+- fixed-frame -1 from LibFixedTick.GetCurrentFrame. O4 reads this as "not advancing", but -1 may be a "no fixed tick" sentinel rather than a frozen count (INFERRED).
+- The pawn was 'none' and the player had bodies 0 for the whole watch.
+
+postcheck2: P0, P1, P2 and S9 hold. hands-off-postcheck2.txt has '35 setup steps' at line 11, the feedback PASS line at line 26, 'rounds 12 -> 6' at line 24, and 'closed by this runner' at line 40.

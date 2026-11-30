@@ -164,6 +164,32 @@ Check ([bool]$report) 'L the end report sits inside if ($MatchExperiment) { ... 
 $fin = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.TryStatementAst] -and $n.Finally -and $n.Finally.Extent.Text -match 'saved settings unchanged' }, $true)
 Check ($fin -and $report -and $fin.Finally.Extent.StartOffset -lt $report.Extent.StartOffset -and $report.Extent.EndOffset -le $fin.Finally.Extent.EndOffset) 'L the end report is in the runner''s finally block'
 
+# M. (block-1130c) The -MatchTravel check takes the probe's route words and still refuses others.
+$check = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.BinaryExpressionAst] -and $n.Left.Extent.Text -eq '$MatchTravel' -and $n.Operator -eq 'Inotmatch' }, $true)
+Check ([bool]$check) 'M the -MatchTravel check exists'
+if ($check) {
+    $pattern = $check.Right.Value
+    foreach ($ok in 'travel', 'travel-guess', 'travel-Greenbelt_P', 'travel-level-long-Greenbelt_P', 'travel-console-long-Greenbelt_P', 'travel-level-short-Greenbelt_P', 'travel-console-short-Metro_P') { Check ($ok -match $pattern) "M accepted: $ok" }
+    foreach ($bad in 'travel-level-Greenbelt_P', 'travel-open-long-Greenbelt_P', 'travel-level-long-Greenbelt', "travel-level-long-Green';x", 'facts', 'travel-level-long-') { Check ($bad -notmatch $pattern) "M refused: $bad" }
+}
+# M2. A route word passes through to the probe unchanged and is saved under its own name.
+$MatchTravel = 'travel-level-long-Greenbelt_P'
+Reset { param($w) switch -regex ($w) { '^travel-level-long-Greenbelt_P$' { return '{"word":"travel-level-long-Greenbelt_P","travel-asked":true}' } '^state$' { return '{"ready":1}' } '^watch$' { return '{"started":true}' } }; return '{"done":true}' }
+Invoke-MatchExperiment
+Check ((($script:words | Select-Object -First 2) -join ',') -eq 'facts,travel-level-long-Greenbelt_P') "M2 the route word is sent: $(($script:words | Select-Object -First 2) -join ',')"
+Check ($script:saved -contains 'script-2-match-load-travel-level-long-Greenbelt_P') 'M2 its reply is saved under its own name'
+Check ($script:words -contains 'watch') 'M2 the path goes on as for travel'
+# N. (block-1130c) The menu realm that asked the travel keeps answering: six answers in a row end the wait; no watch.
+Reset { param($w) switch -regex ($w) { '^travel' { return '{"travel-asked":true}' } '^state$' { return '{"word":"state","ready":0,"sees":{"level":"MainMenu","knows-travel":1},"not-ready":"still the main menu"}' } }; return '{}' }
+Invoke-MatchExperiment
+Check (($script:words -join ',') -eq 'facts,travel-level-long-Greenbelt_P,state,state,state,state,state,state') "N six same-realm answers end the wait: $($script:words -join ',')"
+Check (@($script:said | Where-Object { $_ -like 'match: the menu that asked the travel still answers*the engine did not take the travel' }).Count -eq 1) 'N says the engine did not take the travel'
+# N2. Answers that time out (the load running) break the run of same-realm answers.
+Reset { param($w) switch -regex ($w) { '^travel' { return '{"travel-asked":true}' } '^state$' { $script:polls++; if ($script:polls -le 5) { return '{"ready":0,"sees":{"level":"MainMenu","knows-travel":1},"not-ready":"still the main menu"}' }; if ($script:polls -le 8) { throw 'The local game did not return a script result before the timeout.' }; return '{"ready":1}' } '^watch$' { return '{"started":true}' } }; return '{"done":true}' }
+Invoke-MatchExperiment
+Check ($script:words -contains 'watch') 'N2 five same-realm answers, then a load, then ready: the watch runs'
+$MatchTravel = 'travel'
+
 # H. The runner's top level: the branch holds the Practice request, the range wait and the stage loop.
 $if = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '$MatchExperiment' -and $n.ElseClause }, $true)
 Check ([bool]$if) 'H the branch if ($MatchExperiment) { ... } else { ... } exists'
