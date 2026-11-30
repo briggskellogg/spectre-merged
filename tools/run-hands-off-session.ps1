@@ -95,6 +95,10 @@
 # closes the test game (the bridge cannot travel back from a match map: it finds its world only by the range's name).
 # While the watch runs, a quiet 'state' every 10 s ends the wait early if the watch's world has gone (match-watch-gone).
 # At the end it also names any file that is new in Saved\Config\WindowsClient or Saved\SaveGames (not removed).
+# block-1130c (tools/pending/block-1130c/match-travel.md): -MatchTravel also takes the probe's route words
+# travel-<level|console>-<long|short>-<Map>_P; and if the menu realm that asked the travel still answers six polls
+# in a row (about 30 s; a map load blocks the game thread, so that realm cannot answer once loading began), the
+# wait ends with 'match: the menu that asked the travel still answers ...: the engine did not take the travel'.
 param([string]$Tag = 'auto',
       [string[]]$Stages = @('idle','frames','aim','recoil','reload','move','dummy','leave','reenter'),
       [int]$IdleSeconds = 20, [int]$BuildVersion = 0, [switch]$KeepOpen, [switch]$Visible, [switch]$DirectRange,
@@ -105,7 +109,7 @@ $ErrorActionPreference = 'Stop'
 # Started with -File, a comma-separated list arrives as one string, not an array.
 $Stages = @($Stages | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($MatchExperiment -and $DirectRange) { throw '-MatchExperiment never asks for the range: -DirectRange is refused with it.' }
-if ($MatchExperiment -and $MatchTravel -notmatch '^travel(-guess|-[A-Za-z]+_P)?$') { throw "-MatchTravel '$MatchTravel' is not a travel word of mod/probe/match-load.js." }
+if ($MatchExperiment -and $MatchTravel -notmatch '^travel(-guess|-[A-Za-z]+_P|-(level|console)-(long|short)-[A-Za-z]+_P)?$') { throw "-MatchTravel '$MatchTravel' is not a travel word of mod/probe/match-load.js." }
 if ($MatchExperiment -and $MatchPictures -notmatch '^[A-Za-z0-9._-]*$') { throw "-MatchPictures '$MatchPictures' refused." }
 if ($MatchExperiment) { $Stages = @(); $LoadStages = '' }
 $root = Split-Path $PSScriptRoot -Parent
@@ -1398,7 +1402,7 @@ function Invoke-MatchExperiment {
     if ("$travel" -notmatch '"travel-asked":true') { Say 'match: no travel was made (the reply above says why); the session ends here'; return }
     $travelAt = [datetime]::UtcNow
     # While the level loads a script cannot be answered: those tries time out quietly (as the -LoadStages tries do).
-    $ready = $null; $menuAgain = 0; $tries = 0; $last = ''
+    $ready = $null; $menuAgain = 0; $menuSame = 0; $tries = 0; $last = ''
     $deadline = $travelAt.AddSeconds($MatchLoadSeconds)
     do {
         Start-Sleep -Seconds 5
@@ -1409,6 +1413,9 @@ function Invoke-MatchExperiment {
         if ("$state" -match '"ready":1') { $ready = $state; break }
         # A fresh realm on the main menu that knows of no travel: the travel failed and the menu came back.
         if ("$state" -match '"not-ready":"still the main menu"' -and "$state" -match '"knows-travel":0') { $menuAgain++; if ($menuAgain -ge 2) { Say 'match: the main menu came back in a fresh script realm: the travel did not reach the map'; return } }
+        # block-1130c: the realm that asked the travel answering again and again means the load never began.
+        if ("$state" -match '"not-ready":"still the main menu"' -and "$state" -match '"knows-travel":1') { $menuSame++ } else { $menuSame = 0 }
+        if ($menuSame -ge 6) { Say ('match: the menu that asked the travel still answers {0:0} s after it ({1} answers in a row): the engine did not take the travel' -f ([datetime]::UtcNow - $travelAt).TotalSeconds, $menuSame); return }
     } while ([datetime]::UtcNow -lt $deadline)
     if (!$ready) { Say "match: the new world never answered ready ($tries tries in $MatchLoadSeconds s)"; return }
     Save 'match-ready' $ready

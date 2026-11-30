@@ -1,6 +1,7 @@
-// PROBE, for an unattended test session only (block-1130, session 'matchload1'). Not part
-// of any build and not a step of the range setup. Unmeasured: it has never run in the game.
-// Notes and terms: tools/pending/block-1130/matchload.md.
+// PROBE, for an unattended test session only (block-1130, session 'matchload1'; block-1130c,
+// sessions 'matchload2' to 'matchload4'). Not part of any build and not a step of the range
+// setup. MEASURED once (matchload1): 'facts' and the refusal of 'travel'; the rest never ran.
+// Notes and terms: tools/pending/block-1130/matchload.md, tools/pending/block-1130c/match-travel.md.
 //
 // What it is for. agent/MATCH-WITHOUT-SERVER.md section 5 and agent/ROADMAP-FULL-MATCH.md
 // (stage 1 and its second reading): load one match map from the main menu with the game's
@@ -41,6 +42,23 @@
 //                    <package path>?game=/Game/Gameplay/GameModes/BP_DefusalGameMode.BP_DefusalGameMode_C
 //                    (the full class path; the 'Defusal' alias lacks _C, DefaultEngine.ini 432).
 //   travel-<Map>_P   the same, only that one of the five names, only from the registry.
+//   travel-<route>-<form>-<Map>_P   (block-1130c, tools/pending/block-1130c/match-travel.md) ONE call of
+//                    another of the game's own ways to change maps, refused unless in the main menu with
+//                    the menu controller, no travel asked in this realm, <Map>_P one of the five and the
+//                    route's function a function here. Routes: 'level' calls
+//                    LibGameplay.OpenLevel(GWorld, <level>, true, <options>) (LibGameplay = UGameplayStatics,
+//                    bundle 197091; OpenLevel is a reflected function of GameplayStatics, logs/native-objects.tsv
+//                    20130; bAbsolute true is TRAVEL_Absolute, as the bridge's call); 'console' calls
+//                    UKismetSystemLibrary.ExecuteConsoleCommand(GWorld, 'open <level>?<options>', <menu pc>)
+//                    (the call mod/probe/screen-shot.js makes for 'shot', MEASURED by the pictures; the
+//                    engine's OPEN command word is in the image, UTF-16 at 0x7b8bd38, used at 0x5d237eb and
+//                    0x588ab4c). Forms: 'long' is the registry's path when the facts name one, otherwise the
+//                    GUESSED /Game/Maps/Production/<Name>/<Name>_P, the file the pak listing
+//                    logs/map-file-list.txt names (Greenbelt_P line 271; the range's file, whose path is
+//                    MEASURED to load, is listed the same way, line 666); 'short' is the bare <Map>_P, which
+//                    the engine is expected to look up itself (INFERRED, never seen in this game). <options>
+//                    is game=<the Defusal class path>. The reply records the route, the exact call, the
+//                    level, the options (or the command) and the source, 'read' or 'guessed'.
 //   travel-guess     the registry's path when it names Greenbelt_P (or another of the five);
 //                    otherwise a GUESSED path /Game/Maps/Production/Greenbelt/Greenbelt_P, the
 //                    pattern of ShootingRange_P and Tutorial_P (READ DefaultEngine.ini 433-434).
@@ -203,9 +221,19 @@
    m['min-players-kind']=kind(cdo,'GetMinPlayers');
    return m;
   };
+  // The travel routes this realm offers, by kind only: nothing is called (block-1130c).
+  const statics=()=>{try{return typeof LibGameplay!=='undefined'?LibGameplay:null;}catch(e){return null;}};
+  const system=()=>{try{return typeof UKismetSystemLibrary!=='undefined'?UKismetSystemLibrary:null;}catch(e){return null;}};
+  const readRoutes=()=>{
+   const pc=pcNow();
+   return {'open-level-kind':kind(statics(),'OpenLevel'),'console-command-kind':kind(system(),'ExecuteConsoleCommand'),
+    'client-travel-internal-kind':kind(pc,'ClientTravelInternal'),'pc-console-command-kind':kind(pc,'ConsoleCommand'),
+    'pc-client-travel-kind':kind(pc,'ClientTravel')};
+  };
   const readFacts=()=>{
    const t0=Date.now();
    const f={at:at(),where:sees()};
+   try{f.routes=readRoutes();}catch(e){fail('routes',e);f.routes={error:'error: '+text(e).slice(0,120)};}
    try{f.registry=readRegistry();}catch(e){fail('registry',e);f.registry={error:'error: '+text(e).slice(0,120)};}
    try{f.mode=readMode();}catch(e){fail('mode',e);f.mode={error:'error: '+text(e).slice(0,120)};}
    f['cost-ms']=Date.now()-t0;
@@ -336,6 +364,44 @@
    st.facts=readFacts();
    return fit({word,facts:st.facts,report:report()});
   }
+  const routeWord=/^travel-(level|console)-(long|short)-([A-Za-z]+_P)$/.exec(word);
+  if(routeWord){
+   const route=routeWord[1],form=routeWord[2],map=routeWord[3];
+   const where=sees();
+   const refuse=why=>say({word,'travel-asked':false,refused:why,where,travel:st.travel||'none',report:report()});
+   if(st.travel)return refuse('a travel was already asked in this world');
+   if(where.level!==MENU_LEVEL)return refuse('not the main menu');
+   const pc=pcNow();
+   if(!pc||text(pc).indexOf(MENU_PC)<0)return refuse('not the menu controller');
+   if(MAPS.indexOf(map)<0)return refuse('not one of the five match maps: '+map.slice(0,40));
+   const lib=route==='level'?statics():system();
+   const fk=route==='level'?kind(lib,'OpenLevel'):kind(lib,'ExecuteConsoleCommand');
+   if(fk!=='function')return refuse('the '+route+' route function is not a function here: '+fk);
+   if(!st.facts)st.facts=readFacts();
+   let level=map,source='guessed: the short name '+map+'; the engine is expected to find the package itself (INFERRED, not seen in this game)';
+   if(form==='long'){
+    const named=(st.facts&&st.facts.registry&&st.facts.registry['match-maps'])||{};
+    const p=named[map];
+    if(typeof p==='string'&&p.indexOf('/')===0){level=p;source='read: asset registry';}
+    else{level=GUESS_ROOT+map.replace(/_P$/,'')+'/'+map;source='guessed: '+level+', the file the pak listing logs/map-file-list.txt names, not confirmed by this game';}
+   }
+   const options=spelled('ga|me=')+MODE_PATH;
+   const url=level+'?'+options;
+   if(url.length>=1000)return refuse('url too long');
+   st.travel={route,form,map,level,options,url,source,word,at:at(),called:0,'travel-type':'absolute',seamless:0};
+   if(route==='level'){
+    st.travel.call='LibGameplay.'+spelled('Open|Level')+'(GWorld, level, true, options)';
+    try{const back=lib.OpenLevel(GWorld,level,true,options);st.travel.called=1;st.travel.returned=back===undefined?'none':typeof back;}
+    catch(e){fail('travel call',e);st.travel.error=text(e).slice(0,160);}
+   }else{
+    const command=spelled('op|en ')+url;
+    st.travel.command=command;
+    st.travel.call='UKismetSystemLibrary.'+spelled('Execute|Console|Command')+'(GWorld, command, menu controller)';
+    try{const back=lib.ExecuteConsoleCommand(GWorld,command,pc);st.travel.called=1;st.travel.returned=back===undefined?'none':typeof back;}
+    catch(e){fail('travel call',e);st.travel.error=text(e).slice(0,160);}
+   }
+   return say({word,'travel-asked':st.travel.called===1,travel:st.travel,where,report:report()});
+  }
   if(word==='travel'||word.indexOf('travel-')===0){
    const where=sees();
    const refuse=why=>say({word,'travel-asked':false,refused:why,where,travel:st.travel||'none',report:report()});
@@ -395,7 +461,7 @@
    global.matchLoad=undefined;
    return say({word,stopped,removed:global.matchLoad===undefined,report:rep});
   }
-  return say({word,error:'unknown word',words:['facts','travel','travel-guess','travel-<Map>_P','state','watch','report','collect','collect-<n>','stop']});
+  return say({word,error:'unknown word',words:['facts','travel','travel-guess','travel-<Map>_P','travel-<level|console>-<long|short>-<Map>_P','state','watch','report','collect','collect-<n>','stop']});
  }catch(e){
   return say({word,error:text(e).slice(0,200)});
  }

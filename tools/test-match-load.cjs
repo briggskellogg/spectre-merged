@@ -48,7 +48,9 @@ function fixture(opt={},src=source){
  const level=()=>{if(w.levelThrows)throw new Error('level broke');return w.world==='menu'?'MainMenu':'Greenbelt_P';};
  const ctx={
   LibJavascript:{GetNetMode:()=>0},
+  UKismetSystemLibrary:{ExecuteConsoleCommand:(world,command,player)=>{calls.push(['console',command,player===menuPc?'menu-pc':String(player),world===ctx.GWorld]);if(w.routeThrows)throw new Error('console refused');}},
   LibGameplay:{GetCurrentLevelName:()=>level(),
+   OpenLevel:(world,levelName,absolute,options)=>{calls.push(['open-level',levelName,absolute,options,world===ctx.GWorld]);if(w.routeThrows)throw new Error('open refused');},
    GetPlayerController:()=>w.world==='menu'?menuPc:matchPc,
    GetGameMode:()=>w.world==='menu'?menuGm:(w.world==='loading'||w.noMode?null:gm),
    GetGameState:()=>w.world==='match'?gs:null,
@@ -216,4 +218,53 @@ test('18 stop clears the timer and removes the global; collect afterwards says n
 test('19 a second watch in the same world is refused',()=>{
  const f=fixture({world:'match'});f.send('watch');assert.equal(f.send('watch')['already-watching'],true);assert.equal(f.timers.size,1);
  f.advance(200000);assert.equal(f.send('watch')['watched-before'],true);assert.equal(f.timers.size,0);
+});
+
+// block-1130c: the routes 'level' (OpenLevel) and 'console' (ExecuteConsoleCommand 'open ...').
+const routeCalls=f=>f.calls.filter(c=>Array.isArray(c)&&(c[0]==='open-level'||c[0]==='console'));
+const LISTED='/Game/Maps/Production/Greenbelt/Greenbelt_P';
+
+test('20 facts name the route kinds and call none of them',()=>{
+ const f=fixture();const r=f.send('facts').facts.routes;
+ assert.equal(r['open-level-kind'],'function');assert.equal(r['console-command-kind'],'function');assert.equal(r['client-travel-internal-kind'],'function');
+ assert.equal(r['pc-console-command-kind'],'undefined');assert.equal(routeCalls(f).length,0);assert.equal(travels(f).length,0);
+ const g=fixture();delete g.ctx.LibGameplay.OpenLevel;delete g.ctx.UKismetSystemLibrary;const s=g.send('facts').facts.routes;
+ assert.equal(s['open-level-kind'],'undefined');assert.equal(s['console-command-kind'],'no object');
+});
+
+test('21 travel-level-long: one OpenLevel call, absolute, game= the Defusal class; guessed without the registry, read with it',()=>{
+ const f=fixture({registry:'none'});const r=f.send('travel-level-long-Greenbelt_P');
+ assert.equal(r['travel-asked'],true);assert.equal(r.travel.route,'level');assert.equal(r.travel.level,LISTED);
+ assert.match(r.travel.source,/^guessed: .*map-file-list/);assert.equal(r.travel.options,'game='+MODE);assert.equal(r.travel.url,LISTED+'?game='+MODE);
+ assert.match(r.travel.call,/^LibGameplay\.OpenLevel\(GWorld, level, true, options\)$/);assert.equal(r.travel.returned,'none');
+ assert.deepEqual(routeCalls(f),[['open-level',LISTED,true,'game='+MODE,true]]);assert.equal(travels(f).length,0);
+ assert.match(f.send('travel-console-long-Greenbelt_P').refused,/already asked/);assert.match(f.send('travel').refused,/already asked/);assert.equal(routeCalls(f).length,1);
+ const g=fixture();assert.equal(g.send('travel-level-long-Junction_P').travel.source,'read: asset registry');
+ assert.deepEqual(f.writes,[]);
+});
+
+test('22 travel-console-long: one console call with the menu controller, the command recorded',()=>{
+ const f=fixture({registry:'none'});const r=f.send('travel-console-long-Greenbelt_P');
+ assert.equal(r['travel-asked'],true);assert.equal(r.travel.command,'open '+LISTED+'?game='+MODE);
+ assert.match(r.travel.call,/^UKismetSystemLibrary\.ExecuteConsoleCommand\(GWorld, command, menu controller\)$/);
+ assert.deepEqual(routeCalls(f),[['console','open '+LISTED+'?game='+MODE,'menu-pc',true]]);assert.equal(travels(f).length,0);
+});
+
+test('23 short forms take the bare map name and say guessed',()=>{
+ const f=fixture();const r=f.send('travel-level-short-Greenbelt_P');
+ assert.equal(r.travel.level,'Greenbelt_P');assert.match(r.travel.source,/^guessed: the short name/);assert.deepEqual(routeCalls(f)[0].slice(0,4),['open-level','Greenbelt_P',true,'game='+MODE]);
+ const g=fixture();assert.equal(g.send('travel-console-short-Metro_P').travel.command,'open Metro_P?game='+MODE);
+});
+
+test('24 break: refusals call nothing; a throwing call is recorded, not thrown, and blocks a second travel',()=>{
+ const a=fixture({world:'match'});assert.match(a.send('travel-level-long-Greenbelt_P').refused,/not the main menu/);
+ const b=fixture();b.ctx.LibGameplay.GetPlayerController=()=>({toString:()=>'[BP_ShootingRangeController_C_0]'});assert.match(b.send('travel-level-long-Greenbelt_P').refused,/not the menu controller/);
+ const c=fixture();delete c.ctx.LibGameplay.OpenLevel;assert.equal(c.send('travel-level-long-Greenbelt_P').refused,'the level route function is not a function here: undefined');
+ const d=fixture();delete d.ctx.UKismetSystemLibrary;assert.equal(d.send('travel-console-long-Greenbelt_P').refused,'the console route function is not a function here: no object');
+ const e=fixture();assert.match(e.send('travel-level-long-Atlantis_P').refused,/not one of the five/);
+ for(const x of [a,b,c,d,e]){assert.equal(routeCalls(x).length,0);assert.equal(travels(x).length,0);}
+ const f=fixture();f.w.routeThrows=true;const r=f.send('travel-level-short-Canal_P');
+ assert.equal(r['travel-asked'],false);assert.equal(r.travel.called,0);assert.match(r.travel.error,/open refused/);assert.equal(r.report.errors.length,1);
+ assert.match(f.send('travel-console-short-Canal_P').refused,/already asked/);
+ const s=f.send('state');assert.equal(s.sees['knows-travel'],1);
 });
