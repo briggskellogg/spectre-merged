@@ -1351,6 +1351,16 @@ The script stage with the word `report` only reads the adapter the setup install
 
 First step, started at 17:30 and file-only: one reader per kit, each checked by a second, in two batches of three. For every item: what it does in the original (from its script), what happens here (from the walk's recording), the step at which it stops and why, and the smallest recovery that lets the game's own code do the work, or that there is none. The causes get short tags so that items of different kits with the same cause can be repaired by one mechanism. Notes go to `tools/pending/kits/<kit>.md`. Nothing is built or changed in this step.
 
+**The six kits, read item by item (17:30 to 18:10): what works, what does not, and why.** Twelve agents, file-only: one reader per kit and a second who re-derived each finding. The notes are `tools/pending/kits/<kit>.md` (each with a "Second reading"); `tools/pending/kits/summary.md` has every item with its cause, the recovery and the second reader's verdict. In short, of the eighteen items:
+
+- Six work already, most of them unseen by the walk's probe: Ghostlink's Partition (the wall is built, lives its five seconds and winds down), Vector Dynamics' Dual Amp and Vector Wall, Umbra's Pulsefinder, Monark's Forcefield and Prepared Wall. For some of these one thing is still open (whether the Partition's segments switch their distortion on; whether a projectile is drawn in flight).
+- Seven stop at the same place as Morrgen's trap: the placed or spawned actor has a state machine that nothing in this client starts, because the server's start line was cut from this build. Ghostlink's Dead Zone field, Vector Dynamics' Nano Sphere, Ryker's Wave Scan and Arc Sentry, the eighth kit's Patches and Pathmaker dome, Monark's Siphon Wave; for some of them a further server step is missing too (a spawn, an overlap binding).
+- Umbra's Glare Burst has its machine's start in a branch that is not taken here; Ryker's Hull Mine has an overlap handler that nothing binds (the same trace as the proximity mine the trap's review read).
+- Three thrown things (Umbra's Recon Wing, the eighth kit's Dazzler, Vector Wall in flight) are of projectile classes the bridge's display step does not cover: it names four classes.
+- Ghostlink's Dupe needs an enemy who shoots the clone, which the range's dummy never does.
+
+So one mechanism serves seven items and the trap: start an actor's own machine in its first state once its begin-play has run, as sibling classes whose server lines survive do it. That is being built now as one candidate driven by a table, each entry with its evidence and label; entries whose first state is only inferred sit behind a word of their own. A second builder's work, later: the bridge's projectile display for the other projectile classes (a bridge build), and the two single cases. Nothing is in the player's build yet.
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.
