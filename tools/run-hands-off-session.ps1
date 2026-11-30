@@ -16,7 +16,7 @@
 # copies the flight recorder at every stage boundary, and reports how the
 # process ended. Progress is written to logs/hands-off-<Tag>.txt as it happens.
 #
-# Stages: idle, pace, stack, scene, symbols, census, aim, aimtrace, recoil, reload, recoilmax, move, dummy, hitfacts, gate, hits, hitsetup,
+# Stages: idle, pace, stack, scene, symbols, census, aim, aimtrace, recoil, reload, recoilmax, move, sprint, dummy, hitfacts, gate, hits, hitsetup,
 # abilities, kits, kitsthree, kitsfix, barrier, soundsoff, soundson, soundsreport, serverfacts, combatevents, presentation, dumps, overlapcensus,
 # leave, reenter.
 # 'overlapcensus' (build v63 or later) sends the bridge's overlap census and saves its counts as
@@ -39,6 +39,9 @@
 # 'leave' may be used again after 'reenter'. -HoldHandoff makes the first leave with the bridge's state file
 # held open, so that the bridge's replace of it is refused and the launcher has to continue from the pending copy.
 # 'stack' needs build v55 or later (stack sampler).
+# 'sprint' records two movement probes like 'move' (logs/feel-<Tag>-sprint-out.json facing yaw 0, then
+# logs/feel-<Tag>-sprint-back.json facing yaw 180): forward from 700 ms, the action UseSprintHold pressed at 1700 and
+# released at 2900, forward released at 3300, 4000 ms each. A scripted action, so it cannot see the player's key file.
 # 'aimtrace' (a bridge with the aimtrace command) records the aim presentation frame by frame beside an aim-toggle
 # recording and prints what tools/read-aim-trace.py and tools/count-aim-backsteps.py make of them; it may be used in
 # every range entry. -AimOriginalFirst writes runtime/aim-presentation.txt (the word original) before the launcher
@@ -1528,6 +1531,11 @@ try {
                 Probe 'move-strafe' "{record:'move',face:{yaw:0},script:[{at:700,axis:'MoveRight',value:1},{at:1700,axis:'MoveRight',value:-1},{at:2700,axis:'MoveRight',value:0},{at:3100,action:'Jump',event:0},{at:3200,action:'Jump',event:1}],durationMs:5000,sampleMs:1}" 5000
                 Probe 'move-crouch' "{record:'move',face:{yaw:0},script:[{at:700,action:'UseCrouchHold',event:0},{at:1000,axis:'MoveForward',value:1},{at:2200,action:'UseCrouchHold',event:1},{at:3400,axis:'MoveForward',value:0}],durationMs:4600}" 4600
                 Probe 'move-walk' "{record:'move',face:{yaw:180},script:[{at:700,axis:'MoveForward',value:1},{at:1700,action:'UseWalkHold',event:0},{at:3000,action:'UseWalkHold',event:1},{at:3900,axis:'MoveForward',value:0}],durationMs:4800}" 4800
+            }
+            'sprint' {
+                # Forward, then the sprint action held and released while still going forward; out and back again.
+                Probe 'sprint-out' "{record:'move',face:{yaw:0},script:[{at:700,axis:'MoveForward',value:1},{at:1700,action:'UseSprintHold',event:0},{at:2900,action:'UseSprintHold',event:1},{at:3300,axis:'MoveForward',value:0}],durationMs:4000}" 4000
+                Probe 'sprint-back' "{record:'move',face:{yaw:180},script:[{at:700,axis:'MoveForward',value:1},{at:1700,action:'UseSprintHold',event:0},{at:2900,action:'UseSprintHold',event:1},{at:3300,axis:'MoveForward',value:0}],durationMs:4000}" 4000
             }
             'dummy' {
                 $walk = $null
