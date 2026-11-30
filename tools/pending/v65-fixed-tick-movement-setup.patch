@@ -1,0 +1,18 @@
+diff --git a/mod/configure-native-local.js b/mod/configure-native-local.js
+index cc6ddfe..6ac9b1b 100644
+--- a/mod/configure-native-local.js
++++ b/mod/configure-native-local.js
+@@ -17,9 +17,10 @@
+  for(const p of pawns){
+      if(!p.HasFixedTickAuthority())throw new Error('Original avatar simulation authority missing');
+      p.Role=2;
+-     // Native movement-state +0x108: uses the simulated body for local rendering.
+-     // Exact source name is unavailable; it is not a movement/physics replacement.
+-     p.SpectreMovement.SpectreMovementState['^ABCEV9TQHm60E+JETnxhPlGLe']=true;
++     // The movement state's sub-tick switch (state +0x108, '^ABCEV9TQHm60E+JETnxhPlGLe') is left at the
++     // game's own default, false, so the movement is stepped by the game's fixed tick and presented by
++     // its own interpolation. It was set true here from November 3 until this change
++     // (see tools/pending/sprint/time-slice.md).
+  }
+  if(global.nativeLocalController!==pc){
+      pc.AddClientIgnoresServerViewTargetReason('Spectre Merged local practice');
