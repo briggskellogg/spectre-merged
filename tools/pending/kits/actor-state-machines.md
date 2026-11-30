@@ -37,6 +37,10 @@ Everything below is the trap candidate's, generalised; nothing was re-derived.
   (that entry alone, no INFERRED binding), `install-inferred-<key>` (that entry with its INFERRED bindings), `report`,
   `pause`, `resume`, `remove`. Machines started stay running after `remove` (as the trap's do); a wrapped step is put
   back only if the wrapper is still the one in place.
+  Changed after the five kit runs (section "The setup step" below): no word and `install` now take only the entries
+  proven in the game (word key `proven::`); the meaning `install` had in those runs moved to `install-all` (word key
+  `plain::`, as their reports show it). The other words keep their meaning. The commands in `proving-runs.json` are the
+  record of what ran; run again today, their `install` would take the three proven entries only.
 
 ## 1. The table
 
@@ -380,3 +384,366 @@ Open after this review, beyond section 6:
 - (b) the sentry binding's repeated spotting;
 - (c) `install-inferred` including the stuck waves;
 - (d) the glare burst flash having no team test, so its place decides whether the player is flashed.
+
+## The setup step
+
+Built November 29, 2026, after the five kit runs, offline. Nothing here has run in the game, nothing was applied or
+committed. Labels as at the top: READ (file:line), MEASURED (a log, a recording or a test run of this session), INFERRED.
+
+### S1. Entries proven in the game, and the words
+
+The candidate's table has a field `proven` with the tag of the run in which the entry passed every deciding term
+(READ `mod/candidate/actor-state-machines.js`, header "Proven in the game" and the table):
+
+| key | run | what the run showed (MEASURED, the judge's note) |
+|---|---|---|
+| dead-zone | asmar1 | watch rows active 26703, winding-down 35804 (9,101 ms), gone 36804 (1,000 ms); loop `AR_DistortionField` asked 1, played 1 (`run-asmar1.md` A1, A2) |
+| nano-sphere | asmmom1 | starting-up 25503, seeking 26003 (500 ms), shutting-down 32003 (6,000 ms), gone 33503 (1,500 ms); no draining, never tracked (`run-asmmom1.md` M1) |
+| pathmaker-dome | asmkit81 | shield-grow 26202, shield-active 27203 (1,001 ms), shield-shutting-down 41201 (13,998 ms), shield-collision 0 from then; no gone row (`run-asmkit81.md` K1) |
+
+Every other entry has `proven:''`: glare-burst (asmrecon1 R1 failed by 1 ms on a band written from the script; repeat
+below), wave-scan-dagger (asmlook1: plants a device that then sits idle), arc-sentry (asmlook1 L3 failed: no sweep, the
+search never ends), patches-robot (never spawned), wave-scan-device (INFERRED, never run).
+
+Words now (READ the candidate's header and its word block):
+
+| word | takes | word key in the reply and report |
+|---|---|---|
+| none, `''` or `install` | the proven entries only, no INFERRED binding (none of the three has one) | `proven::` |
+| `install-all` | every DIRECT and SIBLING-IDIOM entry, no INFERRED binding: what `install` meant in the five runs | `plain::` |
+| `install-inferred`, `install-<key>`, `install-inferred-<key>`, `report`, `pause`, `resume`, `remove` | unchanged | unchanged |
+
+`install-all` is checked before the single-entry pattern, so it is not read as a key `all`. The reply to an install and
+the report carry `proven` per entry (the tag, or null). VERSION is 2 (was 1), because the plain word changed meaning.
+Two installs never run side by side: an install under a new word disposes the one before it (its look stops, its wrapped
+steps go back, machines it started keep running) and takes the global `localActorMachines`; the record of actors whose
+start was called (`localActorMachinesStarted`) is shared, so nothing is started twice (READ the candidate, unchanged).
+
+Offline (MEASURED in this session): `node --test tools/test-actor-state-machines.cjs tools/test-actor-machine-watch.cjs
+tools/test-trap-state-machine.cjs tools/test-trap-watch.cjs tools/test-range-leave.cjs` gives tests 68, pass 68 (the
+candidate's 37, the watch's 8, the trap's 20, the leave handler's 3). New tests: the plain word and no word take exactly
+the three proven entries with their runs and start nothing else; `install-all` gives the former set with key `plain::`;
+the words stay apart (repeat answered `already-installed`, a new word replaces the install, unknown words such as
+`install-proven`, `install-all-dead-zone`, `install-` are refused); the setup step is the candidate's code from its first
+code line on and installs the proven entries with no word. Tests that need a non-proven entry now send `install-all`.
+
+Deliberate breaks, rerun: `scratchpad/machines-step/mutate3.cjs` (in this session's scratchpad), results in
+`mutations3.txt` beside it (MEASURED). 13 new breaks of the word handling and the proven mark (among them: the plain
+word takes the former set, `install-all` missing or taking the proven set, no word read as `report`, proven and plain
+sharing one word key, a second install left running beside the first), all 30 earlier candidate breaks of `mutate.cjs`
+and `mutate2.cjs` (the word-handling ones among them: install-all takes INFERRED entries, inferred bindings without
+their word, the single-entry word takes everything, pause ignored; every pattern still found), and 3 breaks of the
+setup file: every one is caught (at least one of the 45 tests of the two files fails), the three controls pass 45.
+
+### S2. The step, prepared and not applied
+
+- `mod/restore-local-actor-state-machines.js`: a header of its own, then the candidate's code from `(function(){` on
+  (checked by `tools/test-actor-state-machines.cjs` and, once the patch is in, by `tools/test-range-setup-manifest.ps1`).
+  No step list names it yet. With no word it installs the three proven entries and returns `{"installed":true,...}`.
+- `tools/pending/v65-actor-state-machines-setup.patch`, a diff of four shared files:
+  - `tools/range-setup-manifest.ps1`: from v65, `S 0 mod/restore-local-actor-state-machines.js "installed":true`
+    directly before `mod/restore-local-navigation.js`, which becomes step 30 of 35 (after `restore-local-offline-ui.js`).
+    Why there: like every adapter step it must come before the step that installs the leave handler that takes it out
+    (each earlier step's test requires that); and it needs nothing but the range itself (it reads `GWorld`,
+    `LocalRangeController`, the script classes, `LibGameplay`, `LibSpectre`, and no other step's adapter or hook), so
+    it is placed last among the adapters, where it depends on no ordering.
+  - `mod/restore-local-navigation.js`: the leave handler disposes `global.localActorMachines` and sets it null, after
+    the kill feed's line.
+  - `tools/test-range-leave.cjs`: `localActorMachines` is in the list of adapters the handler must dispose, in order.
+  - `tools/test-range-setup-manifest.ps1`: the leave handler's line; v60 never has the step; in v65 it is in the list
+    once, directly before the leave handler's step, with exactly that success condition; v65 differs from v60 by the
+    three v65 steps and has 35 steps; the step's code is the candidate's and its plain word takes the proven entries.
+- Checked as the earlier two v65 patches were (MEASURED): `git -c core.autocrlf=false apply --check` passes on the
+  working tree (and `apply --check -R` fails, so it is not applied); in a scratch worktree made with
+  `git -c core.autocrlf=false worktree add --detach`, with the four new or changed files copied in and the patch's
+  edits made there (the patch is that worktree's diff, compared byte for byte), `tools/test-range-setup-manifest.ps1`
+  prints PASS and `node --test` of the leave, candidate, watch, kill-feed and wide-sound tests gives 80 of 80. Five breaks of the
+  patched files were each caught there: the step two places before the leave handler, the leave handler not disposing
+  it (the leave test fails too), the step file not the candidate's code, a wrong success condition, v60 to v64 given
+  the v65 steps. The trap's two tests could not run in the worktree (they need an untracked `runtime/` file); they are
+  not touched by the patch and pass in the working tree. The worktree was removed afterwards.
+- Applying: `git -c core.autocrlf=false apply tools/pending/v65-actor-state-machines-setup.patch`; it comes out again
+  with `apply -R` if a deciding term of the run below fails. Builds v59 to v64 are unaffected (their lists do not change;
+  the leave handler's new line does nothing when the global is not set, as the leave test's third case shows). Step
+counts of the patched list, read by `Get-RangeSetupSteps` on a scratch copy (MEASURED): 0 gives 25, 59 gives 26, 60 to
+64 give 32, 65 gives 35.
+
+### S3. The proving run through the setup (proposed, not run; terms written before any run)
+
+With the patch applied, the ordinary launch path (no `-BuildVersion`), silent (no `-MasterVolume`, no recording):
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag asmsetup1 -Kits AugmentedReality,Momentum,Kit8 -KitPass setup -Stages gate,hitsetup,script:mod/probe/actor-machine-watch.js:start,script:mod/probe/sound-names.js:start,kits,script:mod/probe/actor-machine-watch.js:report:20,script:mod/candidate/actor-state-machines.js:report,script:mod/probe/actor-machine-watch.js:collect,script:mod/probe/sound-names.js:stop,script:mod/probe/actor-machine-watch.js:stop,soundsreport,overlapcensus,leave,reenter,gate,hitsetup,script:mod/candidate/actor-state-machines.js:report,soundsreport,overlapcensus,leave
+
+Script stages, numbered 1 to 8 (one counter per session, not reset by `reenter`; READ runner 306-308), saved as
+`logs/feel-asmsetup1-script-<n>-<file name>-<word>.json`: 1 watch start, 2 names start, 3 watch report, 4 adapter
+report, 5 watch collect, 6 names stop, 7 watch stop; second entry: 8 adapter report. The word `report` only reads the
+adapter the setup installed (`global.localActorMachines`), as `script:mod/candidate/kill-feed.js:report` did in
+killfeed2 (MEASURED `logs/hands-off-killfeed2.txt` line 32) and the sound step's run sound65 read its adapter.
+
+Stage by stage, against `logs/hands-off-asmar1.txt` (line 1 and lines 14-192), `logs/hands-off-killfeed2.txt` (line 1)
+and the runner's header (READ `tools/run-hands-off-session.ps1` 19-80):
+
+| asmsetup1 | asmar1 | killfeed2 | runner header |
+|---|---|---|---|
+| (setup: 35 steps, the adapter installed by step 30) | 34 steps; candidate installed by `script:...:install` in entry 2 only | 34 steps; kill feed installed by its step | setup lines come from the launcher |
+| gate, hitsetup | gate, hitsetup (both entries) | gate, hitsetup (both entries) | `hitsetup` after `gate`, once per range entry |
+| watch start, names start | the same, then capture start-a | (none) | `script:` sends a file under mod/probe or mod/candidate |
+| (no capture) | `sound-capture.js:start-a:1` / `stop:1` | (none) | no `-MasterVolume`: silent, so no recording |
+| kits (three kits, label `setup`) | kits (one kit, label `asm`) | kitsthree | `kits` after `gate`, uses `-Kits` (fragments in the given order) and `-KitPass` |
+| watch report, wait 20 s | wait 12 s (asmkit81 used 20 s, the dome needs 15 s after it is placed) | - | the third field of `script:` is seconds |
+| adapter report (`script:...:report`) | candidate report (entry 2, script 14) | `script:mod/candidate/kill-feed.js:report` | - |
+| watch collect, names stop, watch stop | the same order | - | names stopped before `leave` (its header) |
+| soundsreport, overlapcensus | soundsreport | entry 1: overlapcensus only (census 1 after deathstatus, census 2 after kitsthree); entry 2: soundsreport, overlapcensus (census 3) | `overlapcensus` needs v63 or later; its counter runs over the session, so asmsetup1 prints census 1 and census 2 |
+| (no `remove`) | `script:...:remove` before leave | (no remove) | the leave handler takes the adapter out |
+| leave, reenter | leave, reenter | leave, reenter | `leave` may be used again after `reenter` |
+| gate, hitsetup, adapter report, soundsreport, overlapcensus, leave | entry 2 had the kit walk | the same shape (report, soundsreport, overlapcensus, leave) | - |
+
+Only the first entry walks kits, so the runner's limit that a second walk replaces the first's recording (section 5)
+does not apply: `logs/feel-asmsetup1-kit-setup-Sponsor_<KIT>.json` is written once per kit. The watch's five minutes
+cover the first entry (INFERRED: asmar1's single walk took 37 s from the watch start, so three take about 110 s, plus 20).
+
+Terms (expected numbers from the five asm runs, each named; timing bands are the run's value plus or minus 250 ms,
+for the candidate's 50 ms and the watch's 100 ms looks at both edges, as in section 5):
+
+- T0 build and session (`logs/hands-off-asmsetup1.txt`): "session asmsetup1 starting: build latest"; "(NativeLocal,
+  v65): 35 setup steps ran in-game"; "reenter: second range entry completed its in-game setup"; "damage feedback from
+  the range setup (feedback-1): PASS" and the same for feedback-2; "kits (setup): walked 3 of 3"; the slot lines
+  "slot 2 TertiaryEquipment: item BP_ARDevice_DistortionField_Equipment_C" (asmar1), "slot 2 TertiaryEquipment: item
+  BP_Momentum_Tertiary_LightningBall_Equipment_C" (asmmom1) and "slot 2 TertiaryEquipment: item
+  BP_Vanguard_Tertiary_Pathmaker_Equipment_C" (asmkit81). Written down: the per-kit counts after "walked 3 of 3"
+  (the single walks gave AugmentedReality 3/3, Momentum 0/3, Kit8 1/3).
+- T1 the setup's adapter in entry 1 (`logs/feel-asmsetup1-script-4-actor-state-machines-report.json`): `installed`
+  true, `version` 2, `word` "proven::", `active` true, `enabled` true, `watching` true, `looks` above 0; `entries` has
+  exactly the keys dead-zone, nano-sphere, pathmaker-dome, with `proven` "asmar1", "asmmom1", "asmkit81"; each has
+  `class` "found", `base` "found", `seen` 1, `started` 1, `already-running` 0, `earlier-install` 0, `start-failed` 0,
+  `no-machine` 0, `no-begun-test` 0; `errors` []. `actors[0].rows[0]` is [t0, first label] (active, starting-up,
+  shield-grow) with t0 minus `actors[0]['seen-ms']` from 0 to 300 (asmar1 0, asmmom1 1, asmkit81 1 ms). Row labels in
+  order: dead-zone active, winding-down, gone; nano-sphere starting-up, seeking, shutting-down, gone; pathmaker-dome
+  shield-grow, shield-active, shield-shutting-down (no gone). If T1 fails, the patch comes out (`apply -R`).
+  (Second reader: the install fields, the key set, `proven` and `errors` decide always; the per-entry counts decide
+  only for a kit that T0 shows walked. A kit not walked, or a selection "NOT COMPLETE", leaves that key's counts and
+  its T2 to T6 undecided, and is no reason to take the patch out.)
+- T2 the fault is gone, by the watch (`logs/feel-asmsetup1-script-5-actor-machine-watch-collect.json`; `pages` 1, and
+  `items` is the overview item, `kind` "overview", followed by the actor items, each with a `key`): one actor item
+  of each of the three keys (a missing key: that key undecided, as C1 of section 5); no item of glare-burst,
+  wave-scan-dagger, wave-scan-device, arc-sentry or patches-robot (asmkit81 K2 for the robot). The items' `once`
+  values as in the runs: dead-zone total-duration 10, wind-down-duration 1 (asmar1); nano-sphere seek-duration 6,
+  shutdown-duration 1.5 (asmmom1); pathmaker-dome grow-lifetime 1, shield-active-lifetime 14 (asmkit81). A first row
+  [*,0,"none"] is allowed for each (asmmom1 had one, asmar1 and asmkit81 none).
+- T3 dead-zone (script 5): [ta,1,"active"], [tw,1,"winding-down"] with tw minus ta 9101 +/- 250 (asmar1 script 15),
+  [tg,0,"gone"] with tg minus tw 1000 +/- 250 (asmar1). A gone row before winding-down: undecided (the Momentum kit is
+  selected right after this kit's slots; whether a selection removes placed actors is open, section 6).
+- T4 nano-sphere (script 5): [t1,1,"starting-up"], [ts,1,"seeking"] with ts minus t1 500 +/- 250, [td,1,"shutting-down"]
+  with td minus ts 6000 +/- 250, [tg,0,"gone"] with tg minus td 1500 +/- 250 (all asmmom1 script 15); no "draining" row;
+  `tracked` false in every fact; a fact between ts and td with `overlap-collision` 1 (asmmom1). A gone row before
+  shutting-down: undecided.
+- T5 pathmaker-dome (script 5): [tg,1,"shield-grow"], [ta,1,"shield-active"] with ta minus tg 1001 +/- 250,
+  [tsd,1,"shield-shutting-down"] with tsd minus ta 13998 +/- 250 (both asmkit81 script 15), a fact at or after tsd
+  with `shield-collision` 0; no gone row (asmkit81: ended null).
+- T6 sounds (`logs/feel-asmsetup1-script-6-sound-names-stop.json`, `loops` rows [name, asked, played, silent, other]):
+  a row named by the dead-zone item's `once['loop-name']` with asked 1 or more and played 1 or more (asmar1:
+  ["AR_DistortionField",1,1,0,0]); a row named by the dome's `once['loop-name']` with asked 1 or more and played 1 or
+  more (asmkit81: ["Vanguard_Tertiary_ShieldRecall",1,1,0,0]). Written down, not deciding: the "Momentum_LightningBall"
+  row (asmmom1: asked 1, played 0, silent 1). (Second reader: the five runs counted these loops in entry 2 only; that
+  the probe also counts loops in a FIRST entry, where its start reply lists the two wrapped names rewritten, is
+  MEASURED: `logs/feel-asmmom1-script-7-sound-names-stop.json` loops [["Momentum_ReflectionPoint",1,1,0,0]] and
+  `logs/feel-names1-script-2-sound-names-stop.json` seven loop rows, both first entries.)
+- T7 the second entry (`logs/feel-asmsetup1-script-8-actor-state-machines-report.json`): `installed` true, `version` 2,
+  `word` "proven::", `active` true, `watching` true, `looks` above 0, the same three keys each with `seen` 0 and
+  `started` 0, `errors` []: the second range entry's setup installed the step again.
+- T8 the rest of the build: both census lines "instances in the range world still on an image table: 0 (must be 0:
+  holds)" (killfeed2); "game still running 30 s after leaving the range" twice; "session asmsetup1 completed with the
+  game still running"; "closed by this runner" in the exit line; `python tools/read-blackbox.py
+  logs/blackbox-asmsetup1.bin` prints "exit path:" without "unhandled exception"; `python tools/read-crash-dump.py
+  list` shows no folder newer than the run's start (C5 of section 5).
+
+Not shown by this run: that the leave handler disposed the adapter (the script context ends with the level, so nothing
+can be read after `leave`; T7 shows only that the next entry has a fresh install). That part rests on the offline leave
+test (MEASURED in the worktree) and is INFERRED for the game.
+
+### S4. The Glare Burst repeat: why not in the second entry, and how it is to be run
+
+Two installs do not coexist (S1): `install-glare-burst` disposes the setup's adapter and takes its global for the rest of
+that range entry. And `-Kits` is one list for the whole session (READ runner 891: `kits` takes `$Kits` in every entry),
+so a second entry of asmsetup1 could not walk Recon alone. So the repeat is a session of its own, run after
+asmsetup1 with the patch applied: asmrecon1's command with a new tag and, in its install stage, the word
+`install-glare-burst` in place of `install` (which now takes the proven entries only and would not start the drone):
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag asmrecon2 -MasterVolume 0.15 -Kits Recon -KitPass asm -Stages gate,hitsetup,script:mod/probe/actor-machine-watch.js:start,script:mod/probe/sound-names.js:start,script:mod/probe/sound-capture.js:start-a:1,kits,script:mod/probe/actor-machine-watch.js:report:6,script:mod/probe/actor-machine-watch.js:collect,script:mod/probe/sound-capture.js:stop:1,script:mod/probe/sound-names.js:stop,script:mod/probe/actor-machine-watch.js:stop,soundsreport,leave,reenter,gate,hitsetup,script:mod/candidate/actor-state-machines.js:install-glare-burst,script:mod/probe/actor-machine-watch.js:start,script:mod/probe/sound-names.js:start,script:mod/probe/sound-capture.js:start-b:1,kits,script:mod/probe/actor-machine-watch.js:report:6,script:mod/candidate/actor-state-machines.js:report,script:mod/probe/actor-machine-watch.js:collect,script:mod/probe/sound-capture.js:stop:1,script:mod/probe/sound-names.js:stop,script:mod/probe/actor-machine-watch.js:stop,soundsreport,script:mod/candidate/actor-state-machines.js:remove,leave
+
+The stage list is asmrecon1's stage for stage (READ `tools/pending/kits/proving-runs.json`, kit "Recon"), so the
+script numbers 1 to 19 and the file names are the same with the tag asmrecon2. What differs: the setup installs the
+proven adapter in both entries (35 steps); in entry 2 script 9 replaces it with the drone's entry alone. Recon has none
+of the proven entries, so nothing is lost by the replacement in that entry.
+
+Terms (asmrecon1's, with these changes):
+- C0: "35 setup steps ran in-game" (asmrecon1: 34), the rest as asmrecon1.
+- C1 (script 5): one glare-burst item, rows before any gone row all [*,0,"none"] over at least 2000 ms: the drone is
+  not started by the setup's adapter (asmrecon1: [[25403,0,"none"]] for 18,096 ms, without any adapter).
+- R0 (script 9, `logs/feel-asmrecon2-script-9-actor-state-machines-install-glare-burst.json`): `installed` true,
+  `word` "one:glare-burst:", `entries` with the one key glare-burst, `proven` null.
+- C2 (script 14): as asmrecon1 (class and base found, seen 1, started 1, already-running 0, earlier-install 0,
+  start-failed 0, errors [], rows[0] [t0,"charging-up"] with t0 minus seen-ms 0 to 300; asmrecon1: 0), and `entries`
+  has no other key.
+- R1, asmrecon1's term with one band replaced (corrected by the second reader: only the failing band is taken from the
+  run; the other two stay as asmrecon1 wrote them, since they held and nobody decided to change them). Rows as in
+  asmrecon1 (MEASURED there, `logs/feel-asmrecon1-script-15-actor-machine-watch-collect.json`: [25403,1,"charging-up"],
+  [26703,1,"flashing"], [27702,1,"flying-off"], [29402,0,"gone"]; `run-asmrecon1.md` R1):
+  - tf minus tc = once charge-up-time*1000 +/- 250, i.e. 1000 to 1500 (asmrecon1's band; it measured 1300);
+  - to minus tf: band 749 to 1249, that is 999 +/- 250, 999 being asmrecon1's measured gap (watch 26703 to 27702; the
+    candidate's own rows 27403 to 28402 gave 999 too; `run-asmrecon1.md` "On R1"). It replaces the band 1000 to 1500,
+    whose source was the script's Max(FlyOffTime - ChargeUpTime, 0) = 1.25 s (READ bundle 30290);
+  - tg minus to = once shut-down-time*1000 +/- 250, i.e. 1500 to 2000 (asmrecon1's band; it measured 1700);
+  - every fact before to has `life-on` false and a fact at or after to has it true (asmrecon1: holds).
+  Written down, not deciding: the script's values (once charge-up-time 1.25, fly-off-time 2.5, shut-down-time 1.75) and
+  script 14's own rows (asmrecon1: 26102, 27403, 28402, 30152: 1301, 999, 1750 ms).
+- R2, C4, C5 and the written-down items as asmrecon1.
+
+If R1 holds by these bands and the rest holds, glare-burst gets `proven:'asmrecon2'` in the candidate and the step file
+(a change to a file the build loads: again a patch, and a run).
+
+### S5. Open
+
+- The leave handler's disposal is shown offline only (S3).
+- Whether selecting the next kit removes a placed actor before its own end (T3, T4 undecided in that case).
+- The Glare Burst's band is now what the game did, not what the script says; why Flashing lasts about 1.0 s and not
+  1.25 s is not established (`run-asmrecon1.md`).
+- The loops `Momentum_LightningBall`, `Recon_ChargeFlash`, `Recon_ChargeFlash_Fly` and `Sentry` are asked for and come
+  back silent; the proven entries' step does not change that.
+- The sentry and the dagger stay out of the plain word until their own faults are understood (FIRST-PRINCIPLES.md,
+  "What this decides").
+
+## Review of the setup step
+
+Second reader, November 29, 2026, offline. Nothing was run in the game, nothing applied or committed. I read the
+candidate, the step file, the patch, the notes above, the runner and the transcripts myself. Labels as at the top.
+
+### V1. The plain word takes only the proven entries
+
+- Tried (MEASURED by the tests named in V4): no word, `''` and `install` give `proven::` and exactly dead-zone,
+  nano-sphere, pathmaker-dome. `install-all` after them disposes the proven install (its look is stopped) and never runs
+  beside it. A single-entry word replaces any earlier install and is itself replaced by the next word. An actor started
+  under one word is never started again under another (`localActorMachinesStarted`). I found no way for the plain word
+  to take a fourth entry.
+- A word left set by another script: the runner sets `scriptStageWord` before every `script:` stage (READ
+  `tools/run-hands-off-session.ps1` 306-310; the word is '' when none is given). A script context does not outlive a
+  level change (FIRST-PRINCIPLES.md, the pictures paragraph, run listen1), so in the setup the word is unset. Three
+  probes read the word without taking it (READ `mod/probe/sound-capture.js` 38, `screen-shot.js` 49, `sound-facts.js`
+  135). If one of their words ever reached this step (only conceivable with `-LoadStages`, runner 1379-1390), the step
+  would answer `unknown word` and the setup would report that step as failed. It takes nothing in that case, never more.
+  The v65 kill-feed and all-operation-sounds steps behave the same way (READ `mod/restore-local-kill-feed.js` 37,
+  `mod/restore-local-all-operation-sounds.js` 74). This does not apply to asmsetup1, which has no `-LoadStages`.
+- The step file is the candidate from `(function(){` on (MEASURED: `diff` of the two from that line is empty; the
+  candidate's test checks it, and so does the manifest test once the patch is in).
+
+### V2. The patch
+
+MEASURED: `git -c core.autocrlf=false apply --check` exits 0 on the working tree, and `apply --check -R` fails (so it
+is not applied). I made a scratch worktree (`git -c core.autocrlf=false worktree add --detach`), copied in the changed
+and new files and the bundle, and applied the patch there. `tools/test-range-setup-manifest.ps1` prints PASS, and
+`node --test` of test-range-leave, test-actor-state-machines, test-actor-machine-watch, test-kill-feed and
+test-operation-sounds-wide gives 83 of 83 (with this review's tests). The worktree's diff of the four shared files is
+byte-identical to the patch. I dumped every version's list before and after (scratch `dump-lists.ps1`,
+`lists-before.txt`, `lists-after.txt`). They differ only from v65 on, where `mod/restore-local-actor-state-machines.js`
+is inserted as step 30: directly after `restore-local-offline-ui.js` and directly before
+`mod/restore-local-navigation.js` (now 31). Step counts: v0 25, v59 26, v60 to v64 32 (the same lists as before), v65 35.
+The leave handler gains one line that disposes `global.localActorMachines` and sets it to null; the leave test lists it
+last, in the handler's order. Nothing else changes. The worktree was removed and pruned.
+
+### V3. What the three machines do in every range entry of the player's own game
+
+READ: the states (shipping-bundle.js) and the three judges' notes.
+- Dead Zone field: Active starts a timer of TotalDuration - WindDownDuration and a loop (10381-10388). WindingDown plays
+  the wind-down sound, and its timer destroys the actor (10401-10408). Neither state applies any effect to a body. The
+  field ends by itself (asmar1: 9.1 s, then 1.0 s, then gone). Without the step the field stays for the whole visit.
+- Nano Sphere: StartingUp, then Seeking (its overlap sphere on for 6 s), then ShuttingDown, then gone (asmmom1). It
+  latches only onto another team: `attemptAttachToTarget` returns false when the target's team equals its own
+  (25782-25783). So neither of the player's own bodies can be drained (INFERRED from those lines; in asmmom1 it never
+  latched at all). Without the step it stays for ever.
+- Pathmaker dome: ShieldGrow 1 s, then ShieldActive 14 s (solid, with its loop). ShieldShuttingDown turns the shield's
+  collision off and makes it ignore damage (23205-23216). Nothing ends that state or destroys the dome, so the dome stays,
+  not solid, until the range is left (asmkit81: ended null). Without the step it stays solid for ever. Its machine stays
+  in ShieldShuttingDown with no timer. That is harmless, but it is both a state that never ends and an actor that stays.
+- Found and fixed (in the candidate and the step file, which hold the same code): the cap of 40 actors per entry
+  counted every actor ever seen in the range entry (`entry.count`). In a long visit, the 41st Dead Zone, Nano Sphere or
+  dome would not have been started and would have stayed as it did before the step. The cap now counts the actors held
+  now (`entry.held`: up on a new record, down when an actor is gone, zero on dispose). It does not use `.size`, because
+  the engine rewrites that name; the forbidden-name test caught my first version. A dome never leaves the count, so the
+  41st dome of one visit is still not started (open).
+- What the player will meet:
+  - The Dead Zone hums for about 9 s, plays its closing sound and is gone a second later.
+  - The Nano Sphere hunts for 6 s and disappears. Its loop is asked for but comes back silent.
+  - The Pathmaker dome grows with its sound, hums and blocks for about 14 s, winds down and stops blocking. It is then
+    left standing where it was; whether it is still visible is not recorded.
+  - Nothing is applied to the player's bodies.
+  - The step reads two actor lists every 50 ms for the whole visit; that cost is not measured.
+
+### V4. The tests, and my breaks
+
+My breaks are in scratch `mutate4.cjs` (this session's scratchpad, folder `machines-step`), with the results in
+`mutations4.txt` (MEASURED). Each break is a copy of the candidate, run against `tools/test-actor-state-machines.cjs`.
+- Against the builder's tests, two breaks passed every test. One dropped the inferred flag from the word key
+  (`install-arc-sentry` followed by `install-inferred-arc-sentry` was answered already-installed, so no binding was
+  made). The other, after my cap fix, made the cap count every actor seen.
+- I added three tests:
+  - two single-entry words, and a single-entry word with and without its bindings, are separate installs;
+  - after the setup's plain install, a single-entry install takes over the global, and a word left by a probe (`start`,
+    `start-a`, `load-a`, `state`, `collect`, `stop`) installs nothing;
+  - all 45 Dead Zones of one visit are started.
+- Every break now fails at least one test; the control passes 40 of 40. The breaks:
+  - the single-entry key dropped from the word key;
+  - the inferred flag dropped from the word key;
+  - an install over the proven one answered already-installed;
+  - an unknown word read as the plain word;
+  - the word taken only by an install;
+  - words read case-insensitively;
+  - the cap counting every actor seen;
+  - a gone actor kept in the count;
+  - the plain word also taking the DIRECT entry;
+  - mutate.cjs's dispose break, rewritten for the new dispose line.
+- I reran the builder's `mutate3.cjs` on the new files (`mutations3-rerun.txt`; the builder's `mutations3.txt` is
+  kept). Every break is caught and the controls pass 48 of 48. One pattern is no longer found, because the dispose line
+  changed; the mutate4 break above covers it.
+
+Working tree: `node --test tools/test-actor-state-machines.cjs tools/test-actor-machine-watch.cjs
+tools/test-trap-state-machine.cjs tools/test-trap-watch.cjs tools/test-range-leave.cjs` gives tests 71, pass 71.
+
+### V5. The proving run, checked
+
+- The stage list against the runner and the transcripts (READ):
+  - Script stages are counted over the whole session (runner 306). asmar1 numbered 1 to 19 across both entries, and
+    killfeed2's second-entry report is script 4.
+  - File names are `feel-<tag>-script-<n>-<file without .js>-<word>.json` (runner 307-308), so stages 1 to 8 are named
+    as written.
+  - `-Kits` is one list for the whole session (runner 891), and its fragments are walked in the order given.
+  - The watch lasts 5 minutes (watch header, WATCH_MS). One collect page holds 40,000 characters; the single-kit
+    collects were 1 to 3 KB.
+  - The table's killfeed2 column was wrong in one row (entry 1 had no soundsreport). Corrected.
+- The numbers against the judges' notes and the recordings (MEASURED, read from the json files):
+  - dead-zone (asmar1): rows 26703/35804/36804, once 10 and 1, loop AR_DistortionField [1,1,0,0];
+  - nano-sphere (asmmom1): rows 25503/26003/32003/33503, once 6 and 1.5, tracked false in all 17 facts,
+    overlap-collision 1 from 26003 to 31503;
+  - pathmaker-dome (asmkit81): rows 26202/27203/41201, once 1 and 14, shield-collision 0 at 41201, loop
+    Vanguard_Tertiary_ShieldRecall [1,1,0,0];
+  - the candidate's t0 minus seen-ms: 0, 1 and 1;
+  - the per-kit counts: AugmentedReality 3/3, Momentum 0/3, Kit8 1/3.
+
+  All of these match the terms.
+- Corrected:
+  - T1 now says which parts decide when a kit is not walked.
+  - T2 names the overview item.
+  - T6 gives the evidence that loops are counted in a first entry.
+  - In the Glare Burst repeat (S4, R1), only the failing band is replaced: 749 to 1249 ms, from asmrecon1's 999 ms.
+    asmrecon1's two other bands (1000 to 1500 and 1500 to 2000) held, so they are kept.
+- The repeat cannot be the second entry of asmsetup1. An install under `install-glare-burst` disposes the setup's
+  adapter (two installs never run side by side, as tested), and `-Kits` covers both entries. S4 stands.
+
+### V6. Open
+
+- The 41st Pathmaker dome of one range visit is not started, because domes never leave the count.
+- A word left by a probe that does not take it would make the step fail, not install (possible only with `-LoadStages`).
+- The cost of two actor lists every 50 ms over a long visit is not measured.
+- Whether the dome is still visible after its shutdown is not recorded.
+- The leave handler's disposal is shown offline only.
+- The record paragraph in FIRST-PRINCIPLES.md is still to be written by whoever may edit that file. Its uncommitted
+  change is a relayed direction (a section about solo 3v3), not part of this step.

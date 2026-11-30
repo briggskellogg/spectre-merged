@@ -41,7 +41,7 @@ test('without the candidate: each actor is seen, its machine is not running, and
 });
 test('with the candidate: states with times, changes marked, gone at the end',()=>{
  const f=fixture();
- watch(f,'start');f.send('install');
+ watch(f,'start');f.send('install-all');
  const d=f.place('dead-zone'),g=f.place('glare-burst');
  f.tick(2);
  d.DistortionFieldSM.Active.StateTimer.fire();g.ActorSM.ChargingUp.StateTimer.fire();f.tick(2);
@@ -79,7 +79,7 @@ test('facts: the sentry\'s sweep and its box collision with the inferred binding
 });
 // ---- second reader's checks
 test('facts are also sampled between state changes: the sentry\'s sweep shows while it stays in Searching',()=>{
- const f=fixture();watch(f,'start');f.send('install');
+ const f=fixture();watch(f,'start');f.send('install-all');
  const s=f.place('arc-sentry');let yaw=0;s.RotationPivot={K2_GetComponentRotation:()=>({Yaw:yaw})};
  f.tick(2);s.ActorSM.Deploying.DeployTimerOp.fire();f.tick(2);
  for(const y of [30,60,90]){yaw=y;f.tick(5);}
@@ -91,7 +91,7 @@ test('facts are also sampled between state changes: the sentry\'s sweep shows wh
  assert.ok(new Set(yaws.filter(y=>y>0)).size>=3,'three different yaws after the last state change: '+yaws.join(','));
 });
 test('pages stay under the reply limit; collect-<n>; stop keeps the record; a second start while watching is refused',()=>{
- const f=fixture();watch(f,'start');f.send('install');
+ const f=fixture();watch(f,'start');f.send('install-all');
  for(let i=0;i<8;i++)for(const key of Object.keys(KEYS))f.place(key);
  f.tick(80);
  const first=watch(f,'collect-0');
@@ -115,7 +115,7 @@ test('errors and refusals: a failing list is counted; not standalone; Aux withou
  assert.equal(watch(g,'report').report.why,'the range was left');
 });
 test('the watch\'s table names the same classes, bases, fields and states as the candidate\'s',()=>{
- const rows=text=>[...text.matchAll(/\{key:'([a-z-]+)',(?:grade:'[A-Z-]+',)?cls:'([^']+)',base:'([a-z]+)',field:'([A-Za-z]+)',(?:first:'[A-Za-z]+',begun:'[A-Za-z]*',\s*)?states:(\[[^\]]*\](?:,\[[^\]]*\])*\])/g)].map(m=>m.slice(1).join(' '));
+ const rows=text=>[...text.matchAll(/\{key:'([a-z-]+)',(?:grade:'[A-Z-]+',)?cls:'([^']+)',base:'([a-z]+)',field:'([A-Za-z]+)',(?:first:'[A-Za-z]+',begun:'[A-Za-z]*',(?:proven:'[a-z0-9]*',)?\s*)?states:(\[[^\]]*\](?:,\[[^\]]*\])*\])/g)].map(m=>m.slice(1).join(' '));
  const a=rows(candidateSource),b=rows(watchSource);
  assert.equal(a.length,Object.keys(KEYS).length);
  assert.deepEqual(b,a);

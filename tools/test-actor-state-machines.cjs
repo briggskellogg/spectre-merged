@@ -42,13 +42,13 @@ function moduleText(suffix){
 }
 // key -> the class's own module and names (the same as the candidate's table; checked below).
 const KEYS={
- 'dead-zone':{module:'AR/JS_DistortionField_OverlapActor.ts',cls:'JS_DistortionField_OverlapActor',field:'DistortionFieldSM',first:'Active',grade:'SIBLING-IDIOM'},
- 'nano-sphere':{module:'Momentum/Momentum_Seeker_Projectile.ts',cls:'JS_Momentum_SeekerProjectile',field:'SeekerSM',first:'StartingUp',grade:'SIBLING-IDIOM'},
+ 'dead-zone':{module:'AR/JS_DistortionField_OverlapActor.ts',cls:'JS_DistortionField_OverlapActor',field:'DistortionFieldSM',first:'Active',grade:'SIBLING-IDIOM',proven:'asmar1'},
+ 'nano-sphere':{module:'Momentum/Momentum_Seeker_Projectile.ts',cls:'JS_Momentum_SeekerProjectile',field:'SeekerSM',first:'StartingUp',grade:'SIBLING-IDIOM',proven:'asmmom1'},
  'wave-scan-dagger':{module:'Trapper/JS_PulseScanner_Projectile.ts',cls:'JS_PulseScanner_Projectile',field:'ProjectileSM',first:'Waiting',grade:'SIBLING-IDIOM'},
  'wave-scan-device':{module:'Trapper/JS_PulseScanner_Planted.ts',cls:'JS_PulseScanner_PlantedActor',field:'ActorSM',first:'Deploying',grade:'INFERRED'},
  'arc-sentry':{module:'Trapper/JS_WatcherSentry.ts',cls:'JS_WatcherSentryActor',field:'ActorSM',first:'Deploying',grade:'SIBLING-IDIOM'},
  'glare-burst':{module:'Recon/JS_Recon_ChargeFlash.ts',cls:'JS_Recon_ChargeFlash',field:'ActorSM',first:'ChargingUp',grade:'DIRECT'},
- 'pathmaker-dome':{module:'Kit8/Kit8_Tertiary_RecallShield.ts',cls:'JS_Kit8_RecallShield',field:'ActorSM',first:'ShieldGrow',grade:'SIBLING-IDIOM'},
+ 'pathmaker-dome':{module:'Kit8/Kit8_Tertiary_RecallShield.ts',cls:'JS_Kit8_RecallShield',field:'ActorSM',first:'ShieldGrow',grade:'SIBLING-IDIOM',proven:'asmkit81'},
  'patches-robot':{module:'Kit8/Kit8_HealingBot.ts',cls:'JS_Kit8_HealingRobot',field:'ActorSM',first:'BotWindUp',grade:'SIBLING-IDIOM'}};
 // Modules loaded for real when one of the above requires them.
 const REAL=['Trapper/JS_PulseScanWave_Projectile.ts','Trapper/JS_PulseScanner_Planted.ts'];
@@ -295,7 +295,9 @@ function fixture(options={}){
   setNetMode:v=>{netMode=v;},ticking:()=>timers.size>0,cleared:()=>cleared,ASpectreOverlapActor,AAbilityProjectile,ASpectreStatefulActor,TMulticastDelegate,stub};
 }
 
-const wordFor=key=>KEYS[key].grade==='INFERRED'?'install-inferred':'install';
+// The plain word takes the entries proven in the game only; 'install-all' the former plain set; 'install-inferred' all.
+const wordFor=key=>KEYS[key].grade==='INFERRED'?'install-inferred':KEYS[key].proven?'install':'install-all';
+const PROVEN=Object.keys(KEYS).filter(k=>KEYS[k].proven);
 const firstLabel=key=>KEYS[key].first.replace(/([a-z])([A-Z])/g,'$1-$2').toLowerCase();
 
 if(require.main===module){
@@ -312,7 +314,7 @@ for(const key of Object.keys(KEYS)){
  test('entry '+key+': the machine starts once, in '+KEYS[key].first+', with the class\'s own code',()=>{
   const f=fixture();const word=wordFor(key);
   const reply=f.send(word);
-  assert.equal(reply.installed,true);assert.equal(reply.entries[key].grade,KEYS[key].grade);assert.equal(reply.entries[key]['class'],'found');
+  assert.equal(reply.installed,true);assert.equal(reply.entries[key].grade,KEYS[key].grade);assert.equal(reply.entries[key].proven,KEYS[key].proven||null);assert.equal(reply.entries[key]['class'],'found');
   const a=f.place(key);const sm=a[KEYS[key].field];
   f.tick();
   assert.equal(sm.IsActive(),true);assert.equal(sm.GetCurrentStateName(),KEYS[key].first);
@@ -341,7 +343,7 @@ test('dead-zone: the field\'s own Active runs its 9 s timer and its loop, winds 
  assert.deepEqual([r['entered-active'],r['entered-winding-down'],r.transitions,r.gone],[1,1,1,1]);
 });
 test('glare-burst: the drone charges for 1.25 s with its loop, then its own Flashing spawns the flash wave',()=>{
- const f=fixture();f.send('install');const a=f.place('glare-burst');f.tick();
+ const f=fixture();f.send('install-all');const a=f.place('glare-burst');f.tick();
  const sm=a.ActorSM;
  assert.equal(sm.ChargingUp.StateTimer.seconds,1.25);
  assert.deepEqual(f.record.loops,['Recon_ChargeFlash']);
@@ -374,7 +376,7 @@ test('nano-sphere: StartingUp waits for the interpolation event, then Seeking op
  assert.deepEqual(f.record.engineCaught,[]);
 });
 test('wave-scan-dagger: Waiting hears the explosion, SpawnDevice asks the game\'s own spawn for the device and ends the dagger',()=>{
- const f=fixture();f.send('install');const a=f.place('wave-scan-dagger');f.tick();
+ const f=fixture();f.send('install-all');const a=f.place('wave-scan-dagger');f.tick();
  const sm=a.ProjectileSM;
  a.OnProjectileExploded.Broadcast({ImpactPoint:f.vec(1,2,3),ImpactNormal:f.vec(0,0,1),Actor:null});
  assert.equal(sm.GetCurrentStateName(),'SpawnDevice');
@@ -385,9 +387,10 @@ test('wave-scan-dagger: Waiting hears the explosion, SpawnDevice asks the game\'
  assert.equal(a.pendingKill,true);
  assert.deepEqual(f.record.engineCaught,[]);
 });
-test('wave-scan-device (INFERRED): untouched by install; started by install-inferred and by its own word; charges, fires and spawns a wave',()=>{
- let f=fixture();f.send('install');let a=f.place('wave-scan-device');f.tick(3);
- assert.equal(a.ActorSM.IsActive(),false);assert.equal(f.send('report').entries['wave-scan-device'],undefined);
+test('wave-scan-device (INFERRED): untouched by install and install-all; started by install-inferred and by its own word; charges, fires and spawns a wave',()=>{
+ let f;let a;
+ for(const plain of ['install','install-all']){f=fixture();f.send(plain);a=f.place('wave-scan-device');f.tick(3);
+  assert.equal(a.ActorSM.IsActive(),false,plain);assert.equal(f.send('report').entries['wave-scan-device'],undefined,plain);}
  f=fixture();assert.ok(f.send('install-wave-scan-device').entries['wave-scan-device']);a=f.place('wave-scan-device');f.tick();
  assert.equal(a.ActorSM.GetCurrentStateName(),'Deploying');
  assert.equal(a.ActorSM.Deploying.TimerOp.seconds,0.25,'InitialWaveDelay 1.25 minus PreWaveChargeTime 1 (35941)');
@@ -397,8 +400,8 @@ test('wave-scan-device (INFERRED): untouched by install; started by install-infe
  f.tick();
  assert.deepEqual(f.send('report').entries['wave-scan-device'].actors[0].rows.map(x=>x[1]),['deploying','fire-wave']);
 });
-test('arc-sentry: install starts it and binds nothing; install-inferred adds the detection binding on Searching and the box collision',()=>{
- let f=fixture();f.send('install');let a=f.place('arc-sentry');f.tick();
+test('arc-sentry: install-all starts it and binds nothing; install-inferred adds the detection binding on Searching and the box collision',()=>{
+ let f=fixture();f.send('install-all');let a=f.place('arc-sentry');f.tick();
  a.ActorSM.Deploying.DeployTimerOp.fire();f.tick();
  assert.equal(a.ActorSM.GetCurrentStateName(),'Searching');
  assert.deepEqual(f.record.loops,['Sentry']);
@@ -425,7 +428,7 @@ test('arc-sentry: install starts it and binds nothing; install-inferred adds the
  assert.equal(a.VisionOverlapTriggerComponent.OnBeginOverlap.count,0,'the single-entry plain word');
 });
 test('patches-robot: its begin-play sign is its own DecalDMI; it starts in BotWindUp',()=>{
- const f=fixture();f.send('install');const a=f.place('patches-robot',{begin:false});f.tick(2);
+ const f=fixture();f.send('install-all');const a=f.place('patches-robot',{begin:false});f.tick(2);
  assert.equal(a.ActorSM.IsActive(),false);
  assert.equal(f.send('report').entries['patches-robot']['not-begun'],1);
  f.begin(a);f.tick();
@@ -438,11 +441,85 @@ test('the single-entry word takes that entry alone',()=>{
  assert.equal(d.DistortionFieldSM.IsActive(),true);assert.equal(n.SeekerSM.IsActive(),false);assert.equal(g.ActorSM.IsActive(),false);
  assert.deepEqual(fixture().send('install-no-such-item'),{installed:false,reason:'unknown word'});
 });
-test('install takes every DIRECT and SIBLING-IDIOM entry and no INFERRED one',()=>{
- const reply=fixture().send('install');
+test('install-all takes every DIRECT and SIBLING-IDIOM entry and no INFERRED one',()=>{
+ const reply=fixture().send('install-all');
  assert.deepEqual(Object.keys(reply.entries).sort(),Object.keys(KEYS).filter(k=>KEYS[k].grade!=='INFERRED').sort());
+ assert.equal(reply.word,'plain::','the former plain word\'s key, as the five kit runs reported it');
  const all=fixture().send('install-inferred');
  assert.deepEqual(Object.keys(all.entries).sort(),Object.keys(KEYS).sort());
+});
+test('install, and no word at all, take the entries proven in the game only, each with its run',()=>{
+ assert.deepEqual(PROVEN,['dead-zone','nano-sphere','pathmaker-dome']);
+ for(const word of ['install','',undefined]){
+  const f=fixture();const reply=f.send(word);
+  assert.equal(reply.installed,true,String(word));assert.equal(reply.word,'proven::',String(word));
+  assert.deepEqual(Object.keys(reply.entries),PROVEN,String(word));
+  assert.deepEqual(PROVEN.map(k=>reply.entries[k].proven),['asmar1','asmmom1','asmkit81']);
+  for(const k of PROVEN)assert.deepEqual(reply.entries[k].bindings,[],k);
+  const placed={};for(const key of Object.keys(KEYS))placed[key]=f.place(key);
+  f.tick(3);
+  for(const key of Object.keys(KEYS))assert.equal(placed[key][KEYS[key].field].IsActive(),PROVEN.includes(key),key+' under '+String(word));
+  const r=f.send('report');
+  assert.deepEqual(Object.keys(r.entries),PROVEN);
+  assert.deepEqual(PROVEN.map(k=>[r.entries[k].proven,r.entries[k].started]),[['asmar1',1],['asmmom1',1],['asmkit81',1]]);
+  assert.equal(f.context.scriptStageWord,undefined,'the word is taken once');
+ }
+ const g=fixture();g.send('install-all');
+ assert.equal(g.send('report').entries['glare-burst'].proven,null,'an entry not proven says so');
+});
+test('the words stay apart: install-all is no entry key, a repeat is answered already-installed, another word replaces the install',()=>{
+ const f=fixture();
+ assert.equal(f.send('install').word,'proven::');
+ assert.deepEqual(f.send('install'),{installed:true,'already-installed':true});
+ assert.deepEqual(f.send(''),{installed:true,'already-installed':true},'no word is the plain word');
+ assert.equal(f.send('install-all').word,'plain::');
+ assert.equal(f.cleared(),1,'the proven install\'s look was stopped');
+ assert.deepEqual(f.send('install-all'),{installed:true,'already-installed':true});
+ const one=f.send('install-glare-burst');
+ assert.equal(one.word,'one:glare-burst:');assert.deepEqual(Object.keys(one.entries),['glare-burst']);
+ assert.equal(f.cleared(),2);
+ const d=f.place('dead-zone'),g=f.place('glare-burst');f.tick(2);
+ assert.equal(d.DistortionFieldSM.IsActive(),false,'the single-entry word replaced the install: no second install runs beside it');
+ assert.equal(g.ActorSM.GetCurrentStateName(),'ChargingUp');
+ assert.equal(f.send('install').word,'proven::');f.tick(2);
+ assert.equal(d.DistortionFieldSM.GetCurrentStateName(),'Active');
+ assert.deepEqual(g.ActorSM.entered,['ChargingUp'],'the drone started under the earlier word is not started again');
+ for(const bad of ['install-proven','install-all-dead-zone','install-inferred-all','Install','install-'])assert.deepEqual(fixture().send(bad),{installed:false,reason:'unknown word'},bad);
+});
+// Second reader of the setup step: what the checks above missed.
+test('two single-entry words, and a single-entry word with and without its inferred bindings, are different installs',()=>{
+ const f=fixture();
+ f.send('install-dead-zone');
+ const g=f.send('install-glare-burst');
+ assert.equal(g.installed,true);assert.equal(g['already-installed'],undefined,'another key is another install');
+ const drone=f.place('glare-burst');f.tick(2);
+ assert.equal(drone.ActorSM.GetCurrentStateName(),'ChargingUp');
+ const plain=f.send('install-arc-sentry');
+ assert.deepEqual(plain.entries['arc-sentry'].bindings,[]);
+ const withBinding=f.send('install-inferred-arc-sentry');
+ assert.equal(withBinding['already-installed'],undefined,'the inferred flag makes another install');
+ assert.equal(withBinding.word,'one:arc-sentry:i');
+ assert.deepEqual(withBinding.entries['arc-sentry'].bindings,['detection']);
+});
+test('in the setup, an install by the plain word does not block a later single-entry install, and a word another script left behind installs nothing',()=>{
+ const f=fixture();
+ assert.equal(f.send(undefined).word,'proven::');
+ const one=f.send('install-glare-burst');
+ assert.equal(one.word,'one:glare-burst:');assert.equal(one.entries['glare-burst'].proven,null);
+ assert.equal(f.context.localActorMachines.wordKey,'one:glare-burst:','the single-entry install holds the global; the setup\'s is disposed');
+ for(const left of ['start','start-a','load-a','state','collect','stop'])
+  assert.deepEqual(fixture().send(left),{installed:false,reason:'unknown word'},left+' (a word left set by a probe that does not take it) is refused, not read as the plain word');
+});
+test('the cap of 40 counts the actors held now: the 41st field of a long range visit is still started',()=>{
+ const f=fixture();f.send('install');
+ for(let i=0;i<45;i++){
+  const d=f.place('dead-zone');f.tick();
+  assert.equal(d.DistortionFieldSM.GetCurrentStateName(),'Active','field '+(i+1));
+  d.pendingKill=true;f.tick();
+ }
+ const r=f.send('report').entries['dead-zone'];
+ assert.deepEqual([r.seen,r.started,r.gone],[45,45,45]);
+ assert.equal(r.actors.length,6,'the report keeps the first six actors only');
 });
 test('nothing happens for other classes, for a machine already running, or before begin-play',()=>{
  const f=fixture();f.send('install-inferred');
@@ -536,7 +613,7 @@ test('errors are caught and counted: a start that throws, a handler that throws,
  assert.equal(e.DistortionFieldSM.IsActive(),false,'no begun test, no start');assert.equal(n.send('report').entries['dead-zone']['no-begun-test'],1);
 });
 test('a class that is not there is reported missing and nothing else happens',()=>{
- const f=fixture({missing:'glare-burst'});const reply=f.send('install');
+ const f=fixture({missing:'glare-burst'});const reply=f.send('install-all');
  assert.equal(reply.entries['glare-burst']['class'],'missing');
  f.tick(2);assert.deepEqual(f.send('report').errors,[]);
 });
@@ -561,13 +638,13 @@ test('a list that cannot be read on one look calls nothing gone and starts nothi
  assert.match(f.send('report').errors.join(' '),/list (overlap|projectile|stateful): Error: list failed/);
 });
 test('a machine started here that has ended is not started again by a later install, after remove or under another word',()=>{
- const f=fixture();f.send('install');const s=f.place('arc-sentry');f.tick();
+ const f=fixture();f.send('install-all');const s=f.place('arc-sentry');f.tick();
  s.ActorSM.Deploying.DeployTimerOp.fire();s.HealthComponent.OnHandleOutOfHealth.Broadcast();
  s.ActorSM.ShuttingDown.ShuttingDownTimer.fire();
  assert.equal(s.ActorSM.IsActive(),false,'the sentry\'s own Destroyed state exits its machine (36770)');
  f.tick();
  assert.equal(f.send('report').entries['arc-sentry']['machine-ended'],1);
- f.send('remove');f.send('install');f.tick(3);
+ f.send('remove');f.send('install-all');f.tick(3);
  assert.equal(s.ActorSM.IsActive(),false,'not started a second time after remove');
  let r=f.send('report').entries['arc-sentry'];
  assert.deepEqual([r.seen,r.started,r['earlier-install']],[1,0,1]);
@@ -578,7 +655,7 @@ test('a machine started here that has ended is not started again by a later inst
  assert.equal(t.ActorSM.GetCurrentStateName(),'Deploying','a new sentry is still started');
 });
 test('the stated begin-play sign is the one used: the robot\'s own DecalDMI, not only the engine flag',()=>{
- const f=fixture();f.send('install');const a=f.place('patches-robot',{begin:false});
+ const f=fixture();f.send('install-all');const a=f.place('patches-robot',{begin:false});
  a.begunPlay=true;f.tick(2);
  assert.equal(a.ActorSM.IsActive(),false,'engine flag set but DecalDMI not yet written');
  a.ReceiveBeginPlay();f.tick();
@@ -617,12 +694,32 @@ test('a start that fails is not tried again on later looks',()=>{
  assert.equal(f.send('report').entries['dead-zone']['start-failed'],1);
 });
 test('the candidate\'s table agrees with the classes, fields and first states tested here',()=>{
- const rows=[...source.matchAll(/\{key:'([a-z-]+)',grade:'([A-Z-]+)',cls:'([^']+)',base:'[a-z]+',field:'([A-Za-z]+)',first:'([A-Za-z]+)'/g)];
+ const rows=[...source.matchAll(/\{key:'([a-z-]+)',grade:'([A-Z-]+)',cls:'([^']+)',base:'[a-z]+',field:'([A-Za-z]+)',first:'([A-Za-z]+)',begun:'[A-Za-z]*',proven:'([a-z0-9]*)'/g)];
  assert.equal(rows.length,Object.keys(KEYS).length);
- for(const [,key,grade,cls,field,first] of rows){
+ for(const [,key,grade,cls,field,first,proven] of rows){
   const k=KEYS[key];assert.ok(k,key);
-  assert.deepEqual([grade,cls.split('|').join(''),field,first],[k.grade,k.cls,k.field,k.first],key);
+  assert.deepEqual([grade,cls.split('|').join(''),field,first,proven],[k.grade,k.cls,k.field,k.first,k.proven||''],key);
  }
+});
+test('the setup step is the candidate from its first code line on, and with no word it installs the proven entries',()=>{
+ // Compared with the candidate file itself (not a scratch copy named by ACTOR_MACHINES_CANDIDATE), so that a break
+ // made in a copy is judged by the other tests only.
+ const step=fs.readFileSync(process.env.ACTOR_MACHINES_STEP||path.join(root,'mod/restore-local-actor-state-machines.js'),'utf8');
+ const real=fs.readFileSync(path.join(root,'mod/candidate/actor-state-machines.js'),'utf8');
+ const code=t=>t.slice(t.indexOf('(function(){'));
+ assert.ok(step.indexOf('(function(){')>0,'the step has a header of its own');
+ assert.equal(code(step),code(real));
+ const f=fixture();
+ const reply=f.send(undefined,step);
+ assert.equal(reply.installed,true);assert.equal(reply.word,'proven::');
+ assert.deepEqual(Object.keys(reply.entries),PROVEN);
+ assert.ok(JSON.stringify(reply).includes('"installed":true'),'the setup list\'s success condition');
+ // What the leave handler does with it (mod/restore-local-navigation.js once the patch is applied): dispose and clear.
+ const d=f.place('dead-zone');f.tick();
+ f.context.localActorMachines.dispose();f.context.localActorMachines=null;
+ assert.equal(f.ticking(),false,'the look is stopped');
+ assert.equal(d.DistortionFieldSM.IsActive(),true,'a machine started keeps running, as its own states decide');
+ assert.deepEqual(f.send('report'),{installed:false});
 });
 test('the adapter text uses no forbidden local names, and every result label is lower-case or hyphenated',()=>{
  const code=source.slice(source.indexOf('(function(){'));

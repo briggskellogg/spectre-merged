@@ -1,6 +1,19 @@
-// CANDIDATE, for an unattended test session only. Not part of any build and not
-// a step of the range setup. Unmeasured: it has never run in the game.
+// CANDIDATE, for an unattended test session only. Not part of any build. Its copy as a
+// step of the range setup is mod/restore-local-actor-state-machines.js, the same code
+// from the first code line on (tools/test-actor-state-machines.cjs checks it), named by
+// no step list until tools/pending/v65-actor-state-machines-setup.patch is applied.
 // Notes with the evidence for every entry: tools/pending/kits/actor-state-machines.md.
+//
+// Proven in the game (FIRST-PRINCIPLES.md, "The five kit runs"; the judges' notes
+// tools/pending/kits/run-<tag>.md): three entries passed every deciding term of their run
+// with this candidate's former plain word, and only these are taken by the plain word now:
+//  dead-zone       run asmar1   (active, winding-down 9,101 ms later, gone 1,000 ms after that)
+//  nano-sphere     run asmmom1  (starting-up, seeking 500 ms later, shutting-down 6,000 ms, gone 1,500 ms)
+//  pathmaker-dome  run asmkit81 (shield-grow, shield-active 1,001 ms later, shield-shutting-down 13,998 ms)
+// Not proven: glare-burst (run asmrecon1 missed one band by 1 ms: a band written from the
+// script, not from a run; a repeat is due), wave-scan-dagger (asmlook1: it plants a device
+// that then sits idle), arc-sentry (asmlook1: no sweep seen, its search never ends),
+// patches-robot (never spawned), wave-scan-device (INFERRED, never run).
 //
 // What is missing. Several items of the six kits place or spawn an actor whose
 // own state machine nothing in this client starts: the dedicated server's start
@@ -64,12 +77,17 @@
 // another mechanism), Morrgen's trap (its own candidate).
 //
 // Words (the runner's 'script:' stage sets global.scriptStageWord, taken once):
-//  none or 'install'            the DIRECT and SIBLING-IDIOM entries, no inferred binding
+//  none or 'install'            the entries proven in the game only (above), no inferred binding;
+//                               what the range-setup step installs (word key 'proven::')
+//  'install-all'                the DIRECT and SIBLING-IDIOM entries, no inferred binding: the plain
+//                               word's meaning in the five kit runs (word key 'plain::')
 //  'install-inferred'           every entry and every binding
 //  'install-<key>'              that entry alone, no inferred binding
 //  'install-inferred-<key>'     that entry alone with its inferred bindings
 //  'report', 'pause', 'resume', 'remove'
-// report(): per key, the class found or not, seen, started, already-running, earlier-install, not-begun,
+// A second install replaces the first (its look stops, its wrapped steps go back, the machines it started keep
+// running); two installs never run side by side. 'already-installed' answers a repeat of the same word.
+// report(): per key, its grade and 'proven' (the run's tag, or null), the class found or not, seen, started, already-running, earlier-install, not-begun,
 // start-failed, no-machine, entered-<state>, entered-other, transitions, machine-ended, gone,
 // per binding its holder and counts, per actor its state changes in ms; recent; errors.
 // Hyphenated labels on purpose: the engine rewrites reflected names in script text.
@@ -79,9 +97,12 @@
 // (hyphenated, as every other label); a list that cannot be read no longer marks every actor of that base 'gone'; an
 // actor whose start this candidate has called once in this range entry is never started again, also not by a later
 // install after 'remove' or under another word, when its machine has ended in the meantime ('earlier-install').
+// Second reader of the setup step (notes, "## Review of the setup step"): the cap of 40 actors per entry counts the
+// actors held now, not every actor seen in the range entry, so that the 41st Dead Zone of a long range visit is
+// still started (the step runs for the whole visit); actors that are gone leave the count.
 (function(){
  if(typeof GWorld==='undefined')return 'Aux';
- const pc=LocalRangeController,ps=pc.PlayerState,VERSION=1,SCAN_MS=50,MAX_KEPT=6,MAX_ROWS=12,MAX_ACTORS=40;
+ const pc=LocalRangeController,ps=pc.PlayerState,VERSION=2,SCAN_MS=50,MAX_KEPT=6,MAX_ROWS=12,MAX_ACTORS=40;
  if(LibJavascript.GetNetMode(GWorld)!==0||!String(pc).includes('ShootingRangeController')||global.Merged)throw Error('Original standalone range required');
  const word=String(global.scriptStageWord||'install');global.scriptStageWord=undefined;
  const previous=global.localActorMachines;
@@ -90,35 +111,37 @@
  if(word==='remove'){if(previous&&typeof previous.dispose==='function')previous.dispose();global.localActorMachines=null;return JSON.stringify({removed:!!previous});}
  const spelled=s=>s.split('|').join('');
  // ---- the table. Class names are joined at run time as mod/probe/sound-facts.js joins them; field and state
- // names are the game's own, used as names. 'base' says which native class the actor is listed by.
+ // names are the game's own, used as names. 'base' says which native class the actor is listed by. 'proven' is the
+ // tag of the run in which the entry passed every deciding term (FIRST-PRINCIPLES.md, "The five kit runs"), or ''.
  const table=[
-  {key:'dead-zone',grade:'SIBLING-IDIOM',cls:'JS_Distor|tionField_Over|lapActor',base:'overlap',field:'DistortionFieldSM',first:'Active',begun:'',
+  {key:'dead-zone',grade:'SIBLING-IDIOM',cls:'JS_Distor|tionField_Over|lapActor',base:'overlap',field:'DistortionFieldSM',first:'Active',begun:'',proven:'asmar1',
    states:[['Active','active'],['WindingDown','winding-down']],bindings:[]},
-  {key:'nano-sphere',grade:'SIBLING-IDIOM',cls:'JS_Momen|tum_Seeker|Projectile',base:'projectile',field:'SeekerSM',first:'StartingUp',begun:'',
+  {key:'nano-sphere',grade:'SIBLING-IDIOM',cls:'JS_Momen|tum_Seeker|Projectile',base:'projectile',field:'SeekerSM',first:'StartingUp',begun:'',proven:'asmmom1',
    states:[['StartingUp','starting-up'],['Seeking','seeking'],['Draining','draining'],['ShuttingDown','shutting-down']],bindings:[]},
-  {key:'wave-scan-dagger',grade:'SIBLING-IDIOM',cls:'JS_Pulse|Scanner_Pro|jectile',base:'projectile',field:'ProjectileSM',first:'Waiting',begun:'',
+  {key:'wave-scan-dagger',grade:'SIBLING-IDIOM',cls:'JS_Pulse|Scanner_Pro|jectile',base:'projectile',field:'ProjectileSM',first:'Waiting',begun:'',proven:'',
    states:[['Waiting','waiting'],['SpawnDevice','spawn-device']],bindings:[]},
-  {key:'wave-scan-device',grade:'INFERRED',cls:'JS_Pulse|Scanner_Plan|tedActor',base:'stateful',field:'ActorSM',first:'Deploying',begun:'OwningPlayerState',
+  {key:'wave-scan-device',grade:'INFERRED',cls:'JS_Pulse|Scanner_Plan|tedActor',base:'stateful',field:'ActorSM',first:'Deploying',begun:'OwningPlayerState',proven:'',
    states:[['Deploying','deploying'],['ChargingUp','charging-up'],['FireWave','fire-wave'],['Deployed','deployed'],['ShuttingDown','shutting-down']],bindings:[]},
-  {key:'arc-sentry',grade:'SIBLING-IDIOM',cls:'JS_Watcher|Sentry|Actor',base:'stateful',field:'ActorSM',first:'Deploying',begun:'',
+  {key:'arc-sentry',grade:'SIBLING-IDIOM',cls:'JS_Watcher|Sentry|Actor',base:'stateful',field:'ActorSM',first:'Deploying',begun:'',proven:'',
    states:[['Deploying','deploying'],['Searching','searching'],['ShuttingDown','shutting-down'],['Destroyed','destroyed']],
    bindings:[{label:'detection',grade:'INFERRED',state:'Searching',step:'onEnterState',handler:'handleOverlap',component:'VisionOverlapTriggerComponent',delegate:'OnBeginOverlap',collision:'VisionOverlapBoxComponent'}]},
-  {key:'glare-burst',grade:'DIRECT',cls:'JS_Recon_|Charge|Flash',base:'stateful',field:'ActorSM',first:'ChargingUp',begun:'',
+  {key:'glare-burst',grade:'DIRECT',cls:'JS_Recon_|Charge|Flash',base:'stateful',field:'ActorSM',first:'ChargingUp',begun:'',proven:'',
    states:[['ChargingUp','charging-up'],['Flashing','flashing'],['FlyingOff','flying-off'],['ShuttingDown','shutting-down']],bindings:[]},
-  {key:'pathmaker-dome',grade:'SIBLING-IDIOM',cls:'JS_Kit8_|Recall|Shield',base:'overlap',field:'ActorSM',first:'ShieldGrow',begun:'',
+  {key:'pathmaker-dome',grade:'SIBLING-IDIOM',cls:'JS_Kit8_|Recall|Shield',base:'overlap',field:'ActorSM',first:'ShieldGrow',begun:'',proven:'asmkit81',
    states:[['ShieldGrow','shield-grow'],['ShieldActive','shield-active'],['ShieldShuttingDown','shield-shutting-down'],['ShieldDestroyed','shield-destroyed']],bindings:[]},
-  {key:'patches-robot',grade:'SIBLING-IDIOM',cls:'JS_Kit8_|Healing|Robot',base:'overlap',field:'ActorSM',first:'BotWindUp',begun:'DecalDMI',
+  {key:'patches-robot',grade:'SIBLING-IDIOM',cls:'JS_Kit8_|Healing|Robot',base:'overlap',field:'ActorSM',first:'BotWindUp',begun:'DecalDMI',proven:'',
    states:[['BotWindUp','bot-wind-up'],['BotActive','bot-active'],['BotWindDown','bot-wind-down'],['BotShutDown','bot-shut-down']],bindings:[]}];
  // ---- the word
  let chosen=null,inferred=false,only='';
- if(word==='install'){chosen='plain';}
+ if(word==='install'){chosen='proven';}
+ else if(word==='install-all'){chosen='plain';}
  else if(word==='install-inferred'){chosen='all';inferred=true;}
  else{
   const m=/^install-(inferred-)?([a-z0-9-]+)$/.exec(word);
   if(m&&table.some(e=>e.key===m[2])){chosen='one';inferred=!!m[1];only=m[2];}
  }
  if(!chosen)return JSON.stringify({installed:false,reason:'unknown word'});
- const takes=e=>chosen==='one'?e.key===only:(chosen==='all'||e.grade!=='INFERRED');
+ const takes=e=>chosen==='one'?e.key===only:chosen==='proven'?!!e.proven:(chosen==='all'||e.grade!=='INFERRED');
  const wordKey=chosen+':'+only+':'+(inferred?'i':'');
  if(previous&&previous.active&&previous.controller===pc&&previous.version===VERSION&&previous.wordKey===wordKey)return JSON.stringify({installed:true,'already-installed':true});
  if(previous&&typeof previous.dispose==='function')previous.dispose();
@@ -152,7 +175,7 @@
   const binds=[];
   for(const b of e.bindings){if(b.grade==='INFERRED'&&!inferred)continue;
    binds.push({spec:b,holder:'not looked for',wrapped:null,counts:{configured:0,'configure-other':0,paused:0,bound:0,'no-delegate':0,'collision-on':0,calls:0}});}
-  entries.push({spec:e,cls:typeof cls==='function'?cls:null,base:bases[e.base],counters:c,binds,records:new Map(),kept:[],count:0});
+  entries.push({spec:e,cls:typeof cls==='function'?cls:null,base:bases[e.base],counters:c,binds,records:new Map(),held:0,kept:[],count:0});
  }
  if(!entries.length)return JSON.stringify({installed:false,reason:'no entry'});
  // ---- bindings: the state's prototype, told by what it carries, and a wrapper of its own step
@@ -211,9 +234,9 @@
   const c=entry.counters;
   let rec=entry.records.get(actor);
   if(!rec){
-   if(entry.count>=MAX_ACTORS)return;
+   if(entry.held>=MAX_ACTORS)return;
    rec={index:entry.count++,'seen-ms':at(),started:'not-yet',last:'none',running:false,rows:[],notBegunCounted:false,noMachineCounted:false};
-   entry.records.set(actor,rec);c.seen++;
+   entry.records.set(actor,rec);entry.held++;c.seen++;
    if(entry.kept.length<MAX_KEPT)entry.kept.push(rec);
    note(entry,rec.index,'seen');
   }
@@ -276,7 +299,7 @@
     try{consider(entry,a);}catch(e){fail(entry.spec.key+' consider',e);}
    }
    for(const [a,rec] of Array.from(entry.records.entries()))if(gone(a)||actors.indexOf(a)<0){
-    entry.records.delete(a);entry.counters.gone++;note(entry,rec.index,'gone');if(rec.rows.length<MAX_ROWS)rec.rows.push([at(),'gone']);}
+    entry.records.delete(a);entry.held--;entry.counters.gone++;note(entry,rec.index,'gone');if(rec.rows.length<MAX_ROWS)rec.rows.push([at(),'gone']);}
   }
   return found;
  };
@@ -285,7 +308,7 @@
  state.report=function(){
   const r={installed:true,version:VERSION,word:wordKey,active:state.active,enabled:state.enabled,watching:state.watching,looks:state.looks,entries:{}};
   for(const entry of entries){
-   const out=Object.assign({grade:entry.spec.grade,first:entry.spec.first},entry.counters);
+   const out=Object.assign({grade:entry.spec.grade,proven:entry.spec.proven||null,first:entry.spec.first},entry.counters);
    out.bindings={};
    for(const bind of entry.binds)out.bindings[bind.spec.label]=Object.assign({grade:bind.spec.grade,holder:bind.holder},bind.counts);
    out.actors=entry.kept.map(rec=>({index:rec.index,'seen-ms':rec['seen-ms'],started:rec.started,rows:rec.rows.slice()}));
@@ -300,12 +323,12 @@
   state.active=false;halt();
   // An original comes back only if this wrapper is still the one in place. Listeners already added belong to their
   // state and go with its own cleanup (76156-76157); machines started here keep running.
-  for(const entry of entries){for(const bind of entry.binds)unwrap(bind);entry.records.clear();}
+  for(const entry of entries){for(const bind of entry.binds)unwrap(bind);entry.records.clear();entry.held=0;}
  };
  global.localActorMachines=state;
  state.scan();
  timer=setInterval(()=>{try{if(!live()){halt();return;}state.scan();}catch(e){fail('look',e);}},SCAN_MS);
  state.watching=true;
- const taken={};for(const entry of entries)taken[entry.spec.key]={grade:entry.spec.grade,'class':entry.counters['class'],bindings:entry.binds.map(b=>b.spec.label)};
+ const taken={};for(const entry of entries)taken[entry.spec.key]={grade:entry.spec.grade,proven:entry.spec.proven||null,'class':entry.counters['class'],bindings:entry.binds.map(b=>b.spec.label)};
  return JSON.stringify({installed:true,candidate:true,version:VERSION,word:wordKey,entries:taken});
 })();

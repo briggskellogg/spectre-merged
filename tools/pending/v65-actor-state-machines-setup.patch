@@ -1,0 +1,93 @@
+diff --git a/mod/restore-local-navigation.js b/mod/restore-local-navigation.js
+index 394eb90..d3611b4 100644
+--- a/mod/restore-local-navigation.js
++++ b/mod/restore-local-navigation.js
+@@ -24,6 +24,7 @@
+   if(global.localViewerSounds){global.localViewerSounds.dispose();global.localViewerSounds=null;}
+   if(global.localOperationSoundsWide){global.localOperationSoundsWide.dispose();global.localOperationSoundsWide=null;}
+   if(global.localKillFeed){global.localKillFeed.dispose();global.localKillFeed=null;}
++  if(global.localActorMachines){global.localActorMachines.dispose();global.localActorMachines=null;}
+   if(global.localBuying){global.debug._ShopEconomy.GiveWeaponToPawn=global.localBuying.originalFactory;global.localBuying=null;}
+   if(global.localPuckFactory){LibDuality.SpawnRedeployDiscForPlayer=global.localPuckFactory.original;global.localPuckFactory=null;}
+  };
+diff --git a/tools/range-setup-manifest.ps1 b/tools/range-setup-manifest.ps1
+index f43bd81..1763109 100644
+--- a/tools/range-setup-manifest.ps1
++++ b/tools/range-setup-manifest.ps1
+@@ -101,6 +101,15 @@ function Get-RangeSetupSteps([int]$BuildVersion = 0) {
+     # step showed is written in FIRST-PRINCIPLES.md.
+     $all = New-Object System.Collections.ArrayList
+     foreach ($step in $more) {
++        # Also from v65, directly before the step that installs the leave handler, which
++        # takes it out again: the state machines of placed and spawned kit actors that the
++        # dedicated server started (the Dead Zone field, the Nano Sphere, the Pathmaker
++        # dome), started in their first state by the machine's own start once the actor's
++        # own begin-play has run. It needs nothing but the range: no other step's adapter.
++        # What the unattended runs with this step showed is written in FIRST-PRINCIPLES.md.
++        if ($step[2] -eq 'mod/restore-local-navigation.js') {
++            [void]$all.Add(@('S','0','mod/restore-local-actor-state-machines.js',$installed))
++        }
+         [void]$all.Add($step)
+         if ($step[2] -eq 'mod/restore-local-viewer-sounds.js') {
+             [void]$all.Add(@('S','0','mod/restore-local-all-operation-sounds.js',$installed))
+diff --git a/tools/test-range-leave.cjs b/tools/test-range-leave.cjs
+index 40a73f3..90da9d6 100644
+--- a/tools/test-range-leave.cjs
++++ b/tools/test-range-leave.cjs
+@@ -15,7 +15,7 @@ function fixture(){
+  const adapter=name=>({dispose(){calls.push(name);}});
+  return {context,pc,calls,adapter,run:()=>JSON.parse(vm.runInContext(source,context))};
+ }
+-const disposable=['localInputPreferences','localDummyLifecycle','localScreenEffects','localSwapQueue','localGrenadeFactory','localSponsors','localDamageFeedback','localExplosionActors','localWorldSounds','localMoreSounds','localBarrierSections','localOperationSounds','localViewerSounds','localOperationSoundsWide','localKillFeed'];
++const disposable=['localInputPreferences','localDummyLifecycle','localScreenEffects','localSwapQueue','localGrenadeFactory','localSponsors','localDamageFeedback','localExplosionActors','localWorldSounds','localMoreSounds','localBarrierSections','localOperationSounds','localViewerSounds','localOperationSoundsWide','localKillFeed','localActorMachines'];
+ 
+ test('leaving removes every adapter the setup installed, the damage feedback one included',()=>{
+  const f=fixture();
+diff --git a/tools/test-range-setup-manifest.ps1 b/tools/test-range-setup-manifest.ps1
+index a196240..9a6d88d 100644
+--- a/tools/test-range-setup-manifest.ps1
++++ b/tools/test-range-setup-manifest.ps1
+@@ -88,6 +88,8 @@ $viewerSounds = 'mod/restore-local-viewer-sounds.js'
+ $allOperationSounds = 'mod/restore-local-all-operation-sounds.js'
+ # And, from v65 only, the kill-feed step, directly after the damage feedback step.
+ $killFeed = 'mod/restore-local-kill-feed.js'
++# And, from v65 only, the kit actors' state machines, directly before the leave handler's step.
++$actorMachines = 'mod/restore-local-actor-state-machines.js'
+ foreach ($version in 59, 60) {
+     $later = Read-Manifest $version
+     $laterSummary = Test-Lines $later
+@@ -140,8 +142,10 @@ Require ($navigation.Contains('if(global.localOperationSounds){global.localOpera
+ Require ($navigation.Contains('if(global.localViewerSounds){global.localViewerSounds.dispose();global.localViewerSounds=null;}')) 'The leave handler does not remove the viewer-sounds adapter.'
+ Require ($navigation.Contains('if(global.localOperationSoundsWide){global.localOperationSoundsWide.dispose();global.localOperationSoundsWide=null;}')) 'The leave handler does not remove the all-operation-sounds adapter.'
+ Require ($navigation.Contains('if(global.localKillFeed){global.localKillFeed.dispose();global.localKillFeed=null;}')) 'The leave handler does not remove the kill-feed adapter.'
+-# v61 to v64 keep the list v60 passed with; v65 has two steps more, the all-operation-sounds step
+-# directly after the viewer-sounds step and the kill-feed step directly after the damage feedback step.
++Require ($navigation.Contains('if(global.localActorMachines){global.localActorMachines.dispose();global.localActorMachines=null;}')) 'The leave handler does not remove the actor-state-machines adapter.'
++# v61 to v64 keep the list v60 passed with; v65 has three steps more, the all-operation-sounds step
++# directly after the viewer-sounds step, the kill-feed step directly after the damage feedback step,
++# and the actor-state-machines step directly before the leave handler's step.
+ $sixty = Read-Manifest 60
+ foreach ($version in 61, 62, 63, 64) {
+     Require (((Read-Manifest $version) -join "`n") -ceq ($sixty -join "`n")) "The list for v$version differs from the list that build passed with."
+@@ -158,8 +162,19 @@ $kill = [array]::IndexOf($targets65, $killFeed)
+ Require ($kill -gt 0 -and $targets65[$kill - 1] -eq $feedback) 'v65: the kill-feed step must follow the damage feedback step.'
+ Require ($kill -lt [array]::IndexOf($targets65, 'mod/restore-local-navigation.js')) 'v65: the kill-feed step must come before the leave handler''s step.'
+ Require ($sixtyFive[$kill] -ceq ("S`t0`t$killFeed`t" + '"installed":true')) "v65: unexpected kill-feed step: $($sixtyFive[$kill])"
+-Require ((@($sixtyFive | Where-Object { ($_ -split "`t")[2] -notin @($allOperationSounds, $killFeed) }) -join "`n") -ceq ($sixty -join "`n")) 'v65: the list differs from v60''s in more than the two steps.'
+-Require ($sixtyFive.Count -eq $sixty.Count + 2) "v65: unexpected number of steps: $($sixtyFive.Count)"
++Require (@($sixty | Where-Object { ($_ -split "`t")[2] -eq $actorMachines }).Count -eq 0) 'v60 passed without the actor-state-machines step and must not get it.'
++$machines = [array]::IndexOf($targets65, $actorMachines)
++Require ($machines -gt 0 -and $targets65[$machines + 1] -eq 'mod/restore-local-navigation.js') 'v65: the actor-state-machines step must come directly before the leave handler''s step.'
++Require ($sixtyFive[$machines] -ceq ("S`t0`t$actorMachines`t" + '"installed":true')) "v65: unexpected actor-state-machines step: $($sixtyFive[$machines])"
++Require (@($targets65 | Where-Object { $_ -eq $actorMachines }).Count -eq 1) 'v65: the actor-state-machines step must be in the list once.'
++Require ((@($sixtyFive | Where-Object { ($_ -split "`t")[2] -notin @($allOperationSounds, $killFeed, $actorMachines) }) -join "`n") -ceq ($sixty -join "`n")) 'v65: the list differs from v60''s in more than the three steps.'
++Require ($sixtyFive.Count -eq $sixty.Count + 3) "v65: unexpected number of steps: $($sixtyFive.Count)"
++# The step's file is the candidate's code from the first code line on (tools/test-actor-state-machines.cjs checks it
++# too), and with no word it takes only the entries proven in the game.
++$machinesStep = Get-Content -LiteralPath (Join-Path $root $actorMachines) -Raw
++$machinesCandidate = Get-Content -LiteralPath (Join-Path $root 'mod/candidate/actor-state-machines.js') -Raw
++Require ($machinesStep.Substring($machinesStep.IndexOf('(function(){')) -ceq $machinesCandidate.Substring($machinesCandidate.IndexOf('(function(){'))) 'The actor-state-machines step is not the candidate''s code.'
++Require ($machinesStep.Contains("if(word==='install'){chosen='proven';}")) 'The actor-state-machines step''s plain word does not take the proven entries only.'
+ # The damage feedback adapter the kill-feed step attaches to has the consumer hook.
+ $adapter = Get-Content -LiteralPath (Join-Path $root $feedback) -Raw
+ Require ($adapter.Contains("if(typeof state.onAnnounce==='function'){try{state.onAnnounce(entry,hit.owned,hit.victim,hit);}catch(e){fail('consumer: '+e);}}")) 'The damage feedback adapter has no consumer hook for the kill-feed step.'
