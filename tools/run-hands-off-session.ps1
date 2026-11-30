@@ -42,6 +42,9 @@
 # 'sprint' records two movement probes like 'move' (logs/feel-<Tag>-sprint-out.json facing yaw 0, then
 # logs/feel-<Tag>-sprint-back.json facing yaw 180): forward from 700 ms, the action UseSprintHold pressed at 1700 and
 # released at 2900, forward released at 3300, 4000 ms each. A scripted action, so it cannot see the player's key file.
+# Then the same twice more with RemoteThrowUtility pressed and released together with UseSprintHold (the owner's key file
+# has both on LeftAlt): logs/feel-<Tag>-sprint-key.json facing yaw 0 and logs/feel-<Tag>-sprint-key-back.json facing yaw 180.
+# A second 'sprint' in the same run saves its four files with -2 after the name (sprint-out-2, ...), a third with -3.
 # 'aimtrace' (a bridge with the aimtrace command) records the aim presentation frame by frame beside an aim-toggle
 # recording and prints what tools/read-aim-trace.py and tools/count-aim-backsteps.py make of them; it may be used in
 # every range entry. -AimOriginalFirst writes runtime/aim-presentation.txt (the word original) before the launcher
@@ -1534,8 +1537,17 @@ try {
             }
             'sprint' {
                 # Forward, then the sprint action held and released while still going forward; out and back again.
-                Probe 'sprint-out' "{record:'move',face:{yaw:0},script:[{at:700,axis:'MoveForward',value:1},{at:1700,action:'UseSprintHold',event:0},{at:2900,action:'UseSprintHold',event:1},{at:3300,axis:'MoveForward',value:0}],durationMs:4000}" 4000
-                Probe 'sprint-back' "{record:'move',face:{yaw:180},script:[{at:700,axis:'MoveForward',value:1},{at:1700,action:'UseSprintHold',event:0},{at:2900,action:'UseSprintHold',event:1},{at:3300,axis:'MoveForward',value:0}],durationMs:4000}" 4000
+                # A second use in the same run gets its own files (sprint-out-2 and so on), as 'gate' does: Save
+                # overwrites a file of the same name.
+                $script:sprintPasses = [int]$script:sprintPasses + 1
+                $pass = if ($script:sprintPasses -gt 1) { "-$($script:sprintPasses)" } else { '' }
+                Probe "sprint-out$pass" "{record:'move',face:{yaw:0},script:[{at:700,axis:'MoveForward',value:1},{at:1700,action:'UseSprintHold',event:0},{at:2900,action:'UseSprintHold',event:1},{at:3300,axis:'MoveForward',value:0}],durationMs:4000}" 4000
+                Probe "sprint-back$pass" "{record:'move',face:{yaw:180},script:[{at:700,axis:'MoveForward',value:1},{at:1700,action:'UseSprintHold',event:0},{at:2900,action:'UseSprintHold',event:1},{at:3300,axis:'MoveForward',value:0}],durationMs:4000}" 4000
+                # The same with the second action the owner's key file puts on LeftAlt (RemoteThrowUtility, LeftAlt by
+                # default, DefaultInput.ini 185; UseSprintHold on LeftAlt in the owner's Input.ini): both pressed and
+                # released together, as one LeftAlt press would send them.
+                Probe "sprint-key$pass" "{record:'move',face:{yaw:0},script:[{at:700,axis:'MoveForward',value:1},{at:1700,action:'UseSprintHold',event:0},{at:1700,action:'RemoteThrowUtility',event:0},{at:2900,action:'UseSprintHold',event:1},{at:2900,action:'RemoteThrowUtility',event:1},{at:3300,axis:'MoveForward',value:0}],durationMs:4000}" 4000
+                Probe "sprint-key-back$pass" "{record:'move',face:{yaw:180},script:[{at:700,axis:'MoveForward',value:1},{at:1700,action:'UseSprintHold',event:0},{at:1700,action:'RemoteThrowUtility',event:0},{at:2900,action:'UseSprintHold',event:1},{at:2900,action:'RemoteThrowUtility',event:1},{at:3300,axis:'MoveForward',value:0}],durationMs:4000}" 4000
             }
             'dummy' {
                 $walk = $null
