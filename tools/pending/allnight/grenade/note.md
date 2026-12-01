@@ -1,0 +1,285 @@
+# Splinter Grenade: "effects dont work" (night of 2026-11-30)
+
+File-only. No game, runner or build started. Bundle = `runtime/inspected-assets/Spectre/Content/ScriptBundles/shipping-bundle.js`.
+Marks: READ (file:line), MEASURED (named log of a named run), INFERRED.
+
+## 1. What the Splinter Grenade is
+
+- Kit Soldier (sponsor Pinnacle), slot 0 PrimaryEquipment: item `BP_Soldier_SplinterGrenade_Equipment_C`, ability
+  `GA_Soldier_Splinter_Grenade_C` (> JSGA_ThrowProjectile), projectile `GAP_Soldier_Splinter_C` (> GAP_GrenadeTemplate_C
+  > JS_GrenadeProjectile > JS_BaseProjectile), effect actor `BP_Soldier_SplinterSpawner_C` (JS_Soldier_SplinterSpawner),
+  which spawns eight `GAP_Soldier_Splinter_SubProjectile_C` (JS_Soldier_SplinterSubProjectile). MEASURED
+  `logs/feel-nbase1-kit-three-Sponsor_Soldier.json` slot 0 (`what`, `projectiles`, `new-classes`).
+- Pieces the original plays (READ):
+  | piece | where |
+  |---|---|
+  | throw | JSGA_ThrowProjectile 11417-11498 |
+  | bounce sound | JS_BaseProjectile.HandleBounce 67792 |
+  | main explosion sound | OnExplode 67781 (AkExplodeEvent, if set) |
+  | **burst effect (Niagara)** | **Client_OnExploded 67786-67791: `ExplosionSystem` at the projectile** |
+  | explosion cue | `ExplosionGameplayCueTag` 67891: no reader left; INFERRED executed by the server |
+  | spawner (stand-in for stripped SpawnExplosionActor 67805) | mod/restore-local-grenades.js |
+  | 8 children, spawn sound | SpawnSplinterProjectileState 68640-68680 (`IsAuthority`, true here) |
+  | child fuse | OnBounceStuck -> SetExplodeTimer(2.5) 68561-68563 |
+  | child damage | OnExplode 68494-68551 (overlap, bone traces, DealDamage with ExplosionDamageGameplayEffectClass) |
+  | child sound | OnExplode -> AkExplodeEvent (S_Soldier_Splinter_Explo) |
+  | **child burst + child mesh hidden** | **child Client_OnExploded 68490-68493 (super spawns ExplosionSystem, then `Mesh.SetHiddenInGame(true)`)**; life span 2 s after (68496) |
+  | on the target | GE_RadialDamage_Splinter_Grenade -> cues RadialDamage, Camera.Shake.Medium; NS_FragGrenadeReaction on the dummy mesh |
+
+## 2. What runs in the owner's build (v65/36)
+
+| piece | state | evidence |
+|---|---|---|
+| throw, flight, 4 bounces | runs | MEASURED nbase1 slot 0; census sounds1 (4 bounce sounds) |
+| main explosion on floor, spawner, 8 children, 8 explosions | runs | MEASURED nbase1: main 2510 ms, children 3082-4202, each destroyed 2.0 s after its explosion |
+| damage | runs | MEASURED nbase1: dummy 100/50 -> 70/0; timeslice1 same; kits1 100/50 -> 86/24 |
+| spawn / bounce / explosion sounds | run | MEASURED census-sounds1.md 101-109 (8+8+8 ids); louder with repairs 6/8 (FIRST-PRINCIPLES 584) |
+| target cues, NS_FragGrenadeReaction | asked | MEASURED census-sounds1.md 110, 150-151 (GC_RadialDamage's emitter has a null template) |
+| **burst effect of main and children** | **not seen** | MEASURED census sounds1: no LibFX spawn for any of five exploding grenades (census-sounds1.md 294-298) |
+| **children hidden after exploding** | **INFERRED not** | nbase1 pictures, below |
+| explosion cue tag | not executed (nothing in the client does) | READ 67891; restore-local-explosion-actors.js 56-58; its value for these classes not measured |
+
+Pictures, run nbase1 (MEASURED, looked at by me): `shot-nbase1-065` grenade in hand; `-066` (left +0.9 s, before the
+main explosion at +1.05 s) pistol view, nothing in flight visible; `-067` (about +2.3 s; children 1-5 have exploded at
++1.63..+2.15 s) red splinter trails and several small splinter bodies on the floor, **no burst, flash, smoke or mark
+anywhere**; `-068` (about +4.4 s; children 1-5 destroyed, 6-8 exploded at +2.4..+2.75 s, gone at +4.43..+4.75 s)
+**three small dark bodies still lying where three children should be hidden** (about x 857/966/1170 of 1280), no burst
+and no scorch. The same in listen1 `-051/-052`. The picture-to-walk time is from the label schedule (INFERRED, +-100 ms).
+No picture caught the instant of an explosion (the probe has four per slot), so "no burst" is INFERRED, not shown.
+
+So the gameplay chain works and is heard; what is missing is what the client draws at each explosion.
+The Swarm Grenade looks fine because its visible effect is its effect actor `BP_ToxinSphere_C` (restored, v60), not
+`ExplosionSystem` (INFERRED).
+
+## 3. Why (not settled offline)
+
+Two readings fit, and only a run separates them:
+- A. `Client_OnExploded` is never called in standalone. Its name and its use only in the client half (it hides a mesh,
+  spawns a burst) say it was started by the server's notice of the explosion (replicated flag or multicast). INFERRED.
+  The native caller could not be read: the reflected names are encrypted in `runtime/client-image.bin` (no plain
+  `Client_OnExploded`, `bExploded`, `ExplosionGameplayCueTag`; searched).
+- B. It is called, but these Blueprints leave `ExplosionSystem` empty and the burst came from the explosion cue the
+  server executed (`ExplosionGameplayCueTag`). Then the mesh would be hidden, which nbase1 `-068` argues against.
+None of our stand-ins is in the way: restore-local-grenades.js and restore-local-explosion-actors.js only listen and
+spawn the spawner; the bridge's hook touches ReceiveBeginPlay only (READ LocalProjectilePresentation.h 18, 183-205).
+
+## 4. Recovery (A) prepared
+
+`mod/candidate/explosion-client-notify.js`: stands in for the server's notice only. On each ability projectile's
+OnProjectileExploded (event route measured working), on the next tick, if the game did not call it, it calls the
+projectile's own `Client_OnExploded()` once; the game's routine spawns the burst and hides the child. It stands down
+for the session the first time the game calls the routine itself on a watched projectile. Limit: a native call into a
+Blueprint grenade's routine bypasses the script wrapper (MEASURED for OnExplode, FIRST-PRINCIPLES 464), so the
+stand-down is decided on the children (script class). Use only if the run shows reading A.
+Test: `node --test tools/test-grenade-effects.cjs` (5 pass, incl. the candidate). Setup patch (not applied; files
+restored byte for byte, sha1 checked): `tools/pending/allnight/grenade/explosion-notify-setup.patch` (manifest step
+after restore-local-explosion-actors.js -> 37 steps for every build >= 60, so the setup-list test's count moves;
+leave handler disposes it; new `mod/restore-local-explosion-notify.js`).
+For B: the cue would need the server's call (which function, which target, which parameters): nothing in the client
+says; not designed. Measure the tag first.
+
+## 5. Measurement run (tag `grenade1`, free)
+
+Probe `mod/probe/grenade-effects.js` (words in its header; test above). One aimed throw per window, 8.5 s.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag grenade1 -MasterVolume 0.3 -Stages gate,presentation,script:mod/probe/sound-capture.js:start-a,script:mod/probe/grenade-effects.js:install,script:mod/probe/grenade-effects.js:kit-soldier,script:mod/probe/kit-select.js::15,script:mod/probe/grenade-effects.js:throw-floor-primary:10,script:mod/probe/grenade-effects.js:collect,script:mod/probe/grenade-effects.js:throw-dummy-primary:10,script:mod/probe/grenade-effects.js:collect,script:mod/probe/grenade-effects.js:kit-guardian,script:mod/probe/kit-select.js::15,script:mod/probe/grenade-effects.js:throw-floor-tertiary:10,script:mod/probe/grenade-effects.js:collect,script:mod/probe/grenade-effects.js:throw-dummy-tertiary:10,script:mod/probe/grenade-effects.js:collect,script:mod/probe/grenade-effects.js:report,script:mod/probe/grenade-effects.js:dispose,script:mod/probe/sound-capture.js:stop,script:mod/probe/grenade-effects.js:kit-restore,script:mod/probe/kit-select.js::15,leave,reenter,gate,script:mod/probe/grenade-effects.js:install,script:mod/probe/grenade-effects.js:kit-soldier,script:mod/probe/kit-select.js::15,script:mod/probe/screen-shot.js:series-70-100-splinter,script:mod/probe/grenade-effects.js:throw-floor-primary:12,script:mod/probe/grenade-effects.js:collect,script:mod/probe/grenade-effects.js:kit-guardian,script:mod/probe/kit-select.js::15,script:mod/probe/screen-shot.js:series-70-100-swarm,script:mod/probe/grenade-effects.js:throw-floor-tertiary:12,script:mod/probe/grenade-effects.js:collect,script:mod/probe/grenade-effects.js:dispose,script:mod/probe/grenade-effects.js:kit-restore,script:mod/probe/kit-select.js::15,leave
+
+`presentation` gives the census and the bridge's cue census over the kit walks (cues at the explosion). Entry 2 has
+pictures only (70 at 100 ms covering hand, flight, all child explosions). Not dry-run against the runner
+(sim-stages.ps1 not used); the stage syntax is READ from the runner 324-344 (empty word with seconds is accepted).
+
+Files: `feel-grenade1-script-<n>-grenade-effects-collect.json` (one per throw), `smcapture-grenade1-a.wav`.
+
+Terms that decide the reading (Splinter window = floor-primary of entry 1; control = floor-tertiary):
+1. Done: Splinter window has 9 projectiles with `exploded-at` set; Swarm window a `GAP_ToxinGrenade_C` exploded.
+2. Reading A: every `GAP_Soldier_Splinter_SubProjectile_C` row has `client-calls` 0 and `hidden-250` false, and
+   `client-calls` in the window has no `splinter-child` key. Reading B: `client-calls` >= 1 and `hidden-250` true.
+3. Whether a burst exists to be restored: the children's `system` (and the main's) not null. If null with A, the
+   candidate draws nothing: report the `cue-tag` column instead.
+4. Control difference: the Swarm window's `fx` and `new-classes` (BP_ToxinSphere_C 1) against the Splinter's.
+5. Damage: Splinter dummy-before vs dummy-after lower in both splinter windows (expected: holds).
+6. Sound: markers `explode-gapsoldiersplintersubprojectile` 8 in the capture, each with a rise within 300 ms
+   (`python tools/read-sound-capture.py logs/smcapture-grenade1-a.wav`).
+
+## 6. Proving run, once the candidate is a step (or sent as a script stage after `install` in a copy of the run above)
+
+Same stage list with `script:mod/candidate/explosion-client-notify.js` sent before each `install`. Terms:
+1. `global.localExplosionNotify.report()` (add a stage printing it): `called` >= 9 per splinter throw, `already` 0,
+   `stood-down` false, errors [].
+2. Splinter window: each child `client-calls` 1, `hidden-250` true; `fx` holds one `system-at` per exploded projectile
+   that names a `system` (template equals that `system`).
+3. Damage, sounds and the Swarm window unchanged from the measurement run (same counts within +-1).
+4. Pictures: in entry 2's series, frames within 100-300 ms after each child explosion show a burst at that child's
+   place, and no splinter body is drawn there afterwards. A person (the owner) judges it looks right.
+
+## 7. Open
+
+- The native caller of Client_OnExploded and the server's cue call: not read (encrypted names).
+- Whether the splinters' ExplosionSystem is set at all: the run decides.
+- What GAP_GrenadeTemplate_C's own OnExplode graph draws (LineTraceSingle, two colours, four encrypted names;
+  logs/smoke-blueprint-v33a.txt): not known; maybe a scorch mark.
+
+## 8. Run grenade1 (23:08-23:17, silent, no sound-capture stages): results
+
+Session (MEASURED `logs/hands-off-grenade1.txt`): entry 1 "36 setup steps ran in-game in 343 ms"; "reenter: second
+range entry completed its in-game setup"; every probe word answered (scripts 1-31, no error reply); both disposes
+`left: []`; game alive 30 s after each leave; "completed with the game still running", exit 0xFFFFFFFF "closed by
+this runner"; "saved settings changed by this run and restored". 140 pictures. Script numbers are those of the
+transcript (no sound stages).
+
+Windows (feel-grenade1-script-N-grenade-effects-collect.json): 5 floor-primary, 7 dummy-primary, 11 floor-tertiary,
+13 dummy-tertiary, 23 floor-primary (entry 2), 28 floor-tertiary (entry 2).
+**Unusable: 13** (dummy-tertiary): the dummy was dead (health 0 at start); aiming threw "Calling Function ... on
+invalid object" at 900 ms, so it was thrown unaimed. All grenades in 5 and 7 landed on the floor (`hit-actor`
+SM_TL_Bld_Floor2): there was no direct hit on the dummy.
+
+Terms, by the letter:
+1. Holds. 5, 7, 23: 9 projectiles each, all with `exploded-at` (main + 8 children). 11, 28: GAP_ToxinGrenade_C exploded.
+2. **Reading A holds for the routine**: in 5, 7 and 23 all 24 children have `client-calls` 0, `hidden-250` false,
+   `hidden-1000` false; `client-calls` in the window is `{}` (no base call, no child call). The Swarm also 0.
+3. **Fails: there is no ExplosionSystem burst to restore for the Splinter.** `system` null for GAP_Soldier_Splinter_C
+   and for every child. Children: `explode-sound` S_Soldier_Splinter_Explo, **`cue-tag`
+   GameplayCue.Ability.Soldier.Splinter.Explosion**. Main: sound null, cue null. (Swarm: `system`
+   NS_ToxinGrenade_Explosion, sound S_Guardian_Toxin_Explo, cue null, effect BP_ToxinSphere_C.)
+4. Holds as a difference. Splinter `fx`: per child hit on the dummy, NS_FragGrenadeReaction attached to the dummy's
+   mesh plus GC_RadialDamage's emitter with a null template (3, 2, 3 hits); nothing at any explosion place. Swarm `fx`
+   empty from script, `new-classes` BP_ToxinSphere_C 1.
+5. Holds in 7 (100/50 -> 70/0) and 23 (100/50 -> 30/0). In 5 by the letter it fails (78/36 -> 100/50) because the
+   dummy was killed and respawned inside the window (`new-classes` BP_Spectre_Bot_ShootingRange_Dummy_C 1; 3 hits).
+6. Not measured (silent).
+
+Pictures entry 2, looked at by me: Splinter 031-054 (all eight child explosions fall in 037-048): red splinter trails
+around the dummy, **no burst, flash or smoke at any frame**. Swarm 078-101: the bee device, the throw, then at
+093 a large white burst with rays, 094 yellow rings and white puffs, 095 on the screen goes yellow (the cloud).
+So the Swarm draws a burst although its ExplosionSystem was not spawned from script either: that burst is the
+restored effect actor's own (INFERRED: BP_ToxinSphere_C, a Blueprint, is the only new piece).
+
+**Which reading.** Mixed: A for `Client_OnExploded` (never called; children stay drawn for their last 2 s), B for the
+burst: the Splinter's visible explosion was the cue `GameplayCue.Ability.Soldier.Splinter.Explosion`, which the
+server executed per child and nothing in the client executes (no reader of ExplosionGameplayCueTag, READ 67891).
+The candidate `explosion-client-notify.js` would only hide the children (and for the Swarm spawn
+NS_ToxinGrenade_Explosion, which may double the burst it already draws): it does not fix the complaint and is
+**not proposed**; no grenade2 command line is written. Its test still passes (5/5, re-run).
+
+**What the client still has for the burst (B).** The cue notify for the tag is content of the client (the cue
+manager handles cues by tag; the bridge's cue census shows the dummy's RadialDamage cue handled). The game's own
+routine to execute a cue from script is present and used by siblings: `LibAbilitySystem.MakeGameplayCueParameters` +
+`ExecuteGameplayCueUsingAbilitySystem` (bundle 5364-5365: an ability actor executes its break cue on its own ability
+system at HitResult.Location/Normal; also 3751, 24227, 25304, 45955). A stand-in would execute
+ExplosionGameplayCueTag once at each projectile's OnProjectileExploded through that routine.
+**Not recoverable from the client:** which ability system the server used (the projectile's source ability system is
+the obvious one), which parameters (location, normal, instigator, causer), and whether it was executed or added. The
+sibling at 5364 is the nearest pattern; choosing it is a decision for the lead/owner, not a reading. Not measured:
+whether a cue executed from script in standalone reaches its notify (the knife's impact cue 45955 would be the
+evidence to look for in an earlier census).
+
+## 9. The decided repair: both notices stood in for (lead's decision, 2026-11-30 night)
+
+Files:
+- `mod/candidate/explosion-notices.js`: the candidate. Words: install (default), report, remove; every reply begins
+  with `"ran":true`. Counters per class: `called`, `cue-run`, `no-tag`, `already`, `stood-down` {notice, cue},
+  `errors`; plus `seen`, `listening` and the last 20 errors.
+- `tools/test-explosion-notices.cjs`: 9 tests pass, including deliberate breaks: the parameter routine throws, the
+  projectile's routine throws, there is no spawned-actor data, a projectile's reads throw. Each is counted, none is
+  thrown into the game.
+- `mod/probe/grenade-effects.js` extended: an `fx` row of kind `cue-execute` (template = the tag) for every cue
+  executed through the script routine. A cue's drawn effect is native: the probe sees the request; a notify actor
+  would show in `new-classes`; the drawing itself shows only in pictures. `tools/test-grenade-effects.cjs`: 5 pass.
+- Setup form: `tools/pending/allnight/grenade/explosion-notices-setup.patch` (not applied; `git apply --check`
+  clean). The three loaded files were restored byte for byte (sha1 checked). The patch:
+  - adds `mod/restore-local-explosion-notices.js` (the candidate's code from the first code line on);
+  - adds the v65 step directly after `restore-local-explosion-actors.js`, with success text `"ran":true` as the
+    enemy-presentation step has, so that a failure never stops the setup;
+  - adds the leave handler's dispose;
+  - adds checks to `tools/test-range-setup-manifest.ps1`: position, text, the step listed once, same code as the
+    candidate, v60 without it, v65 = v60 + 5.
+  With the patch applied, that test PASSED here (run, then the files restored).
+  **The build then reports 37 setup steps** (v60's 32 + 5; v61-v64 unchanged).
+- `mod/candidate/explosion-client-notify.js` is superseded (kept for the record).
+
+The cue call, field by field, against the sibling `JS_Scout_Flash_Projectile.onOutOfHealth` (bundle 5364-5365).
+
+Taken from the sibling:
+- NormalizedMagnitude 0 and RawMagnitude 0;
+- EffectContext `asc.MakeEffectContext()`; MatchedTagName `new FGameplayTag()`;
+- OriginalTag = the projectile's own tag field; two empty tag containers;
+- Location and Normal = the hit's `Location` and `Normal`;
+- Instigator and EffectCauser = `asc.AvatarActor`; then `null, null, 0, 0, null, false`;
+- the executing call `ExecuteGameplayCueUsingAbilitySystem(asc, tag, params)`;
+- asc = the projectile's own ability system, read through `K2_GetAbilitySystemComponent` (the sibling's
+  `this.AbilitySystem`, which its `K2_GetAbilitySystemComponent` returns, 5368).
+
+Chosen (INFERRED), because the call cannot be made without them:
+- when the projectile answers no ability system: the source ability system of its spawned-actor data (what the
+  spawner and the children are given, 68660-68670);
+- when the hit is all zero: the projectile's own location (68165-68167).
+
+Nothing else was chosen. Timing: both notices run on the next tick after the projectile's explosion event (the event
+is measured working).
+
+## 10. Proving run grenade2 (with the patch applied; the step installed by the real range setup)
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag grenade2 -Stages gate,script:mod/candidate/explosion-notices.js:report,script:mod/probe/grenade-effects.js:install,script:mod/probe/grenade-effects.js:kit-soldier,script:mod/probe/kit-select.js::15,script:mod/probe/grenade-effects.js:throw-floor-primary:10,script:mod/probe/grenade-effects.js:collect,script:mod/probe/grenade-effects.js:throw-dummy-primary:10,script:mod/probe/grenade-effects.js:collect,script:mod/candidate/explosion-notices.js:report,script:mod/probe/grenade-effects.js:kit-guardian,script:mod/probe/kit-select.js::15,script:mod/probe/grenade-effects.js:throw-floor-tertiary:10,script:mod/probe/grenade-effects.js:collect,script:mod/probe/grenade-effects.js:throw-floor-tertiary:10,script:mod/probe/grenade-effects.js:collect,script:mod/candidate/explosion-notices.js:report,script:mod/probe/grenade-effects.js:dispose,script:mod/probe/grenade-effects.js:kit-restore,script:mod/probe/kit-select.js::15,gate,kitsthree,script:mod/candidate/explosion-notices.js:report,leave,reenter,gate,script:mod/probe/grenade-effects.js:install,script:mod/probe/grenade-effects.js:kit-soldier,script:mod/probe/kit-select.js::15,script:mod/probe/screen-shot.js:series-70-100-splinter,script:mod/probe/grenade-effects.js:throw-floor-primary:12,script:mod/probe/grenade-effects.js:collect,script:mod/probe/grenade-effects.js:kit-guardian,script:mod/probe/kit-select.js::15,script:mod/probe/screen-shot.js:series-70-100-swarm,script:mod/probe/grenade-effects.js:throw-floor-tertiary:12,script:mod/probe/grenade-effects.js:collect,script:mod/candidate/explosion-notices.js:report,script:mod/probe/grenade-effects.js:dispose,script:mod/probe/grenade-effects.js:kit-restore,script:mod/probe/kit-select.js::15,leave
+
+- Silent: no -MasterVolume, no sound stages. Pictures only in entry 2.
+- The `report` word of the candidate file only reads the step's state; it installs nothing.
+- Dry run, offline: the runner's rules re-applied in Python to this list (script path pattern, word pattern, seconds,
+  file exists, unknown stage names, a save name used twice). Result: 42 stages, 35 script stages, nothing refused, no
+  save name twice. Not run through sim-stages.ps1.
+- Script numbers (saves `feel-grenade2-script-<n>-...`):
+  - entry 1: 1 report (after gate); 6 and 8 Splinter collects; 9 report; 13 and 15 Swarm collects (both at the
+    floor); 16 report; 20 report (after kitsthree);
+  - entry 2: 26 Splinter collect; 31 Swarm collect; 32 report.
+
+Terms (control = grenade1: same probe, same kits, same throws):
+1. Transcript:
+   - "37 setup steps ran in-game" (grenade1: 36);
+   - "reenter: second range entry completed its in-game setup";
+   - "completed with the game still running", closed by this runner;
+   - "saved settings changed by this run and restored";
+   - no crash dump.
+2. Script 1: `"installed":true`; every class `errors` 0. It may already list the puck's class, from the gate.
+3. Collects 6, 8 and 26 (Splinter):
+   - 9 projectiles, all exploded (as grenade1);
+   - each of the 8 `GAP_Soldier_Splinter_SubProjectile_C` rows: `client-calls` 1 and `hidden-250` true (grenade1:
+     0 and false, 24 of 24);
+   - window `client-calls`: `base GAP_Soldier_Splinter_SubProjectile_C` 8 and
+     `splinter-child GAP_Soldier_Splinter_SubProjectile_C` 8;
+   - main: `base GAP_Soldier_Splinter_C` 1 is expected. If the call into the Blueprint grenade does not pass the
+     script prototype, it shows 0 while the report's `called` says 1; the report decides.
+4. Same windows, `fx`:
+   - 8 rows `cue-execute` with template `GameplayCue.Ability.Soldier.Splinter.Explosion`, each within 0-100 ms after
+     one child's `exploded-at` (grenade1: none);
+   - no `system-at` row for the Splinter (its system is null);
+   - the hit rows on the dummy (NS_FragGrenadeReaction, GC_RadialDamage) as in grenade1.
+5. Reports 9 and 32:
+   - `GAP_Soldier_Splinter_SubProjectile_C`: called 16, cue-run 16, no-tag 0, already 0, stood-down false/false,
+     errors 0 (entry 2: called 8, cue-run 8);
+   - `GAP_Soldier_Splinter_C`: called 2, cue-run 0, no-tag 2. Its tag is empty (MEASURED grenade1), so a Splinter
+     throw runs 8 cues, not 9;
+   - report `errors` empty.
+6. Damage, windows 6, 8 and 26, as in grenade1: dummy-after lower than dummy-before (grenade1: 100/50 -> 70/0 and
+   -> 30/0), or a new dummy in `new-classes` (a kill, as in grenade1 window 5).
+7. Swarm, collects 13, 15 and 31: as grenade1 (1 projectile exploded, `new-classes` BP_ToxinSphere_C 1, the dummy
+   carries Burning and Poisoned), **plus what (a) adds, stated beforehand**:
+   - `client-calls` `base GAP_ToxinGrenade_C` 1;
+   - one `fx` row `system-at` with template `NS_ToxinGrenade_Explosion` at the explosion;
+   - no `cue-execute` row (its tag is empty);
+   - report 16: `GAP_ToxinGrenade_C` called 2, no-tag 2, errors 0.
+8. kitsthree: "kits (three): walked 3 of 3: Soldier 3/3, Guardian 2/3, AreaControl 3/3", and AreaControl
+   "errors 1" (the dummy-tags TypeError), as in nbase1. Report 20: no class with errors.
+9. Pictures, entry 2:
+   - Splinter series (about 70 at 100 ms): in the frames 0-300 ms after each child's `exploded-at`, a burst at that
+     child's place, and no splinter body there afterwards (grenade1 031-054: none);
+   - Swarm series: the burst of grenade1 093-094, possibly with NS_ToxinGrenade_Explosion over it;
+   - a person judges whether it looks right.
+
+What a run could trip over:
+- Whether a cue executed from script in standalone reaches its notify is not measured. Term 5 can hold with nothing
+  drawn (term 9 fails); then the notify path, not the stand-in, is the next question.
+- The native `Client_OnExploded` that the script's super reaches is unread. The puck (JS_RedeployThrow_Projectile, a
+  JS_BaseProjectile) gets the notice too, in every `gate`: watch the puck's swap in the gate lines and its class in
+  report 1. A Blueprint override of the routine would not be reached by a script call.
+- The step is in v65's list, so the owner's next session gets it once the patch is applied.
+- `kit-restore` selects the sponsor that kit-select.js recorded first in that script context (in grenade1 entry 1
+  that was Guardian, "already the sponsor"). Harmless, but the starting kit may differ from the session's own.

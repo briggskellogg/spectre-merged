@@ -1,0 +1,284 @@
+'use strict';
+// Offline check of mod/probe/item-switch.js against a small stand-in for the game:
+// the roles it finds, the warm-up (and its second try for the ability item), the
+// patterns and their send times at every interval, the settling, the shot with
+// rounds before and after (and a reload of an empty clip), the restore of the base
+// weapon, the comparison with the slowest interval, the stop when a key is held or
+// the base cannot be restored, the paging of the rows, and that stop and dispose
+// leave nothing held and no timer running.
+// It cannot say how the game's equip really behaves, whether the engine functions
+// it reads exist in this build, or whether one script timer tick is one frame.
+// Run: node --test tools/test-item-switch.cjs
+const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'..');
+const source=fs.readFileSync(path.join(root,'mod/probe/item-switch.js'),'utf8');
+const FRAME=4;
+
+function fixture(options={}){
+ let clock=5000000,nextId=1;
+ const timers=new Map(),inputs=[],held=new Set();
+ const begun=clock;
+ let serial=100;
+ class Item{
+  constructor(kind,input,slot,extra={}){Object.assign(this,{kind,input,slot,id:serial++,state:1,clip:extra.clip===undefined?null:extra.clip,max:extra.clip||0,weapon:!!extra.weapon,melee:!!extra.melee,inHand:extra.inHand!==false,equipped:false,ability:{bIsActive:false}});}
+  toString(){return `[${this.kind}_${2147470000+this.id} - <<x>>]`;}
+  GetSlot(){return this.slot;} GetCurrentState(){return this.state;} GetCurrentAmmoInClip(){return this.clip;}
+  GetEquipTimeRemaining(){return sim.hand===this?Math.max(0,(sim.readyAt-clock)/1000):0;}
+  GetItemEquipProgress(){return sim.hand===this?(sim.readyAt<=clock?1:0.5):0;}
+  HasItemBeenEquipped(){return this.equipped;}
+  GetPrimaryAbilityInstance(){return this.ability;}
+  K2_GetComponentsByClass(){return [{IsVisible:()=>sim.hand===this&&!sim.hiddenHand}];}
+  GetAttachParentActor(){return pawn;} GetAttachParentSocketName(){return 'hand_r';}
+ }
+ const P=new Item('BP_AR_Heavy_C','PrimaryWeapon',1,{weapon:true,clip:options.rifleClip===undefined?25:options.rifleClip});
+ const S=new Item('BP_Pistol_SemiAuto_C','SecondaryWeapon',2,{weapon:true,clip:12});
+ const M=new Item('BP_Melee_Knife_C','MeleeWeapon',4,{weapon:true,melee:true});
+ const Q=new Item('BP_AreaControl_VisionBlocker_Equipment_C','PrimaryEquipment',16,{inHand:!options.firstEquipmentNotInHand});
+ const E=new Item('BP_AreaControl_Secondary_Equipment_C','SecondaryEquipment',16);
+ const C=new Item('BP_AreaControl_Tertiary_Equipment_C','TertiaryEquipment',16);
+ const Dk=new Item('BP_RedeployThrow_Equipment_C','DualityEquipment',32);
+ const all=[S,M,Q,E,C,Dk,P];
+ const byInput=new Map(all.map(i=>[i.input,i]));
+ const sim={hand:P,pending:null,swapAt:0,readyAt:0,ads:0,lastPress:-1e9,broken:false,hiddenHand:false,reloadAt:0};
+ P.equipped=true;P.state=4;
+ const HOLSTER=60,RAISE=300;
+ const advance=()=>{
+  if(sim.pending&&clock>=sim.swapAt){
+   const old=sim.hand;if(old&&old.weapon)old.state=1;if(old)old.ability.bIsActive=false;
+   sim.hand=sim.pending;sim.pending=null;sim.readyAt=clock+RAISE;
+   if(sim.hand.weapon)sim.hand.state=3;else sim.hand.ability.bIsActive=true;
+  }
+  if(sim.hand&&sim.hand.weapon&&sim.hand.state===3&&clock>=sim.readyAt){sim.hand.state=4;sim.hand.equipped=true;}
+  if(sim.hand&&!sim.hand.weapon&&clock>=sim.readyAt)sim.hand.equipped=true;
+  if(sim.reloadAt&&clock>=sim.reloadAt&&sim.hand&&sim.hand.weapon){sim.hand.clip=sim.hand.max;sim.hand.state=4;sim.reloadAt=0;}
+ };
+ const press=(action)=>{
+  if(sim.broken)return;
+  const item=byInput.get(action);
+  if(item){
+   const gap=clock-sim.lastPress;sim.lastPress=clock;
+   if(options.hardBreakBelow&&gap<options.hardBreakBelow){sim.broken=true;sim.hand=null;sim.pending=null;return;}
+   if(options.softBreakBelow){sim.hiddenHand=gap<options.softBreakBelow;}
+   if(!item.inHand)return;
+   if(sim.hand===item&&!sim.pending)return;
+   sim.pending=item;sim.swapAt=clock+HOLSTER;
+   return;
+  }
+  if(action==='Fire'&&sim.hand&&sim.hand.weapon&&!sim.hand.melee&&sim.hand.state===4&&sim.hand.clip>0){sim.hand.clip--;}
+  if(action==='AltFire')sim.ads=1;
+  if(action==='Reload'&&sim.hand&&sim.hand.weapon&&!sim.hand.melee){sim.hand.state=6;sim.reloadAt=clock+300;}
+ };
+ const input=(controller,action,event)=>{
+  inputs.push({at:clock-begun,action,event});
+  if(event===0){held.add(action);press(action);}else{held.delete(action);if(action==='AltFire'&&!options.toggleAim)sim.ads=0;}
+ };
+ let keyDown=null;
+ const pawn={toString:()=>'[BP_Spectre_Pawn_FT_C_2147479001 - <<ASpectrePlayerPawn>>]',
+  AvatarState:{GetAllInventoryItems:()=>({OutItems:all})},
+  GetPrimaryEquippedItem:()=>sim.hand,GetItemPendingEquip:()=>sim.pending,get LastItemEquipped(){return P;},
+  GetItemEquipInputName:i=>options.noNames?'':i.input,
+  GetControlRotation:()=>({Pitch:0,Yaw:options.turnAt&&clock-begun>options.turnAt?30:10}),
+  GetADSFrac:()=>sim.ads,IsFirstPerson:()=>true,
+  Mesh1P:{IsVisible:()=>true,GetAnimInstance:()=>({GetCurrentActiveMontage:()=>null})}};
+ const sponsors=[{n:'Sponsor_Lookout'},{n:'Sponsor_AreaControl'}];
+ const ps={PlayerSponsor:sponsors[0]};
+ const asks=[];
+ const pc={toString:()=>options.controllerName||'[BP_SpectreShootingRangeController_C_1]',K2_GetPawn:()=>pawn,PlayerState:ps,
+  IsInputKeyDown:k=>keyDown!==null&&clock-begun>=keyDown&&k.KeyName==='W',
+  IsItemEquippingAllowed:()=>true,
+  ServerSetPlayerManufacture:s=>{asks.push(s.n);ps.PlayerSponsor=s;}};
+ class FKey{}
+ const context={GWorld:{},LocalRangeController:pc,FKey,
+  Date:{now:()=>clock},
+  setTimeout:(f,ms)=>{const id=nextId++;timers.set(id,{f,due:clock+Math.max(0,ms),every:0});return id;},
+  clearTimeout:id=>{timers.delete(id);},
+  setInterval:(f,ms)=>{const id=nextId++;const every=Math.max(ms,FRAME);timers.set(id,{f,due:clock+every,every});return id;},
+  clearInterval:id=>{timers.delete(id);},
+  LibJavascript:{GetNetMode:()=>options.netMode||0,GetName:o=>o.n},
+  LibGameplay:{GetPlayerController:()=>pc,GetGameState:()=>({AbilitySponsors:sponsors})},
+  LibSystem:{GetFrameCount:()=>Math.floor((clock-begun)/FRAME)},
+  ASpectreWeapon:{Cast:o=>o instanceof Item&&o.weapon?o:null},
+  ASpectreMeleeEquippable:function ASpectreMeleeEquippable(){},
+  ObjectIsA:(o,c)=>c&&c.name==='ASpectreMeleeEquippable'&&o instanceof Item&&o.melee,
+  UMeshComponent:function UMeshComponent(){},
+  UMTInputBlueprintFunctionLibrary:{'^AAgNh6FqdtXuHkP3IqNE87lBE':input}};
+ if(options.merged)context.Merged={};
+ context.global=context;vm.createContext(context);
+ const send=word=>{context.scriptStageWord=word;const text=vm.runInContext(source,context);return text==='Aux'?text:JSON.parse(text);};
+ const elapse=ms=>{
+  const end=clock+ms;
+  for(;;){
+   let pick=null;
+   for(const [id,t] of timers)if(t.due<=end&&(!pick||t.due<pick.t.due||(t.due===pick.t.due&&id<pick.id)))pick={id,t};
+   if(!pick)break;
+   clock=pick.t.due;advance();
+   if(pick.t.every)pick.t.due+=pick.t.every;else timers.delete(pick.id);
+   pick.t.f();
+  }
+  clock=end;advance();
+ };
+ const runToEnd=(cap=900000)=>{for(let t=0;t<cap;t+=5000){elapse(5000);if(!context.itemSwitch||!context.itemSwitch.running)return t+5000;}return cap;};
+ return {send,elapse,runToEnd,inputs,held,timers,context,sim,asks,items:{P,S,M,Q,E,C,Dk},setKeyDown:ms=>{keyDown=ms;}};
+}
+
+const full=f=>{const out=[];for(let n=1;;n++){const p=f.send('cases-'+n);out.push(...p.cases);assert.ok(JSON.stringify(p).length<49000,'case page '+n);if(n>=p.pages)break;}return out;};
+
+test('refuses outside the standalone range, and without GWorld answers Aux',()=>{
+ assert.equal(fixture({netMode:1}).send('setup').refused,'original standalone range required');
+ assert.equal(fixture({merged:true}).send('setup').refused,'original standalone range required');
+ assert.equal(fixture({controllerName:'[BP_MenuController_C_1]'}).send('setup').refused,'original standalone range required');
+ const f=fixture();delete f.context.GWorld;assert.equal(f.send('setup'),'Aux');
+});
+
+test('kit word asks once, by name, with the sponsor screen\'s call',()=>{
+ const f=fixture();
+ const a=f.send('kit-areacontrol');assert.equal(a.kit.call,'made');assert.equal(a.kit.sponsor,'Sponsor_AreaControl');
+ assert.deepEqual(f.asks,['Sponsor_AreaControl']);
+ assert.equal(f.send('kit-areacontrol').kit.call,'already the sponsor');assert.equal(f.asks.length,1);
+ assert.equal(f.send('kit-nothere').kit.refused,'no sponsor of that name');
+ assert.equal(f.send('kit-Bad!').kit.refused,'bad letters');
+});
+
+test('setup finds the five roles with the game\'s own action names',()=>{
+ const f=fixture();
+ const s=f.send('setup').setup;
+ assert.deepEqual(s.missing,[]);
+ assert.equal(s.items.length,7);
+ const kind=r=>s.items[s.roles[r].index].kind;
+ assert.equal(kind('P'),'BP_AR_Heavy_C');assert.equal(kind('S'),'BP_Pistol_SemiAuto_C');assert.equal(kind('M'),'BP_Melee_Knife_C');
+ assert.equal(kind('A'),'BP_AreaControl_VisionBlocker_Equipment_C');assert.equal(kind('D'),'BP_RedeployThrow_Equipment_C');
+ assert.equal(s.roles.P['input-from'],'game');assert.equal(s.roles.A.candidates.length,3);
+});
+
+test('without the game\'s names it falls back to kinds, slots and default actions',()=>{
+ const f=fixture({noNames:true});
+ const s=f.send('setup').setup;
+ assert.equal(s.items[s.roles.P.index].kind,'BP_AR_Heavy_C');assert.equal(s.roles.P['input-from'],'default');
+ assert.equal(s.items[s.roles.M.index].kind,'BP_Melee_Knife_C');assert.equal(s.items[s.roles.D.index].kind,'BP_RedeployThrow_Equipment_C');
+ assert.equal(s.roles.A.candidates.length,3);
+});
+
+test('a full run with no fault: every case settles on the expected item, fires, restores; nothing differs from the control',()=>{
+ const f=fixture();
+ f.send('setup');
+ const r=f.send('run').run;
+ assert.equal(r.cases,56);assert.deepEqual(r.intervals,[400,200,120,80,50,30,16]);assert.ok(r['estimate-s']>150&&r['estimate-s']<400,String(r['estimate-s']));
+ const took=f.runToEnd();
+ const c=f.send('collect');c.brief=c.cases;c.cases=full(f);
+ assert.equal(c.state.why,'finished',JSON.stringify(c.state));
+ assert.equal(c.cases.length,56);
+ assert.ok(took<400000,'run length '+took);
+ for(const k of c.cases){
+  assert.ok(k.settled,'settled '+k.n);
+  assert.equal(k.settled['hand-ok'],1,k.pattern+' '+k.iv);
+  assert.deepEqual(k.breaks,[],k.pattern+' '+k.iv+' '+JSON.stringify(k.breaks));
+  assert.deepEqual(k.differs,[],k.pattern+' '+k.iv+' '+JSON.stringify(k.differs));
+  assert.equal(k.restore.ok,1);assert.equal(k.control,400);
+  if(k.pattern==='abc')assert.equal(k.shot.tested,0);else{assert.equal(k.shot.tested,1);assert.ok(k.shot.rounds>=1);}
+ }
+ assert.deepEqual(c['slowest-break-by-pattern'],{});
+ assert.equal(c.warm.done,true);assert.ok(c.warm.steps.every(s=>s.reached===1),JSON.stringify(c.warm.steps));
+ assert.equal(f.held.size,0);assert.equal(f.timers.size,0);
+ // The mash pattern at 16 ms: presses at 0, 16, 32, 48 and 64 ms of the case, each released 8 ms later.
+ const mash=c.cases.find(k=>k.pattern==='mash'&&k.iv===16);
+ const downs=mash.sent.filter(s=>s[2]===0),ups=mash.sent.filter(s=>s[2]===1);
+ assert.deepEqual(downs.map(s=>s[1]),['S','P','S','P','S']);
+ downs.forEach((s,i)=>{assert.ok(Math.abs(s[0]-i*16)<=FRAME,'press '+i+' at '+s[0]);});
+ ups.forEach((s,i)=>{assert.ok(Math.abs(s[0]-(i*16+8))<=FRAME,'release '+i+' at '+s[0]);});
+ assert.equal(mash.hold,8);
+ assert.equal(c.cases.find(k=>k.pattern==='ab'&&k.iv===400).hold,40);
+ // The shot pattern sends Fire one interval after the switch; the aim pattern AltFire held 300 ms.
+ const shot=c.cases.find(k=>k.pattern==='shot'&&k.iv===120);
+ assert.deepEqual(shot.sent.map(s=>[s[1],s[2]]),[['S',0],['S',1],['fire',0],['fire',1]]);
+ const aim=c.cases.find(k=>k.pattern==='aim'&&k.iv===80);
+ const aimDown=aim.sent.find(s=>s[1]==='aim'&&s[2]===0),aimUp=aim.sent.find(s=>s[1]==='aim'&&s[2]===1);
+ assert.ok(Math.abs(aimUp[0]-aimDown[0]-300)<=FRAME);assert.equal(aim['ads-max'],1);
+ // The actions went through the engine's test input with the game's own names.
+ const names=new Set(f.inputs.map(i=>i.action));
+ for(const n of ['PrimaryWeapon','SecondaryWeapon','MeleeWeapon','PrimaryEquipment','DualityEquipment','Fire','AltFire'])assert.ok(names.has(n),n);
+ // Rows exist and page.
+ const p1=f.send('rows-1');assert.ok(p1.rows.length>0);assert.ok(p1.pages>=1);
+ assert.ok(JSON.stringify(p1).length<49000);
+ assert.equal(f.send('rows-999').rows.length,0);
+ const brief=f.send('collect');assert.ok(JSON.stringify(brief).length<20000,'collect size '+JSON.stringify(brief).length);
+ assert.equal(brief.cases.length,56);assert.ok(brief.cases.every(k=>k.ok===1&&k.breaks.length===0&&k.differs.length===0));
+});
+
+test('run-400 runs the control interval only',()=>{
+ const f=fixture();f.send('setup');
+ assert.equal(f.send('run-400').run.cases,8);
+ assert.equal(f.send('run-401').run.refused,'interval not in the list');
+ f.runToEnd();
+ const c=f.send('collect');c.brief=c.cases;c.cases=full(f);assert.equal(c.cases.length,8);assert.equal(c.state.why,'finished');
+});
+
+test('the warm-up tries the next equipment item when the first is not taken in hand',()=>{
+ const f=fixture({firstEquipmentNotInHand:true});f.send('setup');f.send('run-400');f.runToEnd();
+ const c=f.send('collect');c.brief=c.cases;c.cases=full(f);
+ assert.equal(c.items[c.roles.A.index].kind,'BP_AreaControl_Secondary_Equipment_C');
+ assert.deepEqual(c.warm.steps.filter(s=>s.role==='A').map(s=>s.reached),[0,1]);
+ const ab=c.cases.find(k=>k.pattern==='ability');assert.equal(ab.settled['hand-ok'],1);
+});
+
+test('a soft fault below 60 ms (the held item not shown) is found at 50 ms and faster, measured against 400',()=>{
+ const f=fixture({softBreakBelow:60});f.send('setup');f.send('run');f.runToEnd();
+ const c=f.send('collect');c.brief=c.cases;c.cases=full(f);
+ assert.equal(c.state.why,'finished');
+ for(const k of c.cases){
+  const fastMulti=k.iv<60&&k.sent.filter(s=>s[2]===0&&s[1]!=='fire'&&s[1]!=='aim').length>1;
+  if(fastMulti)assert.ok(k.differs.includes('hand-meshes')&&k.differs.includes('visible-items'),k.pattern+' '+k.iv+' '+JSON.stringify(k.differs));
+  else assert.deepEqual(k.differs,[],k.pattern+' '+k.iv+' '+JSON.stringify(k.differs));
+ }
+ assert.equal(c['slowest-break-by-pattern'].aba.iv,50);
+ assert.equal(c['slowest-break-by-pattern'].ab,undefined);
+});
+
+test('a hard fault (nothing in hand, input ignored) stops the run as could-not-restore with nothing held',()=>{
+ const f=fixture({hardBreakBelow:100});f.send('setup');f.send('run');f.runToEnd();
+ const c=f.send('collect');c.brief=c.cases;c.cases=full(f);
+ assert.match(c.state.why,/^could-not-restore after case \d+ \(aba 80 ms\)$/);
+ const last=c.cases[c.cases.length-1];
+ assert.equal(last.restore.ok,0);assert.equal(last.restore.tries,2);assert.ok(last.breaks.includes('empty-hand'));assert.ok(last.breaks.includes('restore-failed'));
+ assert.equal(f.held.size,0);assert.equal(f.timers.size,0);
+});
+
+test('an empty clip is reloaded before the shot',()=>{
+ const f=fixture();f.send('setup');f.items.S.clip=0;f.send('run-400');f.runToEnd();
+ const c=f.send('collect');c.brief=c.cases;c.cases=full(f);
+ const ab=c.cases.find(k=>k.pattern==='ab');
+ assert.equal(ab.shot.reloaded,1);assert.ok(ab.shot.rounds>=1,JSON.stringify(ab.shot));
+});
+
+test('a held movement key or a turned view stops the run and releases what it pressed',()=>{
+ const f=fixture();f.send('setup');f.send('run');f.setKeyDown(9000);f.runToEnd();
+ const c=f.send('collect');c.brief=c.cases;c.cases=full(f);assert.equal(c.state.why,'player-input-detected (movement key)');
+ assert.equal(f.held.size,0);assert.equal(f.timers.size,0);
+ const g=fixture({turnAt:20000});g.send('setup');g.send('run');g.runToEnd();
+ assert.equal(g.send('state').state.why,'player-input-detected (view turned)');
+ assert.equal(g.held.size,0);
+ const h=fixture();h.setKeyDown(0);h.send('setup');assert.equal(h.send('run').run.refused,'a movement key is held');
+});
+
+test('stop and dispose leave nothing behind; a second run is refused while one goes',()=>{
+ const f=fixture();f.send('setup');f.send('run');f.elapse(3000);
+ assert.equal(f.send('run').run.refused,'a run is going');
+ assert.equal(f.send('stop').state.running,false);
+ assert.equal(f.timers.size,0);assert.equal(f.held.size,0);
+ // Stopped while the aim pattern holds AltFire: the release is sent.
+ f.send('run-400');
+ for(let i=0;i<20000&&!f.held.has('AltFire');i++)f.elapse(4);
+ assert.ok(f.held.has('AltFire'),'the aim pattern pressed AltFire');
+ f.send('stop');assert.equal(f.held.size,0);
+ f.send('run-400');f.elapse(1000);
+ assert.equal(f.send('dispose').disposed,true);
+ assert.equal(f.timers.size,0);assert.equal(f.held.size,0);assert.equal(f.context.itemSwitch,null);
+ assert.equal(f.send('nonsense').error,'unknown word');
+});
+
+test('without a primary weapon the run is refused',()=>{
+ const f=fixture();
+ const all=f.context.LocalRangeController.K2_GetPawn().AvatarState.GetAllInventoryItems().OutItems;
+ all.splice(all.indexOf(f.items.P),1);
+ const s=f.send('setup').setup;assert.ok(s.missing.includes('P'));assert.ok(s.refusal);
+ assert.equal(f.send('run').run.refused,'setup has no primary weapon');
+});

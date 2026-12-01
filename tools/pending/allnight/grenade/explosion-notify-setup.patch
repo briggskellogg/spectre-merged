@@ -1,0 +1,109 @@
+diff --git a/mod/restore-local-navigation.js b/mod/restore-local-navigation.js
+index 5ceac26..1bc4b74 100644
+--- a/mod/restore-local-navigation.js
++++ b/mod/restore-local-navigation.js
+@@ -17,6 +17,7 @@
+   if(global.localSponsors){global.localSponsors.dispose();global.localSponsors=null;}
+   if(global.localDamageFeedback){global.localDamageFeedback.dispose();global.localDamageFeedback=null;}
+   if(global.localExplosionActors){global.localExplosionActors.dispose();global.localExplosionActors=null;}
++  if(global.localExplosionNotify){global.localExplosionNotify.dispose();global.localExplosionNotify=null;}
+   if(global.localWorldSounds){global.localWorldSounds.dispose();global.localWorldSounds=null;}
+   if(global.localMoreSounds){global.localMoreSounds.dispose();global.localMoreSounds=null;}
+   if(global.localBarrierSections){global.localBarrierSections.dispose();global.localBarrierSections=null;}
+diff --git a/tools/range-setup-manifest.ps1 b/tools/range-setup-manifest.ps1
+index 9387c8c..9841291 100644
+--- a/tools/range-setup-manifest.ps1
++++ b/tools/range-setup-manifest.ps1
+@@ -68,6 +68,10 @@ function Get-RangeSetupSteps([int]$BuildVersion = 0) {
+         [void]$more.Add($step)
+         if ($step[2] -eq 'mod/restore-local-grenades.js') {
+             [void]$more.Add(@('S','0','mod/restore-local-explosion-actors.js',$installed))
++            # Pending (tools/pending/allnight/grenade): the client half of every projectile's explosion,
++            # Client_OnExploded, which the server's notice started; the game's own routine spawns the
++            # burst and hides the splinters. Only after a measuring run showed the game never calls it.
++            [void]$more.Add(@('S','0','mod/restore-local-explosion-notify.js',$installed))
+             # Also from v60, directly after it: the Hex Barrier's sections, which the dedicated
+             # server spawned when the barrier was placed; the script spawns them through the
+             # game's own spawn function. What the unattended run with this step showed is
+diff --git a/mod/restore-local-explosion-notify.js b/mod/restore-local-explosion-notify.js
+new file mode 100644
+index 0000000..65703d6
+--- /dev/null
++++ b/mod/restore-local-explosion-notify.js
+@@ -0,0 +1,76 @@
++// A step of the range setup (pending). Same code as mod/candidate/explosion-client-notify.js
++// (tools/test-grenade-effects.cjs). Taken out by the leave handler (restore-local-navigation.js).
++//
++// What it stands in for. JS_BaseProjectile.Client_OnExploded (shipping-bundle.js
++// 67786-67791) is the client's half of a projectile's explosion: it spawns the
++// projectile's ExplosionSystem (the visible burst), and the splinter child's
++// override (68490-68493) also hides the child's mesh. On a client of the
++// dedicated server it was started by the server's notice that the projectile
++// had exploded (INFERRED from its name and from the script never calling it).
++// In this standalone range the census of run sounds1 saw no effect spawned for
++// any of five exploding grenades (tools/pending/presentation/census-sounds1.md
++// 294-298), and the pictures of run nbase1 show exploded splinters still drawn
++// (tools/pending/allnight/grenade/note.md). Whether the routine is never
++// called, or is called with an empty ExplosionSystem, is measured by
++// mod/probe/grenade-effects.js; this candidate is for the case "never called".
++//
++// What it does. Every 50 ms it looks for new ability projectiles (as
++// mod/restore-local-explosion-actors.js does; the bridge hands over only three
++// classes) and listens to each one's OnProjectileExploded. When that event comes
++// and the game has not itself called Client_OnExploded for that projectile, it
++// calls the projectile's own Client_OnExploded once, on the next tick. The
++// game's own routine does all the rest (which system, where, the mesh).
++// It stands down for the rest of the session, calling nothing more, the first
++// time the game calls Client_OnExploded itself on a projectile it watches
++// (then the routine is not lost and this candidate would double it).
++// Counted: seen, exploded, called, already (the game called it), errors.
++// dispose() takes the counter and the listeners away.
++(function(){
++ if(typeof GWorld==='undefined')return 'Aux';
++ const pc=LocalRangeController;
++ if(LibJavascript.GetNetMode(GWorld)!==0||!String(pc).includes('ShootingRangeController')||global.Merged)throw new Error('Original standalone range required');
++ const previous=global.localExplosionNotify;
++ if(previous&&typeof previous.dispose==='function')previous.dispose();
++ if(typeof AAbilityProjectile==='undefined'||typeof JS_BaseProjectile==='undefined')throw Error('Original projectile classes unavailable');
++ const holder=JS_BaseProjectile.prototype,original=holder.Client_OnExploded;
++ if(typeof original!=='function')throw Error('Client explosion routine unavailable');
++ const state=global.localExplosionNotify={active:true,'stood-down':false,seen:0,exploded:0,called:0,already:0,errors:[]};
++ const fail=e=>{if(state.errors.length<20)state.errors.push(String(e).slice(0,160));};
++ const calledByGame=new WeakSet(),ours=new WeakSet(),bindings=new Map();
++ let inOurs=false;
++ const wrapper=function(){
++  try{if(state.active&&!inOurs&&bindings.has(this)){calledByGame.add(this);if(!ours.has(this)){state.already++;state['stood-down']=true;}}}catch(e){}
++  return original.apply(this,arguments);
++ };
++ const own=Object.prototype.hasOwnProperty.call(holder,'Client_OnExploded');
++ const descriptor=own?Object.getOwnPropertyDescriptor(holder,'Client_OnExploded'):null;
++ Object.defineProperty(holder,'Client_OnExploded',{value:wrapper,writable:true,configurable:true,enumerable:descriptor?descriptor.enumerable:false});
++ const bind=p=>{
++  if(bindings.has(p))return;
++  let done=false;
++  const exploded=()=>{if(done||!state.active)return;done=true;state.exploded++;
++   setTimeout(()=>{try{
++    if(!state.active||state['stood-down']||calledByGame.has(p)||UJavascriptLibrary.IsPendingKill(p))return;
++    ours.add(p);inOurs=true;
++    try{p.Client_OnExploded();state.called++;}finally{inOurs=false;}
++   }catch(e){fail(e);}},0);
++  };
++  const destroyed=()=>{bindings.delete(p);};
++  try{p.OnProjectileExploded.Add(exploded);p.OnDestroyed.Add(destroyed);bindings.set(p,{exploded,destroyed});state.seen++;}catch(e){fail(e);}
++ };
++ const timer=setInterval(()=>{try{
++  if(!state.active||LibGameplay.GetPlayerController(GWorld,0)!==pc)return;
++  for(const p of Array.from(LibGameplay.GetAllActorsOfClass(GWorld,AAbilityProjectile).OutActors)){
++   let exploded=false;try{exploded=!!p.bExploded;}catch(e){}
++   if(!exploded)bind(p);
++  }
++ }catch(e){fail(e);}},50);
++ state.report=()=>JSON.stringify({active:state.active,'stood-down':state['stood-down'],seen:state.seen,exploded:state.exploded,called:state.called,already:state.already,listening:bindings.size,errors:state.errors.slice()});
++ state.dispose=()=>{
++  state.active=false;clearInterval(timer);
++  for(const [p,b] of bindings){try{if(!UJavascriptLibrary.IsPendingKill(p)){p.OnProjectileExploded.Remove(b.exploded);p.OnDestroyed.Remove(b.destroyed);}}catch(e){}}
++  bindings.clear();
++  try{if(holder.Client_OnExploded===wrapper){if(own)Object.defineProperty(holder,'Client_OnExploded',descriptor);else delete holder.Client_OnExploded;}}catch(e){fail(e);}
++ };
++ return JSON.stringify({installed:true});
++})();
