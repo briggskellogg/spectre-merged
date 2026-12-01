@@ -110,6 +110,7 @@
   if(word.indexOf('kit-')===0)out.kit=st.kit(word.slice(4));
   else if(word==='setup')out.setup=st.setup();
   else if(word==='run'||/^run-\d+$/.test(word))out.run=st.run(word==='run'?null:Number(word.slice(4)));
+  else if(word==='run2'||/^run2-(wheel|kit|cond)$/.test(word))out.run=st.run2(word==='run2'?null:word.slice(5));
   else if(word==='state')out.state=st.report();
   else if(word==='collect')Object.assign(out,st.collect());
   else if(/^rows-\d+$/.test(word))Object.assign(out,st.rows(Number(word.slice(5))));
@@ -129,7 +130,23 @@
   const REASONS=['Equipping','Reflection_Reactivate','Reflection_Place','Ability_Reactivate','SpawnBot','WeaponRadialExiting',
    'WeaponRadial','SiphonFiring','Siphon','ProjectionAbility','Primal_Activate_Animation','PrepWall','PlacingObject',
    'IceBlock_Reactivate','IceBlockAnim','EquipmentRadialExiting','EquipmentRadial','Duality_Swap','Bomb_Plant','Bomb_Defuse'];
-  const DEFAULT_INPUT={P:'PrimaryWeapon',S:'SecondaryWeapon',M:'MeleeWeapon',A:'PrimaryEquipment',D:'DualityEquipment'};
+  // run2 (switch2): the wheel, the Soldier kit's equipment, and switching while moving, firing or reloading.
+  // A notch is NextWeapon pressed and released in one tick; at most one notch is sent per tick, so an
+  // interval of 1 means consecutive frames. Every family has its 400 ms cases as the control.
+  const NOTCH='NextWeapon',MOVE='MoveForward';
+  const IV2=[400,100,50,30,16,1],IV2_COND=[400,50,16];
+  const plan2=family=>{
+   const list=[];
+   if(!family||family==='wheel')for(const start of ['P','S','M'])for(const k of [2,3,5,8])for(const iv of IV2)
+    list.push({pattern:'wheel-'+k+'-'+start.toLowerCase(),iv,start,steps:Array.from({length:k},()=>'notch')});
+   if(!family||family==='kit')for(const [name,steps] of [['e-c',['E1','E3']],['e-1',['E1','P']],['e-n',['E1','notch']],['n-e',['notch','E1']],['alt',['E1','E2','E3','E1']]])
+    for(const iv of IV2)list.push({pattern:'kit-'+name,iv,steps});
+   if(!family||family==='cond')for(const cond of ['move','firehold','reload'])for(const [name,steps] of [['ab',['S']],['mash',['S','P','S','P','S']]])
+    for(const iv of IV2_COND)list.push({pattern:cond+'-'+name,iv,cond,steps});
+   return list;
+  };
+  const DEFAULT_INPUT={P:'PrimaryWeapon',S:'SecondaryWeapon',M:'MeleeWeapon',A:'PrimaryEquipment',D:'DualityEquipment',
+   E1:'PrimaryEquipment',E2:'SecondaryEquipment',E3:'TertiaryEquipment'};
   const EQUIPMENT_INPUTS=['PrimaryEquipment','SecondaryEquipment','TertiaryEquipment'];
   const COLUMNS=['case','ms','frame','hand','hand-slot','wstate','equip-left','equip-prog','been-equipped','pending','last',
    'arms-visible','arms-montage','hand-meshes','visible-items','blocked','ability-active','ads','clip','first-person'];
@@ -162,10 +179,21 @@
    if(typeof input!=='function')throw Error('engine test input unavailable');
    input(pc,action,event);
    if(event===0)self.held.set(action,Date.now());else self.held.delete(action);
-   if(c&&c.sent.length<40)c.sent.push([Date.now()-c.begun,action===c.actionOf.fire?'fire':action===c.actionOf.aim?'aim':(c.roleOf[action]||'?'),event]);
+   if(c&&c.sent.length<40)c.sent.push([Date.now()-c.begun,action===c.actionOf.fire?'fire':action===c.actionOf.aim?'aim':action===NOTCH?'notch':(c.roleOf[action]||action.toLowerCase().slice(0,12)),event]);
    mark('item-switch '+(event===0?'down ':'up ')+(c?c.n:'-'));
   };
-  const releaseAll=()=>{for(const a of Array.from(self.held.keys())){try{input(pc,a,1);}catch(e){fail(e);}self.held.delete(a);}};
+  // Movement through the engine's test axis call (mod/probe/feel-probe-start.js 37, 128, 151).
+  const axisCall=UMTInputBlueprintFunctionLibrary['^AAcN8ZpFIEUU5jP4ytMSocxbD'];
+  self.axes=new Set();
+  const sendAxis=(name,value,c)=>{
+   if(typeof axisCall!=='function')throw Error('engine test axis unavailable');
+   axisCall(pc,name,value);if(value)self.axes.add(name);else self.axes.delete(name);
+   if(c&&c.sent.length<40)c.sent.push([Date.now()-c.begun,'axis',value]);
+  };
+  const releaseAll=()=>{
+   for(const a of Array.from(self.held.keys())){try{input(pc,a,1);}catch(e){fail(e);}self.held.delete(a);}
+   for(const a of Array.from(self.axes)){try{axisCall(pc,a,0);}catch(e){fail(e);}self.axes.delete(a);}
+  };
 
   // ---- reads
   const reasonsBlocked=()=>{if(typeof pc.IsItemEquippingAllowed!=='function')return null;let m=0;for(let i=0;i<REASONS.length;i++){try{if(pc.IsItemEquippingAllowed(REASONS[i])===false)m|=1<<i;}catch(e){}}return m;};
@@ -221,6 +249,8 @@
    // Without the game's names: the equipment slot (16, 8280-8288), in inventory order.
    if(!equipment.length)self.items.forEach((x,i)=>{if(x.slot===16&&equipment.length<3)equipment.push(i);});
    if(equipment.length){pick('A',equipment[0],'input');roles.A.candidates=equipment;}
+   // E1, E2, E3: the three equipment items by their own action (run2's kit family).
+   EQUIPMENT_INPUTS.forEach((name,k)=>pick('E'+(k+1),byInput(name),'input'));
    // Without the game's names (an empty GetItemEquipInputName) fall back to the item kinds.
    if(!roles.P){const ws=self.items.map((x,i)=>i).filter(i=>self.items[i].weapon&&!self.items[i].melee);
     const hand=read(()=>pawn.GetPrimaryEquippedItem());const h=ws.find(i=>self.items[i].ref===hand);
@@ -242,22 +272,36 @@
    return list;
   };
   const estimate=list=>Math.round(list.reduce((s,c)=>s+(c.steps.length-1)*c.iv+1800+700+1000,0)/1000)+20;
+  // run2's estimate from run switch1's measured pace: 56 cases in 123.7 s, about 2.2 s a case, plus a slow
+  // switch of about 0.9 s before a case that starts from another weapon, plus the inputs and the leads.
+  const estimate2=list=>Math.round(list.reduce((s,c)=>s+(c.steps.length-1)*c.iv+(c.cond?700:0)+2300+(c.start&&c.start!=='P'?950:0),0)/1000)+15;
+  self.run2=function(family){
+   const res=begin(plan2(family),['M','S','A','P','D','P','E3','P']);
+   if(res.refused)return res;
+   return {cases:self.queue.length,family:family||'all',intervals:IV2,'cond-intervals':IV2_COND,patterns:Array.from(new Set(self.queue.map(q=>q.pattern))),'estimate-s':estimate2(self.queue),columns:COLUMNS};
+  };
   self.run=function(only){
    if(only&&INTERVALS.indexOf(only)<0)return {refused:'interval not in the list',intervals:INTERVALS};
+   const res=begin(plan(only),['M','S','A','P','D','P']);
+   if(res.refused)return res;
+   return {cases:self.queue.length,intervals:only?[only]:INTERVALS,patterns:PATTERNS.map(p=>p[0]),'estimate-s':estimate(self.queue),columns:COLUMNS};
+  };
+  function begin(queue,warm){
    if(self.running)return {refused:'a run is going'};
    if(!self.roles||!self.roles.P){const s=self.setup();if(!self.roles||!self.roles.P)return {refused:'setup has no primary weapon',setup:s};}
    if(pawnNow()!==self.pawn)return {refused:'the body in control changed since setup'};
    if(typeof input!=='function')return {refused:'engine test input unavailable'};
    if(keyheld())return {refused:'a movement key is held'};
    releaseAll();
-   self.cases=[];self.rowlog=[];self.queue=plan(only);self.warm={steps:[],done:false};self.why='';self.running=true;self.started=Date.now();
-   self.base=ctrl();self.lastShot=-1e9;self.n=0;self.cur=null;
-   self.warmQueue=['M','S','A','P','D','P'].filter(r=>self.roles[r]);
+   self.cases=[];self.rowlog=[];self.queue=queue;self.warm={steps:[],done:false};self.why='';self.running=true;self.started=Date.now();
+   self.base=ctrl();self.lastShot=-1e9;self.n=0;self.cur=null;self.warmCur=null;
+   for(const k of Object.keys(self.roles))self.roles[k].none=false;
+   self.warmQueue=warm.filter(r=>self.roles[r]);
    self.phase='warm';
    timer=setInterval(tick,1);
    note('run: '+self.queue.length+' cases');
-   return {cases:self.queue.length,intervals:only?[only]:INTERVALS,patterns:PATTERNS.map(p=>p[0]),'estimate-s':estimate(self.queue),columns:COLUMNS};
-  };
+   return {};
+  }
   self.stop=function(why){
    if(timer!==null){clearInterval(timer);timer=null;}
    releaseAll();
@@ -269,8 +313,10 @@
   const settled=(s,r,now)=>{
    const key=settleKey(r);
    if(key!==s.key){s.key=key;s.stillSince=now;}
-   const pending=r[at('pending')]!==-1,left=r[at('equip-left')];
-   if(now-s.lastInput>=SETTLE_AFTER&&!pending&&!(typeof left==='number'&&left>0)&&now-s.stillSince>=SETTLE_STILL)return 'settled';
+   // Run switch1 (November 30): with only the equip time out the weapon was still in state 3 for a few frames,
+   // and a Fire then was eaten in the 400 ms control too. Settled now also waits for the weapon to leave state 3.
+   const pending=r[at('pending')]!==-1,left=r[at('equip-left')],equipping=r[at('wstate')]===3;
+   if(now-s.lastInput>=SETTLE_AFTER&&!pending&&!equipping&&!(typeof left==='number'&&left>0)&&now-s.stillSince>=SETTLE_STILL)return 'settled';
    if(now-s.lastInput>=SETTLE_CAP)return 'timeout';
    return '';
   };
@@ -293,6 +339,7 @@
     if(!pawn||pawn!==self.pawn){self.stop('the body in control changed');return;}
     if(keyheld()){self.stop('player-input-detected (movement key)');return;}
     const view=ctrl();
+    if(self.held.has('Fire'))self.lastShot=now;
     if(now-self.lastShot<1200)self.base=view;
     else if(moved(view,self.base,0.08)){self.stop('player-input-detected (view turned)');return;}
     if(self.phase==='warm')return warmTick(pawn,now);
@@ -336,7 +383,7 @@
    let next=null;
    while(self.queue.length){
     const q=self.queue.shift();
-    const skip=q.steps.find(x=>x!=='fire'&&x!=='aim'&&(!self.roles[x]||self.roles[x].none));
+    const skip=q.steps.concat(q.start?[q.start]:[]).find(x=>x!=='fire'&&x!=='aim'&&x!=='notch'&&(!self.roles[x]||self.roles[x].none));
     if(skip){self.cases.push({n:self.n++,pattern:q.pattern,iv:q.iv,skipped:'role '+skip+' not available'});continue;}
     next=q;break;
    }
@@ -344,11 +391,25 @@
    const c={n:self.n++,pattern:next.pattern,iv:next.iv,steps:next.steps,begun:Date.now(),t0:now,sent:[],rows:0,dropped:0,lastkey:'',
     actionOf:{fire:'Fire',aim:'AltFire'},roleOf:{},phase:'inputs',schedule:[],lastInput:now,stillSince:now,key:'',adsMax:0,
     expected:null,record:{n:self.n-1,pattern:next.pattern,iv:next.iv}};
-   for(const k of Object.keys(self.roles))c.roleOf[self.roles[k].input]=k;
-   next.steps.forEach((role,i)=>{const s=step(c,role);c.schedule.push({at:i*next.iv,action:s.action,event:0,role},{at:i*next.iv+s.hold,action:s.action,event:1,role});
+   for(const k of Object.keys(self.roles))if(!(self.roles[k].input in c.roleOf))c.roleOf[self.roles[k].input]=k;
+   // run2: a condition sets a lead before the first switch (READ nothing; chosen so that the condition is
+   // under way when the switch arrives): move 300 ms, Fire held from 150 ms before, reload 700 ms
+   // (one shot so that the clip is not full, then Reload 150 ms before the switch).
+   const lead=next.cond==='move'?300:next.cond==='firehold'?150:next.cond==='reload'?700:0;
+   const last=lead+(next.steps.length-1)*next.iv;
+   if(next.cond==='move'){const dir=c.n%2?-1:1;c.schedule.push({at:0,axis:MOVE,value:dir},{at:last+300,axis:MOVE,value:0});c.record.direction=dir;}
+   if(next.cond==='firehold')c.schedule.push({at:0,action:'Fire',event:0,role:'fire'},{at:last+300,action:'Fire',event:1,role:'fire'});
+   if(next.cond==='reload')c.schedule.push({at:0,action:'Fire',event:0,role:'fire'},{at:FIRE_HOLD,action:'Fire',event:1,role:'fire'},
+    {at:lead-150,action:'Reload',event:0,role:'reload'},{at:lead-90,action:'Reload',event:1,role:'reload'});
+   next.steps.forEach((role,i)=>{
+    const t=lead+i*next.iv;
+    if(role==='notch'){c.schedule.push({at:t,notch:true,role});c.expected=null;return;}
+    const s=step(c,role);c.schedule.push({at:t,action:s.action,event:0,role},{at:t+s.hold,action:s.action,event:1,role});
     if(role!=='fire'&&role!=='aim')c.expected=role;});
-   c.schedule.sort((a,b)=>a.at-b.at||b.event-a.event);
-   c.record.hold=step(c,next.steps[0]).hold;
+   c.schedule.sort((a,b)=>a.at-b.at||(b.event===undefined?0:b.event)-(a.event===undefined?0:a.event));
+   c.record.hold=next.steps[0]==='notch'?0:step(c,next.steps[0]).hold;
+   if(next.cond){c.record.cond=next.cond;c.record.lead=lead;}
+   if(next.start){c.record.start=next.start;if(next.start!=='P'){c.phase='pre';c.pre={stage:'press',tries:0,t:now};}}
    c.record['clips-before']={P:clipOf('P'),S:clipOf('S')};
    return c;
   }
@@ -358,8 +419,26 @@
    const r=row(c,pawn,now-c.t0);
    if(typeof r[at('ads')]==='number')c.adsMax=Math.max(c.adsMax,r[at('ads')]);
    c.sending=false;
+   if(c.phase==='pre'){
+    // run2: a slow switch to the case's starting weapon, settled, before its inputs (twice at most).
+    const p=c.pre;
+    if(p.stage==='press'){
+     if(handIs(r,c.record.start)&&r[at('pending')]===-1&&r[at('wstate')]!==3){c.phase='inputs';c.t0=now;c.begun=Date.now();c.lastInput=now;c.record['pre-tries']=p.tries;self.base=ctrl();return;}
+     if(p.tries>=2){c.record.pre={ok:0,tries:p.tries,hand:r[at('hand')]};finishCase(c);self.stop('could-not-reach the start '+c.record.start+' of case '+c.n);return;}
+     send(self.roles[c.record.start].input,0,null);p.tries++;p.down=now;p.stage='up';return;
+    }
+    if(p.stage==='up'){if(now-p.down>=40){send(self.roles[c.record.start].input,1,null);p.stage='settle';p.lastInput=now;p.stillSince=now;p.key='';}return;}
+    if(p.stage==='settle'&&settled(p,r,now))p.stage='press';
+    return;
+   }
    if(c.phase==='inputs'){
+    let notched=false;
     while(c.schedule.length&&c.schedule[0].at<=now-c.t0){
+     if(c.schedule[0].notch){
+      if(notched)break;
+      c.schedule.shift();send(NOTCH,0,c);send(NOTCH,1,c);notched=true;c.sending=true;c.lastInput=now;continue;
+     }
+     if(c.schedule[0].axis){const s=c.schedule.shift();sendAxis(s.axis,s.value,c);c.sending=true;continue;}
      const s=c.schedule.shift();send(s.action,s.event,c);c.sending=true;c.lastInput=now;
      if(s.role==='fire'&&s.event===0)self.lastShot=now;
      if(s.role==='aim'&&s.event===1)c.aimReleased=now;
@@ -388,7 +467,7 @@
    const hand=read(()=>pawn.GetPrimaryEquippedItem());
    const others=[];self.items.forEach((x,i)=>{if(x.ref!==hand&&shown(x.ref)===1)others.push(i);});
    const parent=hand?read(()=>hand.GetAttachParentActor()):null;
-   return {hand:r[at('hand')],expected:self.roles[c.expected]?self.roles[c.expected].index:null,'hand-ok':handIs(r,c.expected)?1:0,
+   return {hand:r[at('hand')],expected:self.roles[c.expected]?self.roles[c.expected].index:null,'hand-ok':c.expected===null?null:(handIs(r,c.expected)?1:0),
     'hand-slot':r[at('hand-slot')],wstate:r[at('wstate')],'equip-left':r[at('equip-left')],'equip-prog':r[at('equip-prog')],
     'been-equipped':r[at('been-equipped')],pending:r[at('pending')],last:r[at('last')],'arms-visible':r[at('arms-visible')],
     'hand-meshes':r[at('hand-meshes')],'hand-hidden':hand?num(()=>hand.bHidden):null,
@@ -468,7 +547,7 @@
      if((c.restore&&c.restore.ok)!==(ctl.restore&&ctl.restore.ok))differs.push('restore');
     }
     const breaks=[];
-    if(!c.settled['hand-ok'])breaks.push(c.settled.hand===-1?'empty-hand':'wrong-item');
+    if(c.settled.hand===-1)breaks.push('empty-hand');else if(c.settled['hand-ok']===0)breaks.push('wrong-item');
     if(c.shot&&c.shot.tested&&!(c.shot.rounds>0))breaks.push('no-shot');
     if(c.restore&&!c.restore.ok)breaks.push('restore-failed');
     if(c['settle-why']==='timeout')breaks.push('never-settled');

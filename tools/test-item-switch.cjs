@@ -16,7 +16,7 @@ const FRAME=4;
 
 function fixture(options={}){
  let clock=5000000,nextId=1;
- const timers=new Map(),inputs=[],held=new Set();
+ const timers=new Map(),inputs=[],held=new Set(),axes=[],notches=[],axisNow={};
  const begun=clock;
  let serial=100;
  class Item{
@@ -39,7 +39,7 @@ function fixture(options={}){
  const Dk=new Item('BP_RedeployThrow_Equipment_C','DualityEquipment',32);
  const all=[S,M,Q,E,C,Dk,P];
  const byInput=new Map(all.map(i=>[i.input,i]));
- const sim={hand:P,pending:null,swapAt:0,readyAt:0,ads:0,lastPress:-1e9,broken:false,hiddenHand:false,reloadAt:0};
+ const sim={hand:P,pending:null,swapAt:0,readyAt:0,ads:0,lastPress:-1e9,lastNotch:-1e9,broken:false,hiddenHand:false,reloadAt:0};
  P.equipped=true;P.state=4;
  const HOLSTER=60,RAISE=300;
  const advance=()=>{
@@ -54,6 +54,13 @@ function fixture(options={}){
  };
  const press=(action)=>{
   if(sim.broken)return;
+  if(action==='NextWeapon'){
+   // The stand-in's wheel: the next weapon after the pending (or held) one, P S M in turn.
+   const gap=clock-sim.lastNotch;sim.lastNotch=clock;notches.push(clock-begun);
+   if(options.notchDropBelow&&gap<options.notchDropBelow)return;
+   const order=[P,S,M],base=sim.pending||sim.hand,i=order.indexOf(base);
+   sim.pending=order[(i+1)%3];sim.swapAt=clock+HOLSTER;return;
+  }
   const item=byInput.get(action);
   if(item){
    const gap=clock-sim.lastPress;sim.lastPress=clock;
@@ -101,7 +108,7 @@ function fixture(options={}){
   ASpectreMeleeEquippable:function ASpectreMeleeEquippable(){},
   ObjectIsA:(o,c)=>c&&c.name==='ASpectreMeleeEquippable'&&o instanceof Item&&o.melee,
   UMeshComponent:function UMeshComponent(){},
-  UMTInputBlueprintFunctionLibrary:{'^AAgNh6FqdtXuHkP3IqNE87lBE':input}};
+  UMTInputBlueprintFunctionLibrary:{'^AAgNh6FqdtXuHkP3IqNE87lBE':input,'^AAcN8ZpFIEUU5jP4ytMSocxbD':(c,name,value)=>{axes.push({at:clock-begun,name,value});axisNow[name]=value;}}};
  if(options.merged)context.Merged={};
  context.global=context;vm.createContext(context);
  const send=word=>{context.scriptStageWord=word;const text=vm.runInContext(source,context);return text==='Aux'?text:JSON.parse(text);};
@@ -118,7 +125,7 @@ function fixture(options={}){
   clock=end;advance();
  };
  const runToEnd=(cap=900000)=>{for(let t=0;t<cap;t+=5000){elapse(5000);if(!context.itemSwitch||!context.itemSwitch.running)return t+5000;}return cap;};
- return {send,elapse,runToEnd,inputs,held,timers,context,sim,asks,items:{P,S,M,Q,E,C,Dk},setKeyDown:ms=>{keyDown=ms;}};
+ return {send,elapse,runToEnd,inputs,held,axes,notches,axisNow,timers,context,sim,asks,items:{P,S,M,Q,E,C,Dk},setKeyDown:ms=>{keyDown=ms;}};
 }
 
 const full=f=>{const out=[];for(let n=1;;n++){const p=f.send('cases-'+n);out.push(...p.cases);assert.ok(JSON.stringify(p).length<49000,'case page '+n);if(n>=p.pages)break;}return out;};
@@ -281,4 +288,61 @@ test('without a primary weapon the run is refused',()=>{
  all.splice(all.indexOf(f.items.P),1);
  const s=f.send('setup').setup;assert.ok(s.missing.includes('P'));assert.ok(s.refusal);
  assert.equal(f.send('run').run.refused,'setup has no primary weapon');
+});
+
+test('run2: wheel notches, the kit equipment and the three conditions; nothing differs from the 400 ms control',()=>{
+ const f=fixture();f.send('setup');
+ const r=f.send('run2').run;
+ assert.equal(r.cases,72+30+18);assert.ok(r['estimate-s']>200&&r['estimate-s']<420,'estimate '+r['estimate-s']);
+ const took=f.runToEnd();
+ const c=f.send('collect');c.brief=c.cases;c.cases=full(f);
+ assert.equal(c.state.why,'finished',JSON.stringify(c.state));
+ assert.ok(took<420000,'run2 length '+took);
+ assert.equal(c.cases.length,120);
+ for(const k of c.cases){
+  assert.ok(k.settled,'settled '+k.n+' '+k.pattern+' '+JSON.stringify(k.skipped||''));
+  assert.deepEqual(k.breaks,[],k.pattern+' '+k.iv+' '+JSON.stringify(k.breaks));
+  assert.deepEqual(k.differs,[],k.pattern+' '+k.iv+' '+JSON.stringify(k.differs));
+  assert.equal(k.restore.ok,1);
+ }
+ // The wheel: 3 notches from S end on S (S->M->P->S); a notch is down and up in the same tick; in the
+ // one-frame cases the notches go out in consecutive ticks, one per tick.
+ const w=c.cases.find(k=>k.pattern==='wheel-3-s'&&k.iv===1);
+ assert.equal(w.settled.hand,c.roles.S.index);assert.equal(w.settled['hand-ok'],null);assert.equal(w.start,'S');
+ const downs=w.sent.filter(s=>s[1]==='notch'&&s[2]===0),ups=w.sent.filter(s=>s[1]==='notch'&&s[2]===1);
+ assert.equal(downs.length,3);downs.forEach((d,i)=>assert.equal(ups[i][0],d[0]));
+ assert.equal(downs[1][0]-downs[0][0],FRAME);assert.equal(downs[2][0]-downs[1][0],FRAME);
+ const w16=c.cases.find(k=>k.pattern==='wheel-8-m'&&k.iv===16).sent.filter(s=>s[1]==='notch'&&s[2]===0);
+ assert.equal(w16.length,8);w16.slice(1).forEach((d,i)=>assert.ok(Math.abs(d[0]-w16[i][0]-16)<=FRAME));
+ // The kit family: E then C ends on C; alt ends on E1.
+ assert.equal(c.cases.find(k=>k.pattern==='kit-e-c'&&k.iv===30).settled.hand,c.roles.E3.index);
+ assert.equal(c.cases.find(k=>k.pattern==='kit-alt'&&k.iv===1).settled['hand-ok'],1);
+ // Conditions: the axis pushed and released, Fire held across the switch, Reload before the switch.
+ const mv=c.cases.find(k=>k.pattern==='move-mash'&&k.iv===50);
+ assert.deepEqual(mv.sent.filter(s=>s[1]==='axis').map(s=>s[2]),[mv.direction,0]);
+ const fh=c.cases.find(k=>k.pattern==='firehold-ab'&&k.iv===16).sent;
+ const fdown=fh.find(s=>s[1]==='fire'&&s[2]===0)[0],fup=fh.find(s=>s[1]==='fire'&&s[2]===1)[0],sdown=fh.find(s=>s[1]==='S'&&s[2]===0)[0];
+ assert.ok(fdown<sdown&&fup>sdown+250,'fire held across the switch');
+ const rl=c.cases.find(k=>k.pattern==='reload-ab'&&k.iv===400).sent;
+ const rdown=rl.find(s=>s[1]==='reload'&&s[2]===0)[0],sd=rl.find(s=>s[1]==='S'&&s[2]===0)[0];
+ assert.ok(sd-rdown>=140&&sd-rdown<=160+FRAME,'reload '+(sd-rdown)+' ms before the switch');
+ assert.ok(Object.values(f.axisNow).every(v=>v===0));assert.equal(f.held.size,0);assert.equal(f.timers.size,0);
+ assert.ok(JSON.stringify(f.send('collect')).length<49000);
+});
+
+test('run2: a wheel that drops notches closer than 20 ms differs from its control only at 16 ms and one frame',()=>{
+ const f=fixture({notchDropBelow:20});f.send('setup');f.send('run2-wheel');f.runToEnd();
+ const c=f.send('collect');c.brief=c.cases;c.cases=full(f);
+ assert.equal(c.state.why,'finished');
+ for(const k of c.cases){
+  if(k.iv>=20)assert.deepEqual(k.differs,[],k.pattern+' '+k.iv);
+  else if(/^wheel-(2|5|8)-/.test(k.pattern))assert.ok(k.differs.includes('hand'),k.pattern+' '+k.iv+' '+JSON.stringify(k.differs));
+ }
+});
+
+test('run2: stopped while moving, the axis is set back to 0',()=>{
+ const f=fixture();f.send('setup');f.send('run2-cond');
+ for(let i=0;i<40000&&!(f.axisNow.MoveForward);i++)f.elapse(4);
+ assert.ok(f.axisNow.MoveForward,'the move condition pushed the axis');
+ f.send('stop');assert.equal(f.axisNow.MoveForward,0);assert.equal(f.held.size,0);
 });

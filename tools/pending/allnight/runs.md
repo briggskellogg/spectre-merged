@@ -69,3 +69,41 @@ Each run is entered here BEFORE it starts: its tag, what it is for, and either i
   shows the burst. Otherwise the patch stays out. If `grenade2c` is unusable (a throw window without its
   projectiles), nothing is adopted on this pair.
 - Silent, two range entries each, about 8 minutes each.
+
+## grenade2c and grenade2, result (23:32 to 23:50)
+
+Judged by the letter in `tools/pending/allnight/grenade/note.md` section 11. Sessions clean, control usable. Terms 1
+to 8 and 10 hold; term 9 fails: no burst is drawn (pictures 030-053 of both). The notice part works: all 24
+sub-grenades get `Client_OnExploded` once and are gone at 250 ms, where the control's bodies stay on the floor. The
+cue is requested 8 times per throw without error and draws nothing. By the decision rule the patch stayed out.
+
+## grenade3 (the second proving run for the explosion notices; terms written before the run)
+
+- What changed: the cue is no longer requested through `ExecuteGameplayCueUsingAbilitySystem` (READ: in standalone
+  that request ends at the missing replication proxy, `tools/LocalShotPresentation.h` 52) but delivered through the
+  ability system's own multicast `OnInvokeGameplayCueExecuted_WithParams`, with an empty prediction key and the same
+  parameters (note section 12). The notice part is unchanged. Same patch name, still 37 steps.
+- `grenade3`: the stage list of `grenade2`, patch applied by the block and taken out by the block. Control:
+  `grenade2c` (same list, unpatched, tonight).
+- Terms: as for `grenade2` above (the note's section 10 with the three changes), with these differences written in
+  section 12: the candidate's report shows `cue-delivered` 16 (report 9) and 8 (report 32) for the sub-grenades;
+  the probe's `cue-execute` rows are 0, so term 4 is read from the report.
+- Decision rule: as for `grenade2`. In addition the flash grenade's pictures and kit line must be as in the control
+  (its own tag is now delivered too): a second flash or any error keeps the patch out.
+
+## switch1, result (23:17 to 23:26)
+
+Usable (7 of 8 control cases hold; the eighth and one other were a flaw of the probe's settle rule, since fixed).
+No break in any of the 56 cases down to 16 ms (`tools/pending/allnight/switch/notes.md` section 6). The session
+pressed the weapon keys' actions; it never sent the wheel's `NextWeapon`.
+
+## switch2 (measurement; decides nothing)
+
+- Build: the owner's, v65 with 36 setup steps, nothing applied. Probe `mod/probe/item-switch.js`, word `run2`
+  (16 tests).
+- For: the ways the owner switches that `switch1` did not send. READ from their key file (read only): `NextWeapon`
+  on MouseScrollDown, the equipment on E, X and C. Wheel notches (press and release inside one frame) in bursts,
+  the Soldier kit's three equipment actions in quick alternation, and switching while moving, firing and reloading.
+- Usable by the rule of notes section 7 (among others: `wheel-2-p` at 400 ms must move off the rifle; if it does
+  not, the wheel family measured nothing and is not read as "no break").
+- Stages: notes section 7. About 9 minutes. Silent, no pictures.

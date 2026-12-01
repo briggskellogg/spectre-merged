@@ -283,3 +283,145 @@ What a run could trip over:
 - The step is in v65's list, so the owner's next session gets it once the patch is applied.
 - `kit-restore` selects the sponsor that kit-select.js recorded first in that script context (in grenade1 entry 1
   that was Guardian, "already the sponsor"). Harmless, but the starting kit may differ from the session's own.
+
+## 11. Proving pair grenade2c (control) and grenade2 (patched): judgement
+
+Terms as amended in `tools/pending/allnight/runs.md` (written before the runs). All MEASURED from the named files.
+
+Session checks, both runs:
+- Block log `logs/block-allnight-2.txt`: grenade2c 23:32:42-23:40:16; "patch applied" 23:40:29; grenade2
+  23:40:29-23:48:04; "patch taken out"; "setup files are as committed".
+- Both transcripts: "completed with the game still running", "closed by this runner", "saved settings changed by this
+  run and restored".
+- `python tools/read-crash-dump.py list`: the newest crash folder is from 2026-11-28 19:49, older than both runs.
+- The control is usable: every throw window has its projectiles.
+
+Terms:
+1. Holds. "36 setup steps ... 312 ms" (grenade2c) and "37 setup steps ... 328 ms" (grenade2). Re-entry completed in
+   both; closed by the runner; settings line present; no crash.
+2. Holds. grenade2 script 1: installed true, errors []. Its only class is `GAP_RedeployThrowProjectile_C` (the
+   puck): called 1, no-tag 1, errors 0.
+3. Holds. Collects 6, 8 and 26:
+   - 9 projectiles, 9 exploded in each;
+   - every child: `client-calls` 1 and `hidden-250` true, 24 of 24 (grenade2c: 0 and false, 24 of 24);
+   - window counts `base GAP_Soldier_Splinter_SubProjectile_C` 8 and `base GAP_Soldier_Splinter_C` 1; the main
+     grenade's call is seen.
+   - Deviation from the letter: there is no `splinter-child` key. The probe's child-class wrapper did not see the
+     calls, but the child's own override ran, since every child is hidden.
+4. Holds. In each Splinter window there are 8 `cue-execute` rows with template
+   `GameplayCue.Ability.Soldier.Splinter.Explosion`, 3-5 ms after each child's `exploded-at`. There is no `system-at`
+   row. The hit rows are as in the control (3/3, 1/1, 3/3 for windows 6, 8 and 26 in both runs).
+5. Holds.
+   - Report 9: children called 16, cue-run 16, no-tag 0, already 0, stood-down false/false, errors 0; main called 2,
+     no-tag 2.
+   - Report 32: children called 8, cue-run 8; main called 1, no-tag 1.
+   - errors [] in every report.
+6. Holds. Damage is identical in the two runs:
+   - window 6: 100/50 -> 30/0;
+   - window 8: 30/0 -> 100/50, with a new dummy (a kill);
+   - window 26: 100/50 -> 30/0.
+7. Holds, with the stated addition only. Windows 13, 15 and 31 are as in the control: dummy values identical (100/50
+   -> 70/20, 60/10 -> 2/0, 30/0 -> 88/42 with a respawn), BP_ToxinSphere_C 1, Burning and Poisoned. The addition: `base
+   GAP_ToxinGrenade_C` 1 and one `system-at NS_ToxinGrenade_Explosion` per window. Report 16: `GAP_ToxinGrenade_C`
+   called 2, no-tag 2, errors 0.
+8. Holds against grenade2c. Both runs walked 3 of 3: Soldier 1/3, Guardian 1/3, AreaControl 2/3, 4 of 9 slots with an
+   effect; per-kit errors 0, 0, 0 in both runs. These numbers are lower than nbase1's because the second gate left
+   the body 109 degrees off the dummy in both runs (the "body swapped: False" gate). That is a flaw of my stage list,
+   not of the patch.
+9. **Fails.** Splinter series looked at side by side, pictures 030-053 of both runs, with crops around the dummy at
+   038, 040, 042, 044, 046 and 050:
+   - no burst, flash or smoke is drawn at any sub-grenade's place in either run. The only extra drawing is small
+     orange sparks on the dummy's body (038, 040), the same in both runs (NS_FragGrenadeReaction);
+   - **the exploded bodies are gone in grenade2 only.** grenade2c shows the dark splinter bodies on the floor and
+     against the targets from 038 to 053 (four still visible at 050); grenade2 at 042-050 shows none left where
+     children had exploded, only those still in flight or not yet exploded.
+10. Holds. Gate results are the same line for line: first gate "arrived; body swapped: True" in both; second gate
+    "arrived; body swapped: False" in both; entry 2 "True" in both.
+
+Not foreseen:
+- The flash in the kit walk: `GAP_Soldier_Flash_C` has an explosion cue tag; report 20 shows called 1, cue-run 1,
+  errors 0. Its slot reads the same as the control: Effect.Flashed on self and dummy, `GC_FlashBlend_C` 2 in both.
+- The smoke and the acid each got the notice once (no-tag), errors 0.
+- The stim is not a projectile and is untouched (the slot is the same in both runs).
+- The puck got the notice once in the first gate (called 1); its swap was True as in the control.
+- Swarm pictures 090-095: the white burst at 094 is the same in both runs. At 095 grenade2 shows more small orange
+  sparks at the right edge (INFERRED: the added NS_ToxinGrenade_Explosion).
+- Frame times were not measured by this stage list.
+- The executed splinter cue drew nothing visible and brought no new actor class (`new-classes` Proxy 2 in both runs).
+  INFERRED: the cue reaches no notify that draws here; for comparison, the flash's native cue path made
+  `GC_FlashBlend_C` actors. Why is not settled.
+
+By the decision rule (term 9 must show the burst), **the patch stays out**. What was proven: notice (a) works and
+removes the lingering bodies. The cue (b) runs without error but draws nothing.
+
+## 12. Why the executed cue drew nothing, and the cue delivered instead (for run grenade3)
+
+The lead's reading, checked against this client:
+- **Confirmed for the route (READ).** `ExecuteGameplayCueUsingAbilitySystem` leads to the cue manager's slot 0x290
+  (image+0x24a4d70). Our own bridge already documents that in standalone this route "ends at the absent
+  replication-proxy RPC" (tools/LocalShotPresentation.h 52-53). For the player's shot cues the bridge already stands
+  in, through the manager's local delivery slot 0x2d0 (HandleGameplayCue, Executed=2). The splinter cue went into
+  slot 0x290 too, and run grenade2 shows the result: 16 cues executed, nothing drawn, no error.
+- **The game's script never calls the delivery.** No `InvokeGameplayCue`, `OnInvoke...` or `NetMulticast...` in the
+  bundle (grep, 0 hits). The script only executes cues (3751, 5364, 24227, 25304, 45955).
+- **This client's names differ from stock (READ, logs/native-symbols.tsv).**
+  - The ability system's multicasts are `AbilitySystemComponent.OnInvokeGameplayCueExecuted_WithParams` (flags
+    0x24c40: Net, NetMulticast, Native, Event, Public; parameters 0xe8 bytes) and its siblings. The names are plain,
+    not hashed.
+  - The thunk image+0x24fd2f0 copies the parameters (copy routine 0x24591f0) and calls the implementation through
+    the component's table slot 0x520 with (tag, prediction key, parameters), READ at 0x24fd573-0x24fd582. The
+    argument order is the stock multicast's.
+  - The body behind slot 0x520 was not read (the ability system's table was not located offline). That it calls
+    InvokeGameplayCueEvent(Executed) when the key is not a local client key is INFERRED, from the stock engine as the
+    lead knows it.
+  - What a dedicated server most likely sent this viewer (INFERRED, from names and sizes):
+    `VisionManagerRPCComponent.Client_CallOnInvokeGameplayCueExecuted_WithParams` (flags 0x1080c40, a client RPC,
+    0xf0 bytes = the multicast's 0xe8 + one pointer, presumably the ability system). Its thunk 0x25df2c0 calls the
+    component's slot 0x490. The component is reachable from script as `controller.VisionManagerRPCComponent` (bundle
+    70007). Its argument order is not known, so it is not used.
+- **How the dummy's RadialDamage cue reaches its notify here** (it is drawn: NS_FragGrenadeReaction): through the
+  effect-applied route (manager slot 0x280), which the bridge's census logs as "handled" on the dummy. That route was
+  not read further. It does not touch script-executed cues.
+
+Change (files):
+- `mod/candidate/explosion-notices.js`: the notice part is unchanged. The cue part builds the same parameters (same
+  fields from the sibling) and delivers them with `asc.OnInvokeGameplayCueExecuted_WithParams(tag, new
+  FPredictionKey(), params)` on the same ability system. The queue route is no longer called.
+- Counters: `cue-run` (parameters built and delivery attempted) and the new `cue-delivered` (the call returned).
+  Report field `cue-watch`: `multicast` when the stand-down watch is in place.
+- Stand-down for the cue: the multicast is wrapped on `UAbilitySystemComponent.prototype`. A call from anyone but us
+  with a tag that exploded within 1 s stands the class down.
+- If `FPredictionKey` is missing, or the multicast is not reachable on that ability system, it is an error per class;
+  the notice still runs.
+- `tools/test-explosion-notices.cjs`: 9 of 9 pass, with new breaks (no prediction-key struct, the multicast throws).
+  The test also checks that the queue route is not called and that the key is empty.
+- The patch `tools/pending/allnight/grenade/explosion-notices-setup.patch` was regenerated under the same name. It
+  holds the same manifest, leave and test changes plus the new step file. With it applied, the manifest test passed
+  and 37 steps are still reported. The loaded files were restored byte for byte (sha1 checked); `git apply --check`
+  is clean.
+
+Proving run `grenade3`, patch applied, control `grenade2c`: the section-10 stage list unchanged, with `-Tag grenade3`
+(silent; pictures in entry 2 only). Terms: section 10 as amended in runs.md (term 8 against grenade2c, term 10 the
+gates), with these differences:
+- Terms 4 and 5: `cue-delivered` instead of `cue-run`. Report 9: children called 16 and cue-delivered 16; main
+  called 2 and no-tag 2. Report 32: children 8 and 8. Errors [], `cue-watch` multicast. The probe's `cue-execute`
+  rows will now be **0**: the delivery does not pass `ExecuteGameplayCueUsingAbilitySystem`. Term 4 is therefore
+  read from the report, not from `fx`.
+- New, expected but not required: the cue's notify may show as a new class in the Splinter windows' `new-classes`
+  (a GameplayCueNotify actor; the flash's cue makes `GC_FlashBlend_C`). A static notify shows nothing there.
+- The flash in the kit walk: its own explosion tag is now delivered too (report 20, `GAP_Soldier_Flash_C`
+  cue-delivered 1). Its slot must read as in grenade2c (Effect.Flashed on self and dummy, `GC_FlashBlend_C` 2). A
+  second flash or a longer white screen is a finding to report.
+- Term 9 as before: a burst at the sub-grenades' places in the Splinter series where grenade2c 030-053 has none, and
+  the bodies gone (as in grenade2).
+
+If it still draws nothing, other explanations, not settled offline:
+- the body behind slot 0x520 checks authority or the key differently from stock;
+- the delivery reaches the manager, but the notify for `GameplayCue.Ability.Soldier.Splinter.Explosion` is not
+  loaded in this range (cue notifies load by path; the manager may only know the loaded ones);
+- the notify draws relative to the target actor (the thrower's avatar here) and not at the location in the
+  parameters;
+- the server used the vision RPC with another ability system (for example the projectile's source on the receiving
+  side).
+The bridge's `cuecensus` (the `presentation` stage) logs every cue handed to presentation (slot 0x2d0). Adding
+`presentation` before the throws in a later run would show whether the delivered tag reaches the manager at all.
