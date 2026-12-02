@@ -27,6 +27,10 @@ function world(opts={}){
  const pc={toString(){return '[ShootingRangeController_C_0]';},K2_GetPawn(){return pawn;},SetControlRotation(r){pc.rot=r;}};
  const ctx={
   GWorld:{},LocalRangeController:pc,console,Math,JSON,Array,Object,String,Set,Map,WeakSet,Error,RegExp,
+  // The probe stamps its rows with Date.now(). The fixture's own clock answers, so that the times follow the
+  // timers this fixture advances (with the machine's clock the whole test falls inside one millisecond and the
+  // order of the stamps cannot be told: 7 failures in 8 runs on December 2).
+  Date:{now:()=>clock},
   setTimeout:setTimeout_,setInterval:setInterval_,clearInterval:clear,clearTimeout:clear,
   LibJavascript:{GetNetMode(){return opts.netMode||0;}},
   LibGameplay:{GetAllActorsOfClass(w,cls){return {OutActors:actors.filter(a=>a instanceof cls&&!a.pending)};},GetPlayerController(){return pc;},SpawnEmitterAtLocation(){} ,SpawnDecalAtLocation(){}},

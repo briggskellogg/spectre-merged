@@ -425,3 +425,37 @@ If it still draws nothing, other explanations, not settled offline:
   side).
 The bridge's `cuecensus` (the `presentation` stage) logs every cue handed to presentation (slot 0x2d0). Adding
 `presentation` before the throws in a later run would show whether the delivered tag reaches the manager at all.
+
+## 13. Run grenade3 (patched, control grenade2c): judgement
+
+Session (MEASURED):
+- `logs/block-allnight-4.txt`: patch applied 23:57:33; patch taken out 00:05:06; "setup files are as committed".
+- `logs/hands-off-grenade3.txt`: 37 setup steps (328 ms); re-entry completed; closed by this runner; settings
+  restored.
+- Newest crash folder: 2026-11-29 01:31, older than the run.
+
+Terms:
+1. Holds.
+2. Holds: report 1 shows the puck called 1, errors 0.
+3. Holds: in windows 6, 8 and 26, every child has client-calls 1 and is hidden at 250 ms (8 of 8 in each window); the
+   main grenade has 1.
+4. **Fails.** Reports 9, 16, 20 and 32 show `cue-delivered` 0. Children `cue-run` 16 and errors 16, each "cue
+   multicast not reachable on SpectreAbilitySystem"; `cue-watch` none.
+   - So `OnInvokeGameplayCueExecuted_WithParams` is not a script-visible function, neither on the game's ability
+     system object nor on `UAbilitySystemComponent.prototype`.
+   - Nothing was delivered.
+5. **Fails**, by the same counts (errors are not empty).
+6. Holds: damage is identical to grenade2c (30/0, a kill, 30/0).
+7. Holds as stated: the Swarm is as in grenade2c, plus `system-at NS_ToxinGrenade_Explosion` 1 per window.
+8. Holds: the same kit lines as grenade2c (1/3, 1/3, 2/3; errors 0).
+   - The flash rule holds by its data: the slot is identical to grenade2c (Effect.Flashed on self and dummy,
+     GC_FlashBlend_C 2).
+   - The flash's tag was not delivered either (errors 1).
+9. **Not looked at.** No cue was delivered (term 4), so nothing new can be drawn by it. The pictures were not compared
+   tonight, for lack of usage.
+10. Holds: the gate lines read as in grenade2c (True, False, True).
+
+Not foreseen: the reflected name exists in the native function table but is not reachable from script. INFERRED:
+Unreal.js does not expose NetMulticast functions, or exposes them under a hashed name. Not checked: whether a `^...`
+member on the ability system object maps to it.
+Patch: stays out by the rule. The notice part alone is proven twice (grenade2 and grenade3).

@@ -91,6 +91,16 @@ cue is requested 8 times per throw without error and draws nothing. By the decis
 - Decision rule: as for `grenade2`. In addition the flash grenade's pictures and kit line must be as in the control
   (its own tag is now delivered too): a second flash or any error keeps the patch out.
 
+## aimmatrix1 (measurement; decides nothing)
+
+- Build: the owner's, v65 with 36 setup steps, nothing applied. Probe `mod/probe/aim-matrix.js` (new, 16 tests),
+  reader `tools/pending/allnight/aim/read-aim-matrix.py` (8 tests).
+- For: the situations in which the owner aims and no scripted test did (while moving, with sprint held, just after
+  a switch or a new weapon, short taps, a release in the middle of the aim-in, after a shot, during a reload, in the
+  air), with the button, the weapon's own aim fraction, the drawn sight's fraction and the presentation history's
+  counter per frame. Usable by the rule of `tools/pending/allnight/aim/notes.md` section 5 ("Usable when").
+- Stages: `tools/pending/allnight/aim/aimmatrix1-stages.txt`. Cap 240, silent, no pictures, about 8.5 minutes.
+
 ## switch1, result (23:17 to 23:26)
 
 Usable (7 of 8 control cases hold; the eighth and one other were a flaw of the probe's settle rule, since fixed).
