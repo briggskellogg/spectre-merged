@@ -16,7 +16,7 @@
 # copies the flight recorder at every stage boundary, and reports how the
 # process ended. Progress is written to logs/hands-off-<Tag>.txt as it happens.
 #
-# Stages: idle, pace, stack, scene, symbols, census, aim, aimtrace, recoil, reload, recoilmax, move, sprint, dummy, hitfacts, gate, hits, hitsetup,
+# Stages: idle, pace, stack, scene, symbols, census, aim, aimtrace, aimtraceonly, recoil, reload, recoilmax, move, sprint, dummy, hitfacts, gate, hits, hitsetup,
 # abilities, kits, kitsthree, kitsfix, barrier, soundsoff, soundson, soundsreport, serverfacts, combatevents, presentation, dumps, overlapcensus,
 # leave, reenter.
 # 'overlapcensus' (build v63 or later) sends the bridge's overlap census and saves its counts as
@@ -50,6 +50,10 @@
 # every range entry. -AimOriginalFirst writes runtime/aim-presentation.txt (the word original) before the launcher
 # starts, so that the first range entry runs the original aim routine; 'reenter' removes the file before Practice is
 # started again, and the runner's end always removes it.
+# 'aimtraceonly' sends the bridge's 'aimtrace 2000' alone (reads only: no call counting, and no probe of the runner's
+# own beside it): for a script stage started just before it that makes the presses itself (mod/probe/aim-matrix.js).
+# It waits for the trace (about 8.3 s at 240 frames a second) and keeps it as aim-trace-<Tag>-N.tsv, N counted
+# together with 'aimtrace'.
 # 'abilities' (after 'gate'; it presses the three equipment keys, Fire and AltFire) runs mod/probe/ability-check.js
 # as the build is and again with mod/candidate/general-explosion-actors.js installed for that pass only.
 # 'kits' (after 'gate') walks the sponsor kits in one range entry: each is selected through the range's own sponsor
@@ -1801,6 +1805,32 @@ try {
                     } else { Say "aim trace $($script:aimTraces): logs/aim-trace.tsv was not written within 40 s of the recording" }
                     Say "  recording: $(@(Invoke-Reader 'count-aim-backsteps.py' @("$Tag-$name", $logs)) | Select-Object -Last 1)"
                 } catch { Say "aimtrace: $_" }
+            }
+            'aimtraceonly' {
+                # The bridge's per-frame trace alone: 2000 rendered frames, reads only (no 'calls'), no probe of the runner's.
+                # The presses come from a script stage started just before this one (mod/probe/aim-matrix.js).
+                $script:aimTraces++
+                try {
+                    $trace = Join-Path $logs 'aim-trace.tsv'
+                    $copy = Join-Path $logs "aim-trace-$Tag-$($script:aimTraces).tsv"
+                    Remove-Item -LiteralPath $trace, $copy -ErrorAction SilentlyContinue
+                    $bridgeMark = Get-BridgeLineCount
+                    Send-BridgeCommand 'aimtrace 2000'
+                    $size = -1; $settled = $false
+                    $deadline = [datetime]::UtcNow.AddSeconds(40)
+                    do {
+                        Start-Sleep -Milliseconds 1000
+                        $now = if (Test-Path -LiteralPath $trace) { (Get-Item -LiteralPath $trace).Length } else { -1 }
+                        $settled = $now -gt 0 -and $now -eq $size
+                        $size = $now
+                    } while (!$settled -and (Test-GameAlive) -and [datetime]::UtcNow -lt $deadline)
+                    if ($size -gt 0) { Copy-Shared $trace $copy }
+                    foreach ($line in (Get-BridgeLines $bridgeMark 'Aim trace' 6)) { Say "  bridge: $line" }
+                    if (Test-Path -LiteralPath $copy) {
+                        Say "aim trace $($script:aimTraces) (trace only): $size bytes$(if (!$settled) { ' (still growing or the wait ended early)' }), saved as aim-trace-$Tag-$($script:aimTraces).tsv"
+                        foreach ($line in (Get-AimTraceLines $copy)) { Say "  trace: $line" }
+                    } else { Say "aim trace $($script:aimTraces) (trace only): logs/aim-trace.tsv was not written within 40 s" }
+                } catch { Say "aimtraceonly: $_" }
             }
             'abilities' {
                 # Where each of the three equipment slots stops (mod/probe/ability-check.js presses the slot key, Fire
