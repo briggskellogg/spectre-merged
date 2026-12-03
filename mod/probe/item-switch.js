@@ -1,6 +1,7 @@
 // PROBE, for an unattended test session only. Not part of any build and not a
 // step of the range setup. It changes no rule of the game and no key binding.
-// Unmeasured: it has never run in the game.
+// Ran in the game in runs switch1 and switch2 (November 30); notes in
+// tools/pending/allnight/switch/notes.md.
 //
 // What it is for. The owner, November 30, bridge v65, practice range, 240 frames
 // a second: "if i switch between items fast enough they break". Not known: which
@@ -72,7 +73,11 @@
 // Guards: nothing is sent while a movement key is held; the run stops, releasing
 // what it pressed, the moment the view turns by hand (outside the 1.2 s after a
 // shot, whose recoil turns it) or a movement key is held. 600 s cap. dispose and
-// a second 'run' release everything held.
+// a second 'run' release everything held. While the probe's own MoveForward axis
+// is pushed, the key guard is off (the engine's test axis call presses the bound
+// key itself: run switch2 stopped at its first moving case on its own key); it
+// returns once no movement key is down after the axis is back at 0, and a key
+// still down AXIS_GRACE ms after that counts as a player's.
 //
 // Words (global.scriptStageWord, from the runner's 'script:' stage):
 //   kit-<letters>   ask for the first sponsor whose asset name contains the
@@ -80,6 +85,8 @@
 //                   (pc.ServerSetPlayerManufacture, 178170, as kit-select.js);
 //                   nothing when it already is the sponsor
 //   setup           the roles found now, each item's equip action and slot
+//   run3            run switch3: the conditions (moving, Fire held, reloading),
+//                   kit-alt at the six run2 intervals, wheel-2-m and wheel-5-m
 //   run, run-<ms>   warm-up (each role taken once, slowly, which also proves the
 //                   test input reaches it), then every pattern at every interval
 //                   (run-<ms>: that interval only); returns at once
@@ -111,6 +118,7 @@
   else if(word==='setup')out.setup=st.setup();
   else if(word==='run'||/^run-\d+$/.test(word))out.run=st.run(word==='run'?null:Number(word.slice(4)));
   else if(word==='run2'||/^run2-(wheel|kit|cond)$/.test(word))out.run=st.run2(word==='run2'?null:word.slice(5));
+  else if(word==='run3')out.run=st.run2('run3');
   else if(word==='state')out.state=st.report();
   else if(word==='collect')Object.assign(out,st.collect());
   else if(/^rows-\d+$/.test(word))Object.assign(out,st.rows(Number(word.slice(5))));
@@ -137,6 +145,11 @@
   const IV2=[400,100,50,30,16,1],IV2_COND=[400,50,16];
   const plan2=family=>{
    const list=[];
+   // run3 (switch3): what switch2 did not reach (the conditions), kit-alt again with one switch press per tick
+   // (switch2's one-frame kit-alt sent its second E while the first was still held), and the knife's wheel cases
+   // with rows (switch2's rows ran out at case 39, before them).
+   if(family==='run3')return plan2('cond').concat(plan2('kit').filter(q=>q.pattern==='kit-alt'),
+    plan2('wheel').filter(q=>q.pattern==='wheel-2-m'||q.pattern==='wheel-5-m'));
    if(!family||family==='wheel')for(const start of ['P','S','M'])for(const k of [2,3,5,8])for(const iv of IV2)
     list.push({pattern:'wheel-'+k+'-'+start.toLowerCase(),iv,start,steps:Array.from({length:k},()=>'notch')});
    if(!family||family==='kit')for(const [name,steps] of [['e-c',['E1','E3']],['e-1',['E1','P']],['e-n',['E1','notch']],['n-e',['notch','E1']],['alt',['E1','E2','E3','E1']]])
@@ -150,7 +163,7 @@
   const EQUIPMENT_INPUTS=['PrimaryEquipment','SecondaryEquipment','TertiaryEquipment'];
   const COLUMNS=['case','ms','frame','hand','hand-slot','wstate','equip-left','equip-prog','been-equipped','pending','last',
    'arms-visible','arms-montage','hand-meshes','visible-items','blocked','ability-active','ads','clip','first-person'];
-  const SETTLE_AFTER=150,SETTLE_STILL=300,SETTLE_CAP=3500,SHOT_WAIT=500,FIRE_HOLD=60,AIM_HOLD=300,RUN_CAP=600000,ROWS_PER_CASE=300,ROWS_TOTAL=12000;
+  const AXIS_GRACE=250,SETTLE_AFTER=150,SETTLE_STILL=300,SETTLE_CAP=3500,SHOT_WAIT=500,FIRE_HOLD=60,AIM_HOLD=300,RUN_CAP=600000,ROWS_PER_CASE=300,ROWS_TOTAL=12000;
   self.columns=COLUMNS;
   const input=UMTInputBlueprintFunctionLibrary['^AAgNh6FqdtXuHkP3IqNE87lBE'];
   const fail=e=>{if(self.errors.length<30)self.errors.push(String(e).slice(0,160));};
@@ -165,10 +178,22 @@
   const makekey=n=>{const k=new FKey();k.KeyName=n;return k;};
   const movekeys=['W','A','S','D','SpaceBar','LeftControl','LeftShift'].map(makekey);
   const keyheld=()=>movekeys.some(k=>{try{return pc.IsInputKeyDown(k);}catch(e){return false;}});
+  // Run switch2 (November 30) stopped at its first moving case, 'player-input-detected (movement key)': the
+  // engine's test axis call presses the key bound to the axis, as mod/probe/feel-probe-start.js 52-54 measured.
+  // So while the probe's own axis is pushed the key guard is off (the view guard stays); after the probe sets it
+  // back to 0 the guard returns as soon as no movement key is down, and a key still down AXIS_GRACE ms later is a
+  // player's.
+  self.axisOff=null;
+  const keyGuard=now=>{
+   if(self.axes.size){self.axisOff=null;return false;}
+   if(self.axisOff!==null){if(!keyheld()){self.axisOff=null;return false;}return now-self.axisOff>AXIS_GRACE;}
+   return keyheld();
+  };
   const ctrl=()=>{const r=pc.K2_GetPawn().GetControlRotation();return [norm(r.Pitch),norm(r.Yaw)];};
   const moved=(a,b,limit)=>Math.abs(a[0]-b[0])>limit||Math.abs(norm(a[1]-b[1]))>limit;
   const mark=t=>{if(global.soundCapture)try{global.soundCapture.mark(String(t).replace(/[^a-z0-9 ._-]/gi,'-'));}catch(e){}};
   const pawnNow=()=>read(()=>pc.K2_GetPawn());
+  const where=pawn=>{const v=read(()=>pawn.K2_GetActorLocation());return v&&typeof v.X==='number'?{X:v.X,Y:v.Y}:null;};
   const inventory=pawn=>{try{return Array.from(pawn.AvatarState.GetAllInventoryItems().OutItems);}catch(e){return [];}};
   const isMelee=item=>{try{return typeof ASpectreMeleeEquippable!=='undefined'&&ObjectIsA(item,ASpectreMeleeEquippable);}catch(e){return false;}};
   const weaponOf=item=>read(()=>ASpectreWeapon.Cast(item));
@@ -187,7 +212,7 @@
   self.axes=new Set();
   const sendAxis=(name,value,c)=>{
    if(typeof axisCall!=='function')throw Error('engine test axis unavailable');
-   axisCall(pc,name,value);if(value)self.axes.add(name);else self.axes.delete(name);
+   axisCall(pc,name,value);if(value)self.axes.add(name);else{self.axes.delete(name);if(!self.axes.size)self.axisOff=self.started?Date.now()-self.started:0;}
    if(c&&c.sent.length<40)c.sent.push([Date.now()-c.begun,'axis',value]);
   };
   const releaseAll=()=>{
@@ -294,7 +319,7 @@
    if(keyheld())return {refused:'a movement key is held'};
    releaseAll();
    self.cases=[];self.rowlog=[];self.queue=queue;self.warm={steps:[],done:false};self.why='';self.running=true;self.started=Date.now();
-   self.base=ctrl();self.lastShot=-1e9;self.n=0;self.cur=null;self.warmCur=null;
+   self.base=ctrl();self.lastShot=-1e9;self.n=0;self.cur=null;self.warmCur=null;self.axisOff=null;
    for(const k of Object.keys(self.roles))self.roles[k].none=false;
    self.warmQueue=warm.filter(r=>self.roles[r]);
    self.phase='warm';
@@ -337,7 +362,7 @@
     if(now>RUN_CAP){self.stop('time-cap');return;}
     const pawn=pawnNow();
     if(!pawn||pawn!==self.pawn){self.stop('the body in control changed');return;}
-    if(keyheld()){self.stop('player-input-detected (movement key)');return;}
+    if(keyGuard(now)){self.stop('player-input-detected (movement key)');return;}
     const view=ctrl();
     if(self.held.has('Fire'))self.lastShot=now;
     if(now-self.lastShot<1200)self.base=view;
@@ -404,7 +429,7 @@
    next.steps.forEach((role,i)=>{
     const t=lead+i*next.iv;
     if(role==='notch'){c.schedule.push({at:t,notch:true,role});c.expected=null;return;}
-    const s=step(c,role);c.schedule.push({at:t,action:s.action,event:0,role},{at:t+s.hold,action:s.action,event:1,role});
+    const s=step(c,role);c.schedule.push({at:t,action:s.action,event:0,role,hold:s.hold},{at:t+s.hold,action:s.action,event:1,role});
     if(role!=='fire'&&role!=='aim')c.expected=role;});
    c.schedule.sort((a,b)=>a.at-b.at||(b.event===undefined?0:b.event)-(a.event===undefined?0:a.event));
    c.record.hold=next.steps[0]==='notch'?0:step(c,next.steps[0]).hold;
@@ -422,8 +447,11 @@
    if(c.phase==='pre'){
     // run2: a slow switch to the case's starting weapon, settled, before its inputs (twice at most).
     const p=c.pre;
+    // run3: when the start item came into the hand, so that a later change of the held item's own state (the
+    // knife's ability, switch2) can be timed from it: 'start-held-ms' is how long it was held at the first input.
+    if(handIs(r,c.record.start)){if(p.inHandAt===undefined)p.inHandAt=now;}else p.inHandAt=undefined;
     if(p.stage==='press'){
-     if(handIs(r,c.record.start)&&r[at('pending')]===-1&&r[at('wstate')]!==3){c.phase='inputs';c.t0=now;c.begun=Date.now();c.lastInput=now;c.record['pre-tries']=p.tries;self.base=ctrl();return;}
+     if(handIs(r,c.record.start)&&r[at('pending')]===-1&&r[at('wstate')]!==3){c.phase='inputs';c.t0=now;c.begun=Date.now();c.lastInput=now;c.record['pre-tries']=p.tries;c.record['start-held-ms']=now-p.inHandAt;self.base=ctrl();return;}
      if(p.tries>=2){c.record.pre={ok:0,tries:p.tries,hand:r[at('hand')]};finishCase(c);self.stop('could-not-reach the start '+c.record.start+' of case '+c.n);return;}
      send(self.roles[c.record.start].input,0,null);p.tries++;p.down=now;p.stage='up';return;
     }
@@ -432,19 +460,41 @@
     return;
    }
    if(c.phase==='inputs'){
-    let notched=false;
+    // run3: how far the body went while the inputs were sent (the move condition must move it).
+    if(!c.loc0)c.loc0=where(pawn);
+    // One switch input per tick (a notch or a switch press), as a player's: run switch2's one-frame kit-alt sent
+    // E, X, C and E again in one tick, the second E while the first was still held. A press sent late keeps its
+    // hold from when it went out; a press of an action still held sends that release first and goes next tick.
+    let switched=false;
+    // Releases that are due go first, even behind a press that waits for its tick.
+    for(let i=0;i<c.schedule.length;){const x=c.schedule[i];
+     if(x.event===1&&x.at<=now-c.t0&&self.held.has(x.action)){c.schedule.splice(i,1);send(x.action,1,c);c.sending=true;c.lastInput=now;
+      if(x.role==='aim')c.aimReleased=now;}else i++;}
     while(c.schedule.length&&c.schedule[0].at<=now-c.t0){
-     if(c.schedule[0].notch){
-      if(notched)break;
-      c.schedule.shift();send(NOTCH,0,c);send(NOTCH,1,c);notched=true;c.sending=true;c.lastInput=now;continue;
+     const s0=c.schedule[0];
+     if(s0.notch){
+      if(switched)break;
+      c.schedule.shift();send(NOTCH,0,c);send(NOTCH,1,c);switched=true;c.sending=true;c.lastInput=now;continue;
      }
-     if(c.schedule[0].axis){const s=c.schedule.shift();sendAxis(s.axis,s.value,c);c.sending=true;continue;}
-     const s=c.schedule.shift();send(s.action,s.event,c);c.sending=true;c.lastInput=now;
+     if(s0.axis){const s=c.schedule.shift();sendAxis(s.axis,s.value,c);c.sending=true;continue;}
+     if(s0.event===0&&s0.hold!==undefined&&s0.role!=='fire'&&s0.role!=='aim'){
+      if(switched)break;
+      if(self.held.has(s0.action)){
+       const i=c.schedule.findIndex(x=>x.action===s0.action&&x.event===1);
+       if(i>=0){const up=c.schedule.splice(i,1)[0];send(up.action,1,c);c.sending=true;c.lastInput=now;}
+       break;
+      }
+      switched=true;
+      const late=now-c.t0-s0.at,up=c.schedule.find(x=>x!==s0&&x.action===s0.action&&x.event===1);
+      if(late>0&&up){up.at=Math.max(up.at,now-c.t0+s0.hold);c.schedule.sort((a,b)=>a.at-b.at||(b.event===undefined?0:b.event)-(a.event===undefined?0:a.event));}
+     }
+     const s=c.schedule.splice(c.schedule.indexOf(s0),1)[0];send(s.action,s.event,c);c.sending=true;c.lastInput=now;
      if(s.role==='fire'&&s.event===0)self.lastShot=now;
      if(s.role==='aim'&&s.event===1)c.aimReleased=now;
     }
     log(c,r);
-    if(!c.schedule.length){c.phase='settle';c.stillSince=now;}
+    if(!c.schedule.length){c.phase='settle';c.stillSince=now;const b=where(pawn),a=c.loc0;
+     c.record['moved-cm']=a&&b?Math.round(Math.sqrt((b.X-a.X)*(b.X-a.X)+(b.Y-a.Y)*(b.Y-a.Y))):null;}
     return;
    }
    log(c,r);

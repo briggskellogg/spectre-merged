@@ -207,3 +207,133 @@ listings `lookup-22a4ea0.asm`, `append-22a2ee0.asm`, `viewtick-3455c70.asm`, `re
 traces row by row), `aim-watch-1.rows.txt`; `watch_presses.py`, `timeline.py`, `stalls.py`, `find_mt2.py`, `bylen.py`
 (a hashed name's first three characters after `^` give the plain name's length: (18 bits) >> 1), `refs.py`,
 `scan_disp.py`, `break.py`, `run-hands-off-session.patched.ps1`.
+
+## 10. Run `aimmatrix1` read (December 2; the run was December 1, 00:05 to 00:13, v65, 36 steps, nothing applied)
+
+Read offline only; nothing was started. Reader: `python tools/pending/allnight/aim/read-aim-matrix.py aimmatrix1`
+(its test: 8 of 8 pass). Two helpers of this reading are in scratch, not in the project:
+`C:\Users\FLP02\AppData\Local\Temp\claude\e856347eab6ed6b9\a9555782-56e0-476e-bfc9-a68c8adfcf60\scratchpad\stillsight.py`
+(per trial, from the frame column: the longest run of engine frames in which the weapon's progress changed and the
+sight did not, and the longest run with the sight more than 0.05 behind) and `oldaim.py` beside it (the runner's
+`aim` stage timed the same way); the reader's full output is `aimmatrix1-reader.txt` beside them.
+`trace-stalls.py` was not used: it reads a bridge `aimtrace` TSV, and this run has none (no `aimtraceonly` stage).
+
+### 10.1 Usable, by the letter of section 5
+
+- 36 setup steps: MEASURED, `logs/hands-off-aimmatrix1.txt` 00:06:03.672 ("36 setup steps ran in-game in 344 ms").
+- every `run-...` reply has `"started":true`: MEASURED, all 18 (the transcript's "answered" lines; the reader shows no
+  "did not start" problem). Every first page has `why` `duration`: MEASURED, all 18 runs; no page missing, 0 rows dropped.
+- pistol `stand`: delay 7..9, in 203..205, s-first 17..26, out 170..176, 0 backward steps (MEASURED, runs 1 and 2),
+  inside 12 / 196..212 / 45 / 166..184. The runner's `aim` stage of the same run (MEASURED, `oldaim.py` on
+  `logs/feel-aimmatrix1-aim-hold.json`, `-aim-toggle.json` with their pages): in 204..205, out 170..172, sight in
+  200..204, sight out 170..176; `tscontrol1` the same way: in 203..204, out 170..172.
+- So the run is **usable**. The game was closed by the runner at the end (exit 0xFFFFFFFF "closed by this runner",
+  transcript 00:13:38); no crash.
+
+### 10.2 What was not recorded: the history's counter
+
+The probe has no column for `historyApplied` (READ `mod/probe/aim-matrix.js` 65), the stage list has no `aimtrace`
+(READ, transcript line 1), and there is no `logs/aim-trace-aimmatrix1*` (MEASURED, folder listing). The bridge's lines
+of this session are `logs/range-bridge.log` 134654..~135177 (thread 38452; matched to this run by the reply sizes
+6593, 6397, 6266, 693 against scripts 12, 49, 53, 38: MEASURED). They hold only "Local history recycled" every 60 s
+and two `View state` pairs during the runner's `aim` stage (holder and copy 1.0, then both 0.0). **Whether the
+presentation history's counter stood still cannot be said for any situation of this run.**
+
+### 10.3 Situation by situation (MEASURED, reader + `stillsight.py`; ms after the press or release sent)
+
+"still" = longest run of engine frames in which the weapon's progress moved and the sight did not; "lag" = longest
+run of frames with the sight more than 0.05 behind. Pistol ads-in 200 / out 160 ms, rifle 220 / 180 (the probe's facts).
+
+| set (weapon) | weapon first / in | sight first / in | weapon out / sight out | still | lag | flags |
+|---|---|---|---|---|---|---|
+| stand-w (pistol, owner's reads only) | 7..9 / 203..205 | 17..26 / 203..205 | 170..171 / 174..175 | (no frame column) | - | none |
+| stand (pistol) | 8..9 / 204..205 | 17..26 / 200..204 | 171..176 / 171..176 | 1..4 | 27..28 | none |
+| taps 30/60/100/150 (pistol) | 7..9 / never at 1 | 16..30 / - (peak 0.16..0.98) | 33..38, 58..59, 91..93, 124..130 / 42..46, 66..71, 96..100, 133..138 | 1..4 | 6..32 | none |
+| mid (pistol) | release-mid-in 8..10; re-press while falling 17..18 / 104..105 | 17..30; 37..42 / 104..105 | 91..92 / 96..101; 170..171 / 171..175 | 2..4 | 16..29 | none |
+| fire: after-shot (pistol) | 8..9 / 203..205 | 16..22 / 199..205 | 171..172 / 171..176 | 1..3 | 28..29 | none |
+| fire: during-reload (pistol) | never (key seen at 4 ms) | never | - | 0 | 0 | NOANSWER x2 |
+| air: 120 ms after a jump (pistol) | 7..8 / 204..207 | **never; 0 on every row of the set** | 170..171 / (was 0) | **45..46** | **172..175** | LATE x3 |
+| move: run fwd/back, strafe (pistol) | 8..9 / 204..205 | **never; 0 on every row** | 170..175 / (was 0) | **46..48** | **124..178** | LATE x8 |
+| sprint: held, and 30 ms after release (pistol) | 8..9 / 204..205 | **never; 0 on every row** | 170..171 / (was 0) | **47..48** | **172..177** | LATE x6 |
+| runner's `aim` stage (pistol) | 8..9 / 204..205 | 17..26 / 200..204 | 170..172 / 170..176 | - | - | none |
+| swap: after-swap / back (pistol) | 13; 8 / 208; 203 | 33; 20 / 204; 203 | 175; 170 / 175; 170 | 2..4 | 27..29 | none |
+| first after `give-ar-heavy` (rifle) | 8 / 225 | 21 / 221 | 191 / 191 | 2 | 33 | none |
+| stand (rifle) | 8..9 / 224..225 | 17..25 / 217..221 | 191..193 / 191..193 | 1..4 | 31..34 | none |
+| taps (rifle) | 8..13 / never at 1 | 20..29 / - (peak 0.13..0.96) | 32..33, 53..62, 87..92, 129..137 / 41..49, 62..71, 91..97, 129..137 | 2..4 | 6..31 | none |
+| mid (rifle) | 8..9; re-press 16..17 / 111..117 | 21..30; 41..42 / 111..117 | 100..101 / 101..104; 191..192 / 187..188 | 3..4 | 18..32 | none |
+| switch: secondary / primary | 9 / 204..205; 8..9 / 224..225 | 21..29 / 200..201; 21..24 / 220..221 | 171 / 171..176; 191..192 / 187..188 | 2..4 | 25..32 | none |
+| sprint (rifle) | 8..10 / 225..226 | **never; 0 on every row** | 191..192 / (was 0) | **51..52** | **178..181** | LATE x6 |
+| stand-a (rifle, older probes' reads added) | 7..8 / 224..225 | 16..29 / 217..221 | 191..195 / 187..192 | 1..4 | 30..32 | none |
+| turn: stand / turning (rifle; yaw 0 -> 0.63) | 8..9 / 225..226; 8 / 225 | 26..30 / 217..221; 29 / 221 | 192 / 188..192; 191..192 / 187..188 | 3..4 | 31..32 | none |
+| menu: before / after / after a long rest (rifle) | 8; 8..12; 9 / 225 | 20; 16..25; 21 / 216..221 | 192 / 188..192 | 3..4 | 30..34 | none |
+
+- Button: the controller reported the right mouse button down 3..8 ms after every press (the `key` column), and the
+  weapon's progress began to fall 11..17 ms after every release (`out-d`). **No press and no release was lost.** The
+  only presses without an answer are the two `during-reload` ones: the game's own refusal (CanProgressADS during a
+  reload, READ bundle 20680-20732 via section 3).
+- Standing, swapping, switching, turning, after the menu, first rifle aim: the sight starts 8..20 ms after the weapon
+  (s-first minus delay 8..25 ms; at most 4 frames in a row standing still) and arrives with it (s-in 0..9 ms before
+  the weapon's in); on the way out the sight reaches 0 between 5 ms before and 16 ms after the weapon (the 16 on a
+  30 ms tap). The 27..34 frames of "lag" are the shape `x^3 + w(...)` of the drawn sight (READ
+  `logs/investigation-2026-11-27-aim.md` 12) and are the same in every still situation. Taps of 30 and 60 ms are
+  answered (weapon moves at 8..9 ms). Spread of delay and in-time in every situation is under 20 ms except the
+  re-press while falling, which starts from the falling value (INFERRED, the reader's a0 rule).
+- STUCK: none anywhere (MEASURED).
+- **Moving, jumping, sprinting**: in the three sets `air`, `move`, `sprint` (both weapons), the drawn sight
+  (`pawn.GetADSFrac`) was 0 on every one of 778 + 1856 + 1582 + 1610 rows, while the weapon's own progress and the view
+  progress (`GetViewStateADSFrac`, equal to the weapon's on every row of the run) went 0 -> 1 -> 0 in the normal times
+  (MEASURED). On every frame on which the weapon's progress moved (82..95 per trial) the sight did not; the longest
+  unbroken stretch is the whole aim-in (45..52 frames). With x = 0 the formula gives 0 whatever w is, so the
+  presentation copy's aim progress stayed 0 for the whole of these sets (INFERRED from READ formula and MEASURED 0).
+  The game's own movement answer to aiming was there: run speed 500 fell to 261 while aimed (MEASURED, run 7 rows
+  3701-3768). In the `air` set the horizontal speed was 0 throughout, so horizontal movement is not required; the
+  jump alone (or something about these sets) is enough (INFERRED). Every trial of these three sets moved or jumped;
+  every trial of the other 15 sets stood still; so "moving now" versus "moved recently" versus something of the set
+  itself is not separated by this run (INFERRED). The `aim` stage right after `sprint` and the `swap` set were
+  normal again: it lifts when the body is still (MEASURED).
+- This had never been measured: no earlier aim probe moved the body (grep of `FIRST-PRINCIPLES.md` and
+  `SPECTRE-MERGED.md` for aiming while moving or strafing: nothing; the owner's `logs/aim-watch-1.json` has no speed
+  column, READ its `columns`).
+
+### 10.4 Reproduced?
+
+- By the letter of section 5: **yes, LATE**: 23 presses, all on presses the weapon answered in 7..10 ms, in a full
+  run; 8 of them in `move`, which is not in the list of situations written down as the game's own rules (and that
+  list covers NOANSWER and long weapon delays, not a sight that never comes). STUCK: not reproduced.
+- But none of the section 5 readings fits (not `after-menu` only, not `-w` only, not `stand` everywhere, not
+  `turning`), and the shape is not the one of section 2.2: there the sight stood still for 125 to 1,021 ms and then
+  jumped, or stood up after a release; here the sight never leaves 0 for the whole aim while the body moves or after a
+  jump. The half "with the counter standing still" cannot be checked (10.2). Whether this is the same fault (the
+  history not applied: section 3, the lookup's "nothing changed" exit) or a different one (the history applied but
+  without the view state's change) is NOT settled.
+- What the owner meets in play: INFERRED only. A body that moves while aiming is the common case in play; if the
+  owner's sessions behave like this run, the sight is not drawn on any aim made while moving, which would fit "aiming
+  is broken" better than a freeze now and then. Not measured in the owner's session.
+- The menu case: the buy menu opened (`maps-in-menu` has `BuyMenu`) and was closed by the game's own action
+  (`TogglePurchaseMenu` at 3301 and 4201 ms; MEASURED run 18 facts and inputs). No purchase was made in it. The three
+  aims after it read exactly as the one before it and as `stand` (table). So the menu opened and closed alone changes
+  nothing; the leading idea (a purchase made in the menu) was not tested and is neither supported nor refuted.
+
+### 10.5 Still unknown
+
+- The history's counter in every situation of this run (10.2).
+- Whether the copy is not applied at all while moving, or applied without the view state's record (section 6 names
+  the columns that would say which link fails).
+- Whether it is the movement now, the movement within some time, the jump state, or the set itself (10.3).
+- Whether the owner's own sessions show a sight of 0 while moving (their recorder had no speed column).
+- Whether an original client drew its own body's sight while moving (no doubt intended by the game, but not read:
+  the per-frame routine image+0x34557f0 takes x from the copy only and reads no movement, READ
+  `logs/investigation-2026-11-27-aim.md` 28-33, so the 0 must come from the copy).
+
+### 10.6 The measurement that would settle it next (described; nothing prepared, nothing started)
+
+One run, same build, with `runner-aimtraceonly.patch` applied for the run: a pistol `stand` set, then `run-move` with
+the bridge's `aimtraceonly` stage beside it (the variant of section 5, `-IdleSeconds 5`), then `stand` again. Read with
+`trace-stalls.py` and the rows of the move trials: (a) `historyApplied` more than one frame behind `simulationFrame`
+while `holderProgress` moves and `copyProgress` stays 0 -> the owner's stall of 2.2, set off by movement; (b)
+`historyApplied` = frame - 1 on every row while `copyProgress` stays 0 -> the snapshots carry no new record of the view
+state while moving, and the next trace needs the columns of section 6 (holder+0x98, +0xb4, the history's +0x2212 /
++0x2214, the newest snapshot's +0x24). To separate "moving now" from "moved recently", the probe would need one more
+set (new code, not written): run, stop, rest 300 / 1,000 ms, then aim; and a jump with an aim held 1.5 s so that
+part of the hold is on the ground. In the owner's own session, the recorder `aim-watch.js` with a speed column
+would say whether their aims while moving draw no sight.

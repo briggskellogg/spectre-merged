@@ -1,0 +1,174 @@
+diff --git a/mod/restore-local-navigation.js b/mod/restore-local-navigation.js
+index 5ceac26..d572b99 100644
+--- a/mod/restore-local-navigation.js
++++ b/mod/restore-local-navigation.js
+@@ -17,6 +17,7 @@
+   if(global.localSponsors){global.localSponsors.dispose();global.localSponsors=null;}
+   if(global.localDamageFeedback){global.localDamageFeedback.dispose();global.localDamageFeedback=null;}
+   if(global.localExplosionActors){global.localExplosionActors.dispose();global.localExplosionActors=null;}
++  if(global.localExplosionNoticeOnly){global.localExplosionNoticeOnly.dispose();global.localExplosionNoticeOnly=null;}
+   if(global.localWorldSounds){global.localWorldSounds.dispose();global.localWorldSounds=null;}
+   if(global.localMoreSounds){global.localMoreSounds.dispose();global.localMoreSounds=null;}
+   if(global.localBarrierSections){global.localBarrierSections.dispose();global.localBarrierSections=null;}
+diff --git a/tools/range-setup-manifest.ps1 b/tools/range-setup-manifest.ps1
+index 9387c8c..3df0fce 100644
+--- a/tools/range-setup-manifest.ps1
++++ b/tools/range-setup-manifest.ps1
+@@ -114,6 +114,16 @@ function Get-RangeSetupSteps([int]$BuildVersion = 0) {
+         if ($step[2] -eq 'mod/restore-local-viewer-sounds.js') {
+             [void]$all.Add(@('S','0','mod/restore-local-all-operation-sounds.js',$installed))
+         }
++        # Also from v65, directly after the explosion-actor step: the one notice the dedicated
++        # server gave every client when an ability projectile exploded, stood in for: the
++        # projectile's own Client_OnExploded once per explosion; no cue
++        # (tools/pending/allnight/grenade/note.md sections 9 to 15). Optional: its success text is
++        # "ran":true, which every reply begins with, so a failure of its own never stops the
++        # setup. The leave handler takes it out again. What the unattended runs with this step
++        # showed is written in FIRST-PRINCIPLES.md.
++        if ($step[2] -eq 'mod/restore-local-explosion-actors.js') {
++            [void]$all.Add(@('S','0','mod/restore-local-explosion-notice-only.js',(T 'ran')))
++        }
+         # Also from v65, directly after the damage-feedback step, whose consumer hook it
+         # attaches to: the kill feed entry, the call of the HUD's own ShowKillEvent that every
+         # client's copy of the victim's death multicast made. What the unattended runs with
+diff --git a/tools/test-range-setup-manifest.ps1 b/tools/test-range-setup-manifest.ps1
+index e949ea2..93fbe76 100644
+--- a/tools/test-range-setup-manifest.ps1
++++ b/tools/test-range-setup-manifest.ps1
+@@ -92,6 +92,8 @@ $killFeed = 'mod/restore-local-kill-feed.js'
+ $actorMachines = 'mod/restore-local-actor-state-machines.js'
+ # And, from v65 only, the range dummy's flinch and death animation, directly after the kill-feed step.
+ $enemy = 'mod/restore-local-enemy-presentation.js'
++# And, from v65 only, the explosion notice, directly after the explosion-actor step.
++$notice = 'mod/restore-local-explosion-notice-only.js'
+ foreach ($version in 59, 60) {
+     $later = Read-Manifest $version
+     $laterSummary = Test-Lines $later
+@@ -146,6 +148,7 @@ Require ($navigation.Contains('if(global.localOperationSoundsWide){global.localO
+ Require ($navigation.Contains('if(global.localKillFeed){global.localKillFeed.dispose();global.localKillFeed=null;}')) 'The leave handler does not remove the kill-feed adapter.'
+ Require ($navigation.Contains('if(global.localActorMachines){global.localActorMachines.dispose();global.localActorMachines=null;}')) 'The leave handler does not remove the actor-state-machines adapter.'
+ Require ($navigation.Contains('if(global.localEnemyPresentation){global.localEnemyPresentation.dispose();global.localEnemyPresentation=null;}')) 'The leave handler does not remove the enemy-presentation adapter.'
++Require ($navigation.Contains('if(global.localExplosionNoticeOnly){global.localExplosionNoticeOnly.dispose();global.localExplosionNoticeOnly=null;}')) 'The leave handler does not remove the explosion-notice adapter.'
+ # v61 to v64 keep the list v60 passed with; v65 has four steps more, the all-operation-sounds step
+ # directly after the viewer-sounds step, the kill-feed step directly after the damage feedback step,
+ # the enemy-presentation step directly after the kill-feed step, and the actor-state-machines step
+@@ -180,8 +183,17 @@ Require ($enemyAt -lt [array]::IndexOf($targets65, 'mod/restore-local-navigation
+ # able to stop the setup (tools/test-enemy-presentation.cjs shows the field first in every reply, also on a refusal).
+ Require ($sixtyFive[$enemyAt] -ceq ("S`t0`t$enemy`t" + '"ran":true')) "v65: unexpected enemy-presentation step: $($sixtyFive[$enemyAt])"
+ Require (@($targets65 | Where-Object { $_ -eq $enemy }).Count -eq 1) 'v65: the enemy-presentation step must be in the list once.'
+-Require ((@($sixtyFive | Where-Object { ($_ -split "`t")[2] -notin @($allOperationSounds, $killFeed, $actorMachines, $enemy) }) -join "`n") -ceq ($sixty -join "`n")) 'v65: the list differs from v60''s in more than the four steps.'
+-Require ($sixtyFive.Count -eq $sixty.Count + 4) "v65: unexpected number of steps: $($sixtyFive.Count)"
++Require (@($sixty | Where-Object { ($_ -split "`t")[2] -eq $notice }).Count -eq 0) 'v60 passed without the explosion-notice step and must not get it.'
++$noticeAt = [array]::IndexOf($targets65, $notice)
++Require ($noticeAt -gt 0 -and $targets65[$noticeAt - 1] -eq $explosions) 'v65: the explosion-notice step must come directly after the explosion-actor step.'
++Require ($sixtyFive[$noticeAt] -ceq ("S`t0`t$notice`t" + '"ran":true')) "v65: unexpected explosion-notice step: $($sixtyFive[$noticeAt])"
++Require (@($targets65 | Where-Object { $_ -eq $notice }).Count -eq 1) 'v65: the explosion-notice step must be in the list once.'
++$noticeStep = Get-Content -LiteralPath (Join-Path $root $notice) -Raw
++$noticeCandidate = Get-Content -LiteralPath (Join-Path $root 'mod/candidate/explosion-notice-only.js') -Raw
++Require ($noticeStep.Substring($noticeStep.IndexOf('(function(){')) -ceq $noticeCandidate.Substring($noticeCandidate.IndexOf('(function(){'))) 'The explosion-notice step is not the candidate''s code.'
++Require ($noticeStep.Contains("const word=String(global.scriptStageWord||'install');") -and $noticeStep.Contains("try{return JSON.stringify(Object.assign({ran:true},v));}")) 'The explosion-notice step does not install by default or its replies do not begin with the setup''s success text.'
++Require ((@($sixtyFive | Where-Object { ($_ -split "`t")[2] -notin @($allOperationSounds, $killFeed, $actorMachines, $enemy, $notice) }) -join "`n") -ceq ($sixty -join "`n")) 'v65: the list differs from v60''s in more than the five steps.'
++Require ($sixtyFive.Count -eq $sixty.Count + 5) "v65: unexpected number of steps: $($sixtyFive.Count)"
+ # The step's file is the candidate's code from the first code line on (tools/test-enemy-presentation.cjs checks it
+ # too), and with no word it installs the arrangement run enemy3 proved (Role 1 from a dummy's first hit), and every
+ # reply begins with the setup's success text.
+diff --git a/mod/restore-local-explosion-notice-only.js b/mod/restore-local-explosion-notice-only.js
+new file mode 100644
+index 0000000..b9081d3
+--- /dev/null
++++ b/mod/restore-local-explosion-notice-only.js
+@@ -0,0 +1,94 @@
++// A STEP of the range setup from v65 (step 37), taken out by the leave handler. The code is
++// mod/candidate/explosion-notice-only.js from the first code line on (tools/test-explosion-notice-only.cjs).
++//
++// STAND-IN for one notice the dedicated server gave every client when an ability projectile exploded (decided by the
++// lead, 2026-11-30; measured gap in run grenade1, tools/pending/allnight/grenade/note.md section 8): the client
++// explosion notice. The projectile's own Client_OnExploded (shipping-bundle.js 67786-67791, splinter child
++// 68490-68493) is called once per explosion, on the next tick. The game's routine decides what it spawns
++// (ExplosionSystem) and what it hides. Game's own: the explosion delegate and the routine. Stand-in: the call (the
++// server's message). No cue is requested or delivered (the cue is note section 14). Proven inside the two-notice step
++// in runs grenade2 and grenade3 (note sections 11 and 13).
++// Stand-down, per class: when the game is seen calling Client_OnExploded itself on a projectile of that class.
++// Words (global.scriptStageWord): install (default), report, remove. Every reply begins with "ran":true, so a failure
++// never stops the range setup; the reason is in the reply.
++(function(){
++ if(typeof GWorld==='undefined')return 'Aux';
++ const say=v=>{try{return JSON.stringify(Object.assign({ran:true},v));}catch(e){return '{"ran":true,"error":"reply"}';}};
++ const word=String(global.scriptStageWord||'install');
++ try{
++  const current=global.localExplosionNoticeOnly;
++  if(word==='report')return say(current&&current.report?{installed:true,report:current.report()}:{installed:false,why:'not installed'});
++  if(word==='remove'){if(current&&current.dispose)current.dispose();global.localExplosionNoticeOnly=null;return say({removed:!!current});}
++  if(word!=='install')return say({installed:false,why:'unknown word'});
++  const pc=LocalRangeController;
++  if(LibJavascript.GetNetMode(GWorld)!==0||!String(pc).includes('ShootingRangeController')||global.Merged)return say({installed:false,why:'original standalone range required'});
++  if(typeof AAbilityProjectile==='undefined'||typeof JS_BaseProjectile==='undefined')return say({installed:false,why:'original classes unavailable'});
++  if(typeof JS_BaseProjectile.prototype.Client_OnExploded!=='function')return say({installed:false,why:'original routine unavailable'});
++  if(global.localExplosionNotices)return say({installed:false,why:'the two-notice candidate is installed'});
++  if(current&&current.dispose)current.dispose();
++  global.localExplosionNoticeOnly=build(pc);
++  return say({installed:true});
++ }catch(e){return say({installed:false,why:String(e).slice(0,160)});}
++
++ function build(pc){
++  const state={active:true,classes:{},errors:[],seen:0};
++  const counts=cls=>state.classes[cls]||(state.classes[cls]={called:0,already:0,'stood-down':false,errors:0});
++  const fail=(cls,e)=>{try{if(cls){counts(cls).errors++;}if(state.errors.length<20)state.errors.push(String(e).slice(0,160));}catch(x){}};
++  const short=o=>{try{const m=/^\[([A-Za-z0-9_]+?)(_\d+)? -/.exec(String(o));return m?m[1]:'?';}catch(e){return '?';}};
++  const bindings=new Map(),calledByGame=new WeakSet();
++  let inOurs=false;
++  const wrapped=[];
++  const wrap=(holder,key,onCall)=>{
++   const original=holder[key],own=Object.prototype.hasOwnProperty.call(holder,key);
++   const descriptor=own?Object.getOwnPropertyDescriptor(holder,key):null;
++   const rec={holder,key,original,own,descriptor,on:true};
++   rec.wrapper=function(){if(rec.on&&!inOurs){try{onCall(this,arguments);}catch(e){}}return original.apply(this,arguments);};
++   Object.defineProperty(holder,key,{value:rec.wrapper,writable:true,configurable:true,enumerable:descriptor?descriptor.enumerable:false});
++   wrapped.push(rec);
++  };
++  // The game calling the routine itself.
++  wrap(JS_BaseProjectile.prototype,'Client_OnExploded',self=>{
++   if(!bindings.has(self))return;
++   calledByGame.add(self);const c=counts(short(self));c.already++;c['stood-down']=true;
++  });
++  // The client explosion notice, once per explosion.
++  const notice=(p,cls)=>{
++   const c=counts(cls);
++   try{
++    if(!c['stood-down']&&!calledByGame.has(p)&&!UJavascriptLibrary.IsPendingKill(p)){
++     inOurs=true;try{p.Client_OnExploded();c.called++;}finally{inOurs=false;}
++    }
++   }catch(e){fail(cls,e);}
++  };
++  const bind=p=>{
++   if(bindings.has(p))return;
++   const cls=short(p);let done=false;
++   // Nothing is read from the hit: the game's routine takes what it needs from the projectile.
++   const exploded=()=>{try{
++    if(done||!state.active)return;done=true;
++    setTimeout(()=>{try{if(state.active)notice(p,cls);}catch(e){fail(cls,e);}},0);
++   }catch(e){fail(cls,e);}};
++   const destroyed=()=>{try{bindings.delete(p);}catch(e){}};
++   try{p.OnProjectileExploded.Add(exploded);p.OnDestroyed.Add(destroyed);bindings.set(p,{exploded,destroyed});state.seen++;}catch(e){fail(cls,e);}
++  };
++  const timer=setInterval(()=>{try{
++   if(!state.active||LibGameplay.GetPlayerController(GWorld,0)!==pc)return;
++   for(const p of Array.from(LibGameplay.GetAllActorsOfClass(GWorld,AAbilityProjectile).OutActors)){
++    if(bindings.has(p))continue;
++    let exploded=true;try{exploded=!!p.bExploded;}catch(e){}
++    if(!exploded)bind(p);
++   }
++  }catch(e){fail(null,e);}},50);
++  state.report=()=>({active:state.active,seen:state.seen,listening:bindings.size,classes:JSON.parse(JSON.stringify(state.classes)),errors:state.errors.slice()});
++  state.dispose=()=>{
++   state.active=false;try{clearInterval(timer);}catch(e){}
++   for(const [p,b] of bindings){try{if(!UJavascriptLibrary.IsPendingKill(p)){p.OnProjectileExploded.Remove(b.exploded);p.OnDestroyed.Remove(b.destroyed);}}catch(e){}}
++   bindings.clear();
++   for(const r of wrapped.reverse()){
++    r.on=false;
++    try{if(r.holder[r.key]===r.wrapper){if(r.own)Object.defineProperty(r.holder,r.key,r.descriptor);else delete r.holder[r.key];}}catch(e){}
++   }
++  };
++  return state;
++ }
++})();

@@ -6,6 +6,7 @@
 // weapon, the comparison with the slowest interval, the stop when a key is held or
 // the base cannot be restored, the paging of the rows, and that stop and dispose
 // leave nothing held and no timer running.
+// The stand-in's test axis presses the key bound to it, as the engine's does (see the fixture).
 // It cannot say how the game's equip really behaves, whether the engine functions
 // it reads exist in this build, or whether one script timer tick is one frame.
 // Run: node --test tools/test-item-switch.cjs
@@ -16,7 +17,12 @@ const FRAME=4;
 
 function fixture(options={}){
  let clock=5000000,nextId=1;
- const timers=new Map(),inputs=[],held=new Set(),axes=[],notches=[],axisNow={};
+ const timers=new Map(),inputs=[],held=new Set(),axes=[],notches=[],axisNow={},overlaps=[];
+ // The engine's test axis call presses the key bound to the axis (MEASURED: mod/probe/feel-probe-start.js 52-54,
+ // every movement probe stopped itself 17 ms after its first input; run switch2, November 30: the move family
+ // stopped at its first case, 'player-input-detected (movement key)'). The stand-in: MoveForward above 0 holds W,
+ // below 0 holds S, and the key reads down for options.axisKeyLag ms after the axis is set back to 0.
+ const axisKey={W:-1e9,S:-1e9};let axisKeyNow=null;
  const begun=clock;
  let serial=100;
  class Item{
@@ -77,21 +83,26 @@ function fixture(options={}){
  };
  const input=(controller,action,event)=>{
   inputs.push({at:clock-begun,action,event});
+  if(event===0&&held.has(action))overlaps.push({at:clock-begun,action});
   if(event===0){held.add(action);press(action);}else{held.delete(action);if(action==='AltFire'&&!options.toggleAim)sim.ads=0;}
  };
- let keyDown=null;
+ let keyDown=null,keyUp=null;
+ // The stand-in body walks 0.5 cm a millisecond along X while MoveForward is pushed.
+ const loc={x:0,t:clock};const walk=()=>{loc.x+=0.5*(axisNow.MoveForward||0)*(clock-loc.t);loc.t=clock;};
  const pawn={toString:()=>'[BP_Spectre_Pawn_FT_C_2147479001 - <<ASpectrePlayerPawn>>]',
   AvatarState:{GetAllInventoryItems:()=>({OutItems:all})},
   GetPrimaryEquippedItem:()=>sim.hand,GetItemPendingEquip:()=>sim.pending,get LastItemEquipped(){return P;},
   GetItemEquipInputName:i=>options.noNames?'':i.input,
   GetControlRotation:()=>({Pitch:0,Yaw:options.turnAt&&clock-begun>options.turnAt?30:10}),
   GetADSFrac:()=>sim.ads,IsFirstPerson:()=>true,
+  K2_GetActorLocation:()=>{walk();return {X:loc.x,Y:0,Z:0};},
   Mesh1P:{IsVisible:()=>true,GetAnimInstance:()=>({GetCurrentActiveMontage:()=>null})}};
  const sponsors=[{n:'Sponsor_Lookout'},{n:'Sponsor_AreaControl'}];
  const ps={PlayerSponsor:sponsors[0]};
  const asks=[];
  const pc={toString:()=>options.controllerName||'[BP_SpectreShootingRangeController_C_1]',K2_GetPawn:()=>pawn,PlayerState:ps,
-  IsInputKeyDown:k=>keyDown!==null&&clock-begun>=keyDown&&k.KeyName==='W',
+  IsInputKeyDown:k=>(keyDown!==null&&clock-begun>=keyDown&&(keyUp===null||clock-begun<keyUp)&&k.KeyName==='W')||
+   (!options.axisPressesNoKey&&(axisKeyNow===k.KeyName||clock<=axisKey[k.KeyName]+(options.axisKeyLag||0))),
   IsItemEquippingAllowed:()=>true,
   ServerSetPlayerManufacture:s=>{asks.push(s.n);ps.PlayerSponsor=s;}};
  class FKey{}
@@ -108,7 +119,8 @@ function fixture(options={}){
   ASpectreMeleeEquippable:function ASpectreMeleeEquippable(){},
   ObjectIsA:(o,c)=>c&&c.name==='ASpectreMeleeEquippable'&&o instanceof Item&&o.melee,
   UMeshComponent:function UMeshComponent(){},
-  UMTInputBlueprintFunctionLibrary:{'^AAgNh6FqdtXuHkP3IqNE87lBE':input,'^AAcN8ZpFIEUU5jP4ytMSocxbD':(c,name,value)=>{axes.push({at:clock-begun,name,value});axisNow[name]=value;}}};
+  UMTInputBlueprintFunctionLibrary:{'^AAgNh6FqdtXuHkP3IqNE87lBE':input,'^AAcN8ZpFIEUU5jP4ytMSocxbD':(c,name,value)=>{axes.push({at:clock-begun,name,value});walk();axisNow[name]=value;
+   if(name==='MoveForward'){if(axisKeyNow)axisKey[axisKeyNow]=clock;axisKeyNow=value>0?'W':value<0?'S':null;}}}};
  if(options.merged)context.Merged={};
  context.global=context;vm.createContext(context);
  const send=word=>{context.scriptStageWord=word;const text=vm.runInContext(source,context);return text==='Aux'?text:JSON.parse(text);};
@@ -125,7 +137,7 @@ function fixture(options={}){
   clock=end;advance();
  };
  const runToEnd=(cap=900000)=>{for(let t=0;t<cap;t+=5000){elapse(5000);if(!context.itemSwitch||!context.itemSwitch.running)return t+5000;}return cap;};
- return {send,elapse,runToEnd,inputs,held,axes,notches,axisNow,timers,context,sim,asks,items:{P,S,M,Q,E,C,Dk},setKeyDown:ms=>{keyDown=ms;}};
+ return {send,elapse,runToEnd,inputs,held,axes,notches,axisNow,overlaps,timers,context,sim,asks,items:{P,S,M,Q,E,C,Dk},setKeyDown:(ms,up)=>{keyDown=ms;keyUp=up===undefined?null:up;},now:()=>clock-begun};
 }
 
 const full=f=>{const out=[];for(let n=1;;n++){const p=f.send('cases-'+n);out.push(...p.cases);assert.ok(JSON.stringify(p).length<49000,'case page '+n);if(n>=p.pages)break;}return out;};
@@ -260,7 +272,9 @@ test('a held movement key or a turned view stops the run and releases what it pr
  const f=fixture();f.send('setup');f.send('run');f.setKeyDown(9000);f.runToEnd();
  const c=f.send('collect');c.brief=c.cases;c.cases=full(f);assert.equal(c.state.why,'player-input-detected (movement key)');
  assert.equal(f.held.size,0);assert.equal(f.timers.size,0);
- const g=fixture({turnAt:20000});g.send('setup');g.send('run');g.runToEnd();
+ // The turn comes in the warm-up, where no shot is fired: a turn within 1.2 s of a shot is taken for recoil by
+ // design, and at 20000 ms the stand-in run's shots move by a few ms with every change of the input schedule.
+ const g=fixture({turnAt:1000});g.send('setup');g.send('run');g.runToEnd();
  assert.equal(g.send('state').state.why,'player-input-detected (view turned)');
  assert.equal(g.held.size,0);
  const h=fixture();h.setKeyDown(0);h.send('setup');assert.equal(h.send('run').run.refused,'a movement key is held');
@@ -345,4 +359,79 @@ test('run2: stopped while moving, the axis is set back to 0',()=>{
  for(let i=0;i<40000&&!(f.axisNow.MoveForward);i++)f.elapse(4);
  assert.ok(f.axisNow.MoveForward,'the move condition pushed the axis');
  f.send('stop');assert.equal(f.axisNow.MoveForward,0);assert.equal(f.held.size,0);
+});
+
+// Run switch2 (November 30, logs/hands-off-switch2.txt 31): 102 of 120 cases, then 'player-input-detected (movement
+// key)' at the first moving case, because the engine's test axis call presses the bound key and the guard took the
+// probe's own MoveForward for a player's. With the stand-in's axis holding W or S (and the key reading down 12 ms
+// after the axis is back at 0) the conditions must now finish.
+test("switch2 fault: the probe's own movement through the test axis is not taken for a player's key",()=>{
+ const f=fixture({axisKeyLag:12});f.send('setup');
+ assert.equal(f.send('run2-cond').run.cases,18);
+ f.runToEnd();
+ const c=f.send('collect');c.brief=c.cases;c.cases=full(f);
+ assert.equal(c.state.why,'finished',JSON.stringify(c.state));
+ assert.equal(c.cases.length,18);
+ const moving=c.cases.filter(k=>/^move-/.test(k.pattern));
+ assert.equal(moving.length,6);
+ for(const k of moving){
+  assert.deepEqual(k.sent.filter(s=>s[1]==='axis').map(s=>s[2]),[k.direction,0],k.pattern+' '+k.iv);
+  assert.equal(k.settled['hand-ok'],1);assert.deepEqual(k.differs,[],k.pattern+' '+k.iv);assert.equal(k.restore.ok,1);
+  assert.ok(k['moved-cm']>=250,k.pattern+' '+k.iv+' moved '+k['moved-cm']);
+ }
+ for(const k of c.cases.filter(k=>!/^move-/.test(k.pattern)))assert.equal(k['moved-cm'],0,k.pattern);
+ assert.ok(new Set(moving.map(k=>k.direction)).size===2,'both directions');
+ assert.ok(Object.values(f.axisNow).every(v=>v===0));assert.equal(f.held.size,0);assert.equal(f.timers.size,0);
+});
+
+test("a player's movement key still down after the probe's own movement stops the run",()=>{
+ const f=fixture();f.send('setup');f.send('run2-cond');
+ for(let i=0;i<40000&&!f.axisNow.MoveForward;i++)f.elapse(4);
+ assert.ok(f.axisNow.MoveForward,'the move condition pushed the axis');
+ const pushed=f.now();f.setKeyDown(pushed+20);
+ for(let i=0;i<40000&&f.axisNow.MoveForward;i++)f.elapse(4);
+ const released=f.now();
+ assert.ok(f.context.itemSwitch.running,'not stopped while its own axis is pushed');
+ f.runToEnd();
+ const st=f.send('state').state;
+ assert.equal(st.why,'player-input-detected (movement key)');
+ const ended=st.events.find(e=>/run ended/.test(e[1]));
+ assert.ok(ended,'stop noted');
+ assert.ok(Object.values(f.axisNow).every(v=>v===0));assert.equal(f.held.size,0);assert.equal(f.timers.size,0);
+ // stopped within the grace (250 ms) and a few ticks after the axis came back to 0
+ assert.ok(f.axes[f.axes.length-1].at-released<=270,'stopped '+(f.axes[f.axes.length-1].at-released)+' ms after the release');
+});
+
+test('one switch press per tick: no action is pressed while it is still held; kit-alt at one frame ends on E1',()=>{
+ const f=fixture();f.send('setup');f.send('run2-kit');f.runToEnd();
+ const c=f.send('collect');c.brief=c.cases;c.cases=full(f);
+ assert.equal(c.state.why,'finished');
+ assert.deepEqual(f.overlaps,[],JSON.stringify(f.overlaps.slice(0,4)));
+ const k=c.cases.find(x=>x.pattern==='kit-alt'&&x.iv===1);
+ const downs=k.sent.filter(s=>s[2]===0);
+ assert.equal(downs.length,4);
+ downs.slice(1).forEach((d,i)=>assert.equal(d[0]-downs[i][0],FRAME,'press '+(i+1)+' one tick after the one before: '+JSON.stringify(k.sent)));
+ // every press is released before the same action is pressed again
+ const firstUp=k.sent.find(s=>s[1]===downs[0][1]&&s[2]===1);assert.ok(firstUp[0]<downs[3][0],JSON.stringify(k.sent));
+ assert.equal(k.settled['hand-ok'],1);assert.deepEqual(k.differs,[]);
+ for(const x of c.cases)assert.deepEqual(x.differs,[],x.pattern+' '+x.iv);
+});
+
+test("run3: the conditions, kit-alt and the knife's wheel cases; finished with the axis pressing its key",()=>{
+ const f=fixture({axisKeyLag:12});f.send('setup');
+ const r=f.send('run3').run;
+ assert.equal(r.cases,18+6+12);assert.equal(r.family,'run3');
+ assert.ok(r['estimate-s']>80&&r['estimate-s']<200,'estimate '+r['estimate-s']);
+ const took=f.runToEnd();
+ const c=f.send('collect');c.brief=c.cases;c.cases=full(f);
+ assert.equal(c.state.why,'finished',JSON.stringify(c.state));
+ assert.equal(c.cases.length,36);assert.ok(took<200000,'run3 length '+took);
+ assert.deepEqual(Array.from(new Set(c.cases.map(k=>k.pattern))),['move-ab','move-mash','firehold-ab','firehold-mash','reload-ab','reload-mash','kit-alt','wheel-2-m','wheel-5-m']);
+ for(const k of c.cases){assert.deepEqual(k.breaks,[],k.pattern+' '+k.iv);assert.deepEqual(k.differs,[],k.pattern+' '+k.iv);assert.equal(k.restore.ok,1);}
+ assert.ok(c.state.rows<12000,'rows '+c.state.rows+' stay under the cap');
+ // the knife's cases say how long the knife was held before their first input (switch2's ability-active reading)
+ for(const k of c.cases.filter(k=>/^wheel-/.test(k.pattern)))assert.ok(k['start-held-ms']>=300&&k['start-held-ms']<1000,k.pattern+' '+k['start-held-ms']);
+ assert.equal(f.send('rows-17').rows.length,0,'16 row pages are enough');
+ assert.deepEqual(f.overlaps,[]);assert.equal(f.held.size,0);assert.equal(f.timers.size,0);
+ console.log('# run3 stand-in: estimate '+r['estimate-s']+' s, took '+Math.round(took/1000)+' s or less, rows '+c.state.rows+', row pages '+f.send('rows-1').pages+', case pages '+f.send('cases-1').pages);
 });

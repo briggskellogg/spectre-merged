@@ -204,3 +204,154 @@ What it could trip over:
 - Moving 2 s or more (mash at 400) may reach a wall; the direction alternates to keep the body near where it started.
 - NextWeapon is sent as a literal name, like Fire and AltFire. Unlike those, it has never been measured through this entry; term 6 shows whether it worked.
 - The rows cap of 12,000 again keeps only the first cases' rows.
+
+## 8. Run `switch2` read (23:48 to 23:57, November 30; v65, 36 steps, nothing applied)
+
+Read December 2, offline. Sources: `logs/hands-off-switch2.txt`, and `logs/feel-switch2-script-{4,5,6,7}-*.json` (setup, run2, state, collect). Also `-8/-9/-10` (case pages 1 to 3, all 102 cases) and `-14` to `-21` (row pages 1 to 8 of 16).
+
+### Usable or not, by the letter of section 7
+
+**Not usable as a whole run: term 4 fails.** The wheel and kit families are readable on their own, because every other term holds for them.
+
+| term | result | source (MEASURED unless marked) |
+|---|---|---|
+| 1. 36 setup steps | holds | transcript line 11 |
+| 2. setup names P S M A D E1 E2 E3 | holds: `missing` [], all eight roles | script-4 setup |
+| 3. every warm-up step reached, E3 included | holds: 8 of 8 `reached` 1. Settle times: M 354, S 1355, A 367, P 1554, D 363, E3 354 ms | script-7 `warm` |
+| 4. "finished", 120 cases, none skipped | **fails.** `why` "player-input-detected (movement key)" at 273.4 s; 102 done, 17 left, case 102 (move-ab 400) stopped in its inputs | transcript 31, script-6 |
+| 5. every 400 ms case settled, restore ok, a round where tested | holds for all 17 controls reached (n 0, 6, ... 96). Shot tested only in kit-e-1 and kit-e-n (rifle, rounds 1) | case pages |
+| 6. the wheel acts | holds. `wheel-2-p` at 400 ends on hand 2, the knife (slot 4), not P | case 0 |
+| 7. closed by the runner, settings restored, no crash | holds. Closed by the runner (line 90). "changed by this run and restored: GameUserSettings.ini, Engine.ini" (line 99). The newest folder in `%LOCALAPPDATA%\Spectre\Saved\Crashes` is from 2026-11-29 01:31 (listing) | as named |
+
+The stop is the probe's own fault (READ `mod/probe/item-switch.js` before the fix, lines 166-167 and 340). Its key guard reads W A S D SpaceBar LeftControl LeftShift with `pc.IsInputKeyDown`. Then the move condition pushed MoveForward through the engine's test axis call. That call presses the key bound to the axis: READ `mod/probe/feel-probe-start.js` 52-54, which MEASURED it, "every movement probe stopped itself 17 ms after its first input". So the guard stopped the run on the probe's own key. INFERRED from that note and from the stop at the first moving case. The stand-in reproduces it exactly: 102 done, 17 left, case 102 move-ab 400 in its inputs (`tools/test-item-switch.cjs`, run against the probe before the fix).
+
+Also in the logs:
+- The rows cap of 12,000 was reached at case 39 (`rows` 0 from case 40). The 8 row stages fetched 8 of 16 pages, so rows exist for cases 0 to 20 only (6,035 rows).
+- Page 5 holds two entries that are the number 150929408 instead of a row (case 10). Cause unknown; it does not touch the reading.
+
+### Break or no break, by the numbers
+
+**No break in 102 cases.** I compared every case with its own 400 ms control. The fields: hand, hand-ok, slot, weapon state, pending, meshes, hidden, attached, socket, others-shown, visible-items, blocked, ability-active, first person, sight, shot fired, restore ok and tries. Two kinds of difference exist, and the probe explains both (MEASURED, case pages; my own comparison agrees with `collect`).
+
+- Every case `settle-why` "settled".
+- Every restore ok, 1 try (0 in kit-e-1 and kit-e-n, which end with P already in hand).
+- `held` 0 at the end.
+- In every case: `others-shown` [], `hand-meshes` 1, `hand-hidden` 0, `hand-attached` 1 on the same socket as its control, `blocked` 0, first person 1.
+- In the 6,035 rows of cases 0 to 20: no empty hand, `hand-meshes` 1. `visible-items` is exactly the held item's bit in every row, so no item was shown twice and none was missing. `blocked` 0, first person 1.
+
+The two differences:
+1. **`ability-active` only, 35 wheel cases** (13-17, 20-23, 31-35, 37-41, 44-47, 49-53, 56-59, 64, 65, 71). The hand is the knife in both case and control; only bit 4 differs (the knife's `GetPrimaryAbilityInstance().bIsActive`).
+   - In the three rowed cases where it turns on (12, 18, 19), it turns on 704, 721 and 704 ms after the knife entered the hand, with no input at that moment (MEASURED, rows).
+   - In every other rowed case the restore press came less than 704 ms after the knife arrived, and the bit stayed 0. Example: case 6, 676 ms.
+   - So the bit only says whether the probe's settle point fell before or after about 0.7 s of holding the knife. A faster pattern settles sooner.
+   - The same rule predicts all 72 wheel results. Start M: about 300 ms of pre-settle plus the last notch plus about 300 ms of settle. Start S: the knife arrives about 50 ms after the first notch. INFERRED, because the pre-settle time of the M cases was not recorded and those cases have no rows.
+   - Not a break: like the state-3 settle flaw of switch1, it is the probe's timing.
+2. **Case 101, `kit-alt` at one frame: ends on E3 (flash, hand 5), expected E1.** `breaks` wrong-item; `differs` hand-ok, hand, visible-items, ability-active.
+   - Its `sent`: A down 0, then E2, E3 and A down **all at 4 ms in one tick**, A up 8, ups at 12.
+   - The second E press went out while the first E was still held (hold 8 ms). On one key no player can do that, and the game was never given a second E press. The probe explains it: only notches were limited to one per tick.
+   - Cases 96 to 100 at 400 to 16 ms all end on E1, like the control.
+
+`last` (LastItemEquipped) changes with the interval and is outside the signature. Example: wheel-2-p at 400 has last 1, at 30 ms last 0. That is because S never reached the hand at the fast gaps; see below.
+
+### The wheel (NextWeapon, sent by a test for the first time)
+
+- **wheel-2-p at 400 moves off the rifle**: P to S, then S to M (case 0 rows):
+  - notch at 0 ms, pending S at 9 ms, S in hand 50 ms;
+  - notch at 400 ms, pending M at 408 ms, knife in hand 450 ms.
+- **All 72 wheel cases end on the knife (hand 2), and so do their controls.** That covers starts P, S and M, 2, 3, 5 and 8 notches, and gaps from 400 ms down to one frame.
+  - With the knife in hand a notch does nothing: no pending item and no change. Cases 6, 12 and 18 have notches at 804, 800, 1201, 1601 ms and later.
+  - So in this setup NextWeapon steps P, S, M and stops at the knife: no wrap, and the equipment is not on the wheel.
+  - Whether the original wraps from the knife is not readable offline: NextWeapon has no script handler, and `GetNextItemForCycleMainWeapon`, bundle 92550, serves the gamepad's cycle. Since the control does the same, it is not a break by this run's rule.
+- **A burst of notches inside a few frames ends where the same number of slow notches ends: on M.** Each notch is taken even at one frame. Case 5, notches at 0 and 4 ms: pending S at 8 ms, pending M at 12 ms, knife in hand at 54 ms. A second notch that comes while S is still pending (gaps up to 33 ms: cases 3-5, 9-11, 15-17) moves the pending item straight to M, and S never reaches the hand. At 50 ms and slower, S is in hand first, for 45 ms (cases 2, 14) up to 400 ms (case 0).
+- Because the wheel saturates at the knife, a dropped third or later notch would not show. That only 2 notches from P were all counted is MEASURED; that 5 or 8 were all counted is not.
+- From the splinter grenade in hand, one notch goes to the rifle at every gap (kit-e-n, hand 0, a round fired each).
+
+### The three equipment actions in quick alternation (kit Soldier: E1 splinter, E2 stim, E3 flash)
+
+| pattern | ends on, at all six gaps | notes |
+|---|---|---|
+| kit-e-c | E3 | ability-active 32 (the flash's) in all six |
+| kit-n-e | E1 | ability-active 8 (the splinter's) in all six |
+| kit-e-1 | the rifle | one round each, state 4 |
+| kit-alt (E X C E) | E1 at 400, 100, 50, 30 and 16 ms | the one-frame case is the probe fault above |
+
+None was thrown. The stim's charges did not change any end item (MEASURED; charges are not recorded).
+
+### Not covered by switch2
+
+Not reached:
+- moving, Fire held and reload (18 cases);
+- rows for cases 21 to 101;
+- the timing of the knife's ability in the M-start cases.
+
+Never in any run:
+- the keyboard itself;
+- Left Alt sprint;
+- the other body;
+- right after a purchase or a throw;
+- other kits;
+- pictures.
+
+## 9. Run `switch3` (prepared December 2; nothing run)
+
+### Probe changes (`mod/probe/item-switch.js`; `node --test tools/test-item-switch.cjs`: 20 pass)
+
+- **The guard fault (switch2's stop):**
+  - While the probe's own MoveForward axis is pushed, the key guard is off; the view guard stays.
+  - Once the probe sets the axis back to 0, the key guard returns as soon as no movement key is down.
+  - A key still down 250 ms (`AXIS_GRACE`) after that is taken as a player's, and the run stops.
+- **One switch input per tick** (a notch or a switch press), as a player's:
+  - releases that are due go out first;
+  - a press sent late keeps its full hold;
+  - a press of an action that is still held sends that release first and waits for the next tick.
+  - This was switch2's case-101 fault. Intervals of 16 ms and slower are not changed.
+- **New records:**
+  - `moved-cm` per case: horizontal distance from the first input to the end of the inputs (`K2_GetActorLocation`, as in `mod/probe/ability-check.js` 254);
+  - `start-held-ms`: how long the start item was held at the first input (for the knife's ability timing).
+- **New word `run3`:** the conditions, 18 cases, `move`, `firehold` and `reload` × `ab`, `mash` × 400, 50 and 16 ms. Then `kit-alt` at 400, 100, 50, 30, 16 and 1 (6), and `wheel-2-m` and `wheel-5-m` at the same six gaps (12). 36 cases in all.
+- **Fixture:** the stand-in's test axis now holds W (forward) or S (back) as the engine's does, and its body walks while the axis is pushed.
+- **New tests:**
+  - the probe's own movement is not taken for a player's key, and every moving case moves;
+  - a player's key still down after the probe's movement stops the run within the grace;
+  - no action is pressed while still held, and the one-frame kit-alt presses go out one tick apart and end on E1;
+  - `run3` finishes 36 cases with the axis pressing its key, under the rows cap.
+- **Against the probe as it was before:**
+  - five tests fail: the run2 test stops exactly as switch2 did, the two guard tests fail, the overlap test fails, and `run3` is unknown;
+  - fifteen pass.
+- The view-turn test now turns the view in the warm-up. At 20 000 ms the stand-in's turn fell inside the 1.2 s recoil allowance after a shot, once the schedule moved by a few ms.
+- Stand-in run: estimate 132 s, run at most 95 s, 6,175 rows. switch2 ran about 1.3 times slower than the stand-in (273 s for 102 cases, against 250 s for 120), so expect about 125 to 175 s.
+
+### Command
+
+The tag is unused: `logs/hands-off-switch3.txt` does not exist (checked December 2). Cap 240, silent, no pictures.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag switch3 -Stages script:mod/probe/frame-cap.js:cap-240:2,script:mod/probe/item-switch.js:kit-soldier:8,script:mod/probe/first-aim.js:give-ar-heavy:3,script:mod/probe/item-switch.js:setup,script:mod/probe/item-switch.js:run3:240,script:mod/probe/item-switch.js:state:30,script:mod/probe/item-switch.js:collect,script:mod/probe/item-switch.js:cases-1,script:mod/probe/item-switch.js:cases-2,script:mod/probe/item-switch.js:cases-3,script:mod/probe/item-switch.js:rows-1,script:mod/probe/item-switch.js:rows-2,script:mod/probe/item-switch.js:rows-3,script:mod/probe/item-switch.js:rows-4,script:mod/probe/item-switch.js:rows-5,script:mod/probe/item-switch.js:rows-6,script:mod/probe/item-switch.js:rows-7,script:mod/probe/item-switch.js:rows-8,script:mod/probe/item-switch.js:rows-9,script:mod/probe/item-switch.js:rows-10,script:mod/probe/item-switch.js:rows-11,script:mod/probe/item-switch.js:rows-12,script:mod/probe/item-switch.js:rows-13,script:mod/probe/item-switch.js:rows-14,script:mod/probe/item-switch.js:rows-15,script:mod/probe/item-switch.js:rows-16,leave
+
+Expected: about 5 minutes of stages, and the session about 7 to 8 minutes. 36 cases × 300 rows is at most 10,800 rows, under the 12,000 cap, so 16 row pages cover them all; empty pages answer `rows: []`.
+
+### Usable when all of the following hold
+
+1. 36 setup steps.
+2. `setup` `missing` [] and roles P, S, M, A, D, E1, E2, E3.
+3. The 8 warm-up steps all `reached` 1.
+4. `state.why` "finished", 36 cases in `collect`, none skipped.
+5. Every 400 ms case `settle-why` "settled", `restore.ok` 1, and `shot.rounds` >= 1 where tested.
+6. The conditions acted:
+   - every `move-*` case has `sent` axis [dir, 0] and `moved-cm` >= 100. That is a wide floor; the speed was not read.
+   - every `firehold-*` case has `clips-after-inputs.P` below `clips-before.P`.
+   - every `reload-*` case has a row with hand 0 (P) and `wstate` 6 before its first S press (`sent`).
+7. `kit-alt` at 1: four presses, each one tick after the one before. No action is pressed again before its release.
+8. Closed by the runner, saved settings restored, no crash folder newer than the run.
+
+**Break, for this run:** a case whose `differs` or `breaks` is not empty while its 400 ms control holds. These are not breaks:
+- weapon state 6 against 4 (the game's reload);
+- a knife `ability-active` difference, when the case's rows plus `start-held-ms` show the bit came on at about 0.7 s of holding the knife (section 8).
+
+A `firehold` or `reload` difference in `wstate` or `shot` is read against the rows before it is called anything.
+
+## Unknown, after switch2
+
+- What the owner did: which items, how fast, by key or wheel, and while doing what (moving, Left Alt sprint, firing, reloading, after a swap or a purchase, on which body). Also what "break" looked like: an empty hand, a gun that won't fire, a wrong or stuck animation. No run has reproduced it: 56 + 102 cases, no break.
+- Whether the original's wheel wraps from the knife back to the rifle (native; not readable offline).
+- Whether the engine's test input stands for the keyboard path (the input buffer, DefaultInput.ini 310-335 `BufferActions`, applies to both: INFERRED, not read in the image).
+- What is drawn: no pictures have been taken in any switch run.

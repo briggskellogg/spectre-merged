@@ -459,3 +459,377 @@ Not foreseen: the reflected name exists in the native function table but is not 
 Unreal.js does not expose NetMulticast functions, or exposes them under a hashed name. Not checked: whether a `^...`
 member on the ability system object maps to it.
 Patch: stays out by the rule. The notice part alone is proven twice (grenade2 and grenade3).
+
+## 14. How the explosion cue can be delivered by the game's own code (reading only, 2026-12-02)
+
+Nothing was built or run. Image offsets are image+0x...; the image's base for its absolute pointers is
+0x7ff7831e0000 (cue manager table image+0x74ec928, slot 0x290 holds base+0x24a4d70). Marks as before.
+
+### 14.1 The client-side receiving routine, the one both server messages end in
+
+- READ. The ability system's table: the stock class's is image+0x74de110 (stored by the constructor 0x24784e0 at
+  0x24784ff), Spectre's subclass's is image+0x7652718 (constructor 0x3077040, store at 0x3077055). Both hold
+  slot 0x520 = 0x247d0a0 and slot 0x550 = 0x247e7d0. Slot 0x558 is 0x247eac0 (`cmp byte [rcx+0x730],0; sete al`)
+  in the stock table and 0x307db60 in Spectre's, a jump through the run-time table (`jmp [rax+0x6028]`):
+  unreadable offline.
+- READ. Slot 0x520 = 0x247d0a0 (asc, &tag, &key, params): avatar = weak get (0x3bfbbd0) of asc+0x390 +0x10; when
+  the avatar is non-null and asc+0x343 is 0, cue manager (0x2458220, vslot 0x40, vslot 0x2b8) slot 0x2d0
+  (manager, avatar, &tag, 2 = Executed, params, 0) (0x247d0b5-0x247d126); then it releases its by-value parameters
+  (`jmp 0x2458410`, 0x247d12d-0x247d13f). The key (r8) is never read. There is no authority, net-mode or key test.
+- READ. The multicast's thunk 0x24fd2f0 calls slot 0x520 (0x24fd573-0x24fd582, section 12).
+- READ. The vision RPC: the component's class table is image+0x7515668 (Spectre's subclass image+0x7785a38; both
+  have slot 0x488 = 0x25cdef0, 0x490 = 0x25cde80, 0x498 = 0x25cdd50). Thunk 0x25df2c0 decodes, in order,
+  (1) an object reference, 8 bytes, [rbp+0x60]; (2) a 12-byte tag, [rsp+0x30]; (3) a 16-byte prediction key
+  (qword, dword, word zeroed), [rsp+0x40]; (4) the cue parameters, [rsp+0x60]; it calls slot 0x490 (this, obj, &tag,
+  &key, &params) at 0x25df5cd. Size check: 8 + 12 (padded to 0x18) + 0x10 + 0xc8 = 0xf0, the reflected size.
+  Body 0x25cde80-0x25cdeef: if the object is null, return; otherwise copy tag, key and parameters (0x24591f0) and
+  call the object's slot 0x520 (0x25cded9). So the receiving client runs exactly 0x247d0a0 on the ability system
+  named. The body does not consume the caller's parameters (it passes a copy). INFERRED: the object parameter is
+  the ability system (the call goes through its slot 0x520).
+- So both possible server messages (the ability system's multicast, the vision client RPC) end in the ability
+  system's slot 0x520 on the receiving client (READ). Which one the server used is still INFERRED (section 12); it
+  does not change the routine that draws.
+
+### 14.2 Why the grenade2 request drew nothing (route 4)
+
+Path, READ unless marked:
+1. Script `LibAbilitySystem.ExecuteGameplayCueUsingAbilitySystem` is the library function
+   `^ABIFWHRMBUwqefCdYTXAL+G7f` (logs/native-symbols.tsv 4491; identity INFERRED: name length 36 by the
+   first-17-bits rule, size 0xe0 = 8 + 12 padded + 0xc8). Thunk 0x24f0840: if the ability system is non-null,
+   0x247c770(asc, &tag, &params) (0x24f0a73-0x24f0a91).
+2. 0x247c770: the manager as above; key = the ability system's scoped key asc+0x168 (0x247c7b9); parameters copied;
+   manager slot 0x290 (0x247c7f1). In this build slot 0x290 is the bridge's `localDispatchShotCue`, installed in
+   every session (MEASURED logs/range-bridge.log 134218, 134572, 135096: "Original local shot cue delivery
+   connected"); a call that is not a local shot goes on to the original 0x24a4d70
+   (tools/LocalShotPresentation.h:47-48).
+3. 0x24a4d70 builds a pending cue (tag array +0x00, key +0x20, payload type byte +0x30 = 0, ability system +0x38,
+   parameters +0xb8; 0x180 bytes each), offers it to vslot 0x2b8, appends it to the list at manager+0x2d8, and when
+   manager+0x2e8 is 0 calls slot 0x2a0. The effect route, slot 0x280 (0x24a4940), reaches the same list and flush
+   through 0x24a4ef0 (0x24a4f04-0x24a4f76).
+4. The flush, slot 0x2a0 = 0x24a4f90. Per cue: authority = asc vslot 0x558 (0x24a5080); local key = key.Current > 0
+   and the key's byte +5 == 0 (0x24a5086-0x24a509a); rep = asc vslot 0x550 (0x24a50a3); **rep null: the cue is
+   skipped** (0x24a50ac). Payload 0 on the authority: rep vslot 0x10, then rep vslot 0x30 (one tag) or 0x38
+   (0x24a50d7-0x24a51b8). Not the authority and a local key: per tag the same body as 0x247d0a0, inline (avatar from
+   asc+0x390+0x10, asc+0x343, manager slot 0x2d0 with 2; 0x24a52b0-0x24a5338). Authority is tested first.
+5. Slot 0x550 = 0x247e7d0: when asc+0x341 is set, the interface of the actor at asc+0x388 (null when there is
+   none); otherwise the ability system's own interface (0x2505f10, 0x3bd1d20).
+6. The ability system's own interface table: stock image+0x74ddfb0 (stored at 0x2478537 into object+0x130),
+   Spectre's image+0x7652fb8 (0x307708d). Slot 0x30 is 0x2458c70 in the stock one (copies, then interface slot 0x80
+   = 0x2501320, which finds a function by name on the ability system (0x3bbb060) and runs it: the multicast's
+   caller) and **0x3081e50 in Spectre's**.
+7. 0x3081e50 (Spectre's Call_InvokeGameplayCueExecuted_WithParams): after an effect-context step, it calls 0x308fab0
+   (INFERRED: the vision world subsystem) and 0x3081920(asc). When both are non-null and the role byte (+0x114) of
+   asc+0xa8 is 3, it **returns without passing the cue on** (0x3081f02-0x3081f2c, release at 0x3081f6f);
+   otherwise it calls interface slot 0x80, the multicast (0x3081f69). 0x3081920 reads the ability system's actor
+   info (asc+0x390) and returns `+0x850` of the controlling player's controller (0x30819f8), the offset that
+   tools/pending/presentation/sounds.md:218 READ as the controller's RPC component. Spectre's other overrides
+   0x3081a20, 0x3081ad0, 0x3081c80 and 0x3081fa0 carry the same test (each calls 0x308fab0 and 0x3081920 and has
+   `cmp byte [rax+0x114],3`).
+
+So the condition that would have let the request through (READ): 0x3081920 returning null (an ability system that
+belongs to no player with an RPC component), or that owner's role not 3, or no subsystem from 0x308fab0. Then the
+multicast runs; that it runs locally in net mode 0 is INFERRED (the stock engine's call-space rule). The local-key
+branch cannot be reached on the authority. In the range the owner is the authority (role 3; INFERRED from the death
+note's "always in standalone") and the thrower is a player, so a Splinter cue executed on the projectile's or the
+thrower's ability system stops at 0x3081f2c: INFERRED for grenade2, because the candidate did not record which
+ability system it used. MEASURED agreement: in grenade1 the executed cue of the dummy (a bot) went through the same
+flush and was handled (logs/hands-off-grenade1.txt 222-223: request GE_RadialDamage_Splinter_Grenade, handled
+GameplayCue.RadialDamage event=2). It can be settled with the `presentation` (cuecensus) stage plus a bridge log
+line in the flush for asc+0x341, asc+0x388, the 0x3081920 result and asc+0xa8's role; it is not settled offline.
+The dedicated server's piece that, on the authority, sent the viewers their cue after 0x3081e50 returned is not
+read (candidates: the flush's opening broadcast at manager+0x38, 0x24a4fce; the effect-context step
+0x3081e85-0x3081eec).
+
+### 14.3 Route verdicts
+
+1. **A hashed name: no.** READ logs/native-symbols.tsv: of the 3522 hashed native functions none has the Net flag;
+   all 235 native Net functions have plain names. The five multicasts (1053-1057, flags 0x24c40) and the five vision
+   cue RPCs (4851-4855, 0x1080c40) are not BlueprintCallable. MEASURED precedents that such a function is not
+   visible to script: grenade3 (the multicast) and matchload2 (`ClientTravelInternal`, flags 0x1820cc0,
+   `"client-travel-internal-kind":"undefined"` in logs/hands-off-matchload2.txt). The only script-visible cue
+   routes are `ExecuteGameplayCueUsingAbilitySystem` (14.2: dropped) and the library's 26-character
+   `^AA0N63syRemGbGJ0k8DrHteGm` (tsv 4493; thunk 0x24ef5a0 calls a target interface's slot 0x18 with (actor,
+   &params+0x2c, event, params), 0x24ef7f4-0x24ef835; INFERRED ForwardGameplayCueToTarget). That one goes to the
+   actor's own cue interface, not to the manager's notify set (INFERRED, stock engine): not the server's route.
+   No GameplayCueManager or SpectreAbilitySystem function is reflected at all (tsv owners).
+2. **The vision RPC: the right routine, not callable from script.** Object: the local controller's
+   `VisionManagerRPCComponent` (bundle 70007; natively controller+0x850). Call: slot 0x490 (this, asc, &tag, &key,
+   &params); body as in 14.1, with no net-mode, role, key or visibility test on the client (the visibility choice
+   was the server's). Script cannot call it (route 1).
+3. **The bridge: yes, the smallest addition.** How the shot cues work today (READ tools/LocalShotPresentation.h):
+   `installOriginalShotCueManager` (59-68) checks the manager's table (image+0x74ec928, slot 0x290 = 0x24a4d70,
+   slot 0x2d0 = 0x24a0a20), copies it into the bridge's own memory, puts `localDispatchShotCue` in slot 0x290 and
+   points the manager object at the copy (a heap field). `localDispatchShotCue` (37-58): for the local player's shot
+   context (16-25) with asc+0x343 clear, the avatar from asc+0x390+0x10 (0x3bfbbd0), then manager slot 0x2d0
+   (manager, avatar, tag, 2, params, false) and the release of the parameters with 0x2458410, as 0x24a4d70 does
+   (0x24a4ebd-0x24a4ec0). That is the body of 0x247d0a0 written out (14.1), found from the flush's local branch.
+   The addition (described only): in the not-a-shot case of `localDispatchShotCue`, when the tag reads (as the
+   census reads tags, with `nameAt`) `GameplayCue.Ability.Soldier.Splinter.Explosion` and the ability system's
+   table slot 0x520 is base+0x247d0a0, call that slot with (asc, tag, prediction, parameters) and return, with no
+   release afterwards (0x247d0a0 releases its by-value parameters itself). Nothing new is written: the slot is
+   already replaced in every session. The request channel already exists: the script's own
+   `ExecuteGameplayCueUsingAbilitySystem` call arrives there (14.2, step 2). Other existing channels, not needed:
+   the bridge polls a script global (LifeLeaveScript, tools/LocalRangeBridge.cpp 858 and 1057) and the doorbell on a
+   function object's +0x108 (tools/LocalDeathPresentation.h 12-21).
+4. **ExecuteGameplayCueUsingAbilitySystem alone: no** (14.2).
+
+### 14.4 Is the notify there?
+
+Not settled offline. logs/map-file-list.txt lists maps only; runtime/inspected-assets holds only the script
+bundle. No log names a cue notify for the Splinter (the GC_ names in logs: GC_RadialDamage_C,
+GC_Lookout_Secondary_RadialDamage_C, GC_ForceFeedback_Damage_C, GC_Soldier_Adrenaline_Lifetime_C, GC_FlashBlend_C).
+That a delivered but unloaded notify is loaded on demand and then played is INFERRED from the stock engine only.
+Measurement: the cuecensus line `handled tag=GameplayCue.Ability.Soldier.Splinter.Explosion` proves delivery to
+slot 0x2d0; a GC_..._C actor in the probe's `new-classes`, or the pictures, prove a notify.
+
+### 14.5 How the Swarm and the flash draw here
+
+- Swarm: not a cue. Its burst is the explosion actor BP_ToxinSphere_C (MEASURED grenade1 `new-classes`, pictures
+  093-095), spawned by the stand-in mod/restore-local-explosion-actors.js (lines 1-30: the server's spawn).
+- Flash: a duration effect's cues. MEASURED logs/hands-off-grenade1.txt 290-299: GameplayCue.Effects.Flashed is
+  handled on the pawn and the dummy with events 0, 1 and 3 (active, while active, removed), never 2; and
+  GC_FlashBlend_C x2 (line 66). Those events are raised where the effect is applied, not through the executed route
+  (INFERRED, stock engine). The Splinter's burst is an executed cue (event 2), whose only client entry is slot
+  0x520; its equivalent is therefore 14.3 (3).
+
+### 14.6 Open
+
+- Which ability system and avatar the server named. 0x247d0a0 plays the cue on the avatar from asc+0x390+0x10, so
+  a projectile avatar must still be alive (the sibling at bundle 5364-5366 destroys itself 1 s after its cue:
+  INFERRED as the pattern).
+- The body behind Spectre's slot 0x558 (run-time table), and asc+0x341/0x388 for the projectile and the pawn.
+- The server's fan-out after 0x3081e50 returns; what 0x308fab0 is.
+- Whether the notify is loaded (14.4).
+
+### 14.7 Second reader's check of section 14 (reading only, 2026-12-02)
+
+Nothing was built, run or committed. I opened every offset myself with tools/image-dis.py and read the tables from
+runtime/client-image.bin (base 0x7ff7831e0000). Marks as before.
+
+Verdicts on the fifteen claims:
+1. **Confirmed (READ).** 0x247d0a0-0x247d13f: the avatar is the weak get (0x3bfbbd0) of [asc+0x390]+0x10. A null
+   avatar or a set asc+0x343 skips the play. Otherwise the cue manager is fetched (0x2458220, vslot 0x40, vslot 0x2b8)
+   and its slot 0x2d0 is called with (manager, avatar, &tag copy, 2, params, 0). It always ends in `jmp 0x2458410`
+   on r9, so it releases the parameters itself. r8 (the key) is never read, and there is no authority or net-mode
+   test. Tables: image+0x74de630 and image+0x7652c38 (= 0x74de110+0x520 and 0x7652718+0x520) hold 0x247d0a0. No
+   other place in the image points at it, and there is no direct call to it.
+   **New:** the routine does not test asc+0x390 for null (`mov rcx,[rcx+0x390]; add rcx,0x10; call 0x3bfbbd0`),
+   while the bridge's own shot branch does (LocalShotPresentation.h:42-43).
+2. **Confirmed (READ).** Body 0x25cde80: returns when rdx is null; otherwise copies the tag, the 16-byte key and the
+   parameters (0x24591f0 into its own frame) and calls [obj]+0x520 with the copies (0x25cded9). Both component tables
+   hold 0x25cde80 at 0x490 (image+0x7515af8, 0x7785ec8). Slot 0x488 (0x25cdef0, the multi-tag sibling) also calls
+   slot 0x520, once per tag (0x25ce097).
+3. **Confirmed (READ).** Thunk 0x25df2c0 decodes, in order: 8 bytes into [rbp+0x60]; 12 bytes (qword+dword) into
+   [rsp+0x30]; 16 bytes into [rsp+0x40]; parameters into [rsp+0x60] (0xc1 bytes zeroed). It then calls
+   [this]+0x490(this, obj, &tag, &key, &params) at 0x25df5cd. tsv:4853 gives 0xf0.
+4. **Confirmed (READ).** 0x24fd56e-0x24fd582: the parameters are copied, then [this]+0x520 is called with (this,
+   &tag, &key, copy).
+5. **Confirmed (READ, logs/native-symbols.tsv).** 235 native Net functions, 3522 hashed native functions, 0 hashed
+   with Net. Rows 1053-1057 have flags 0x24c40 and rows 4851-4855 have 0x1080c40; none has 0x4000000. **Checked
+   further:** every BlueprintCallable function whose parameters are cue-sized (0xc8-0x100 bytes) is listed. The
+   ability system's 0xcc-byte `^AAsDDcb5...` (thunk 0x24ff570) passes a tag and a 0xb8-byte struct to slot 0x5e0
+   (0x2491a90): an event, not a cue. GameplayAbility's 0xd8-byte `^AA+BjN6...` (thunk 0x253f1b0, this-slot 0x428)
+   has the shape of K2_ExecuteGameplayCueWithParams (INFERRED); like the library call, it would reach 0x247c770. The
+   image's other callers of 0x247c770 are 0x245f961, 0x24f0a91 and 0x337c268. No script route to slot 0x520 was
+   found. The notify classes' own OnExecute (tsv 4739, 4746) are script-callable, but calling a notify ourselves would
+   recreate the manager's choice, so it is not used.
+6. **Confirmed for the two cases measured.** logs/hands-off-matchload2.txt has `client-travel-internal-kind`
+   undefined on a real ASpectrePlayerController. That function is a client RPC (0x1820cc0), the same kind as the
+   vision RPC. logs/hands-off-grenade3.txt has 36 "cue multicast not reachable". The general rule is INFERRED: the
+   vision RPC itself was never tried from script. Also READ: none of the 201 native Net functions without
+   BlueprintCallable is named anywhere in the game's script bundle.
+7. **Confirmed (READ).** 0x24f0a73-0x24f0a91: if the ability system is null, the call is skipped; otherwise
+   0x247c770. 0x247c770 copies the key from asc+0x168 (0x247c7b9) and the parameters (0x24591f0), then calls manager
+   [vt]+0x290 with the copy as the fifth argument (0x247c7f1). It does not release them afterwards (0x247c7f7-0x247c80f).
+   So the routine in slot 0x290 owns the copy (0x24a4d70 releases it at 0x24a4ec0).
+8. **Confirmed (READ), one detail added.** 0x24a5080: authority = asc slot 0x558. 0x24a5086-0x24a509a: the local
+   key. 0x24a50a3-0x24a50af: rep = slot 0x550, and a null rep skips the cue **before** either branch, so it also
+   blocks the non-authority branch's inline play. The authority branch tests payload 0 and calls rep slot 0x30 (one
+   tag) or 0x38 (several) (0x24a50ce-0x24a51b8). Payload 1 (effect cues, 0x24a53fa) calls rep slot 0x18 on the
+   authority and 0x247c190 otherwise. Manager slot 0x2b8 (0x1a12fa0) is `mov al,1; ret`, so the pending list
+   drops nothing.
+9. **Confirmed (READ), with detail.** 0x3081e50 is entered through the interface at asc+0x130 (`lea rbx,[rsi-0x130]`,
+   0x3081ef0). The cue is dropped at 0x3081f2c→0x3081f6f when three things hold: 0x308fab0(0x1ab2fe0(asc)) is
+   non-null, 0x3081920(asc) is non-null, and [asc+0xa8]+0x114 is 3. 0x3081920 returns +0x850 of one of three
+   objects:
+   - the actor info's +0x18 object, when it passes the class test 0x36ac6d0;
+   - otherwise the +0x08 object, when it passes the same test;
+   - otherwise [[[+0x08 object]+0x100]+0x838]+0x2a8, after the tests 0x354fa30 and 0x30951e0 (0x308192a-0x30819f8).
+
+   "The player controller's" is therefore INFERRED for the class at 0x36ac6d0. Spectre's FromSpec override 0x3081a20
+   (interface slot 0x18) carries the same test (0x3081a4a-0x3081a7c).
+10. **Could not check; the inference is strengthened, and one premise is refuted.**
+   - Refuted: "the candidate did not record which ability system it used". The probe recorded that ability system's
+     avatar: every Splinter `cue-execute` row in logs/feel-grenade2-script-6-grenade-effects-collect.json has `asker`
+     BP_Spectre_Pawn_FT_C. That is the probe's `args[0].AvatarActor`, mod/probe/grenade-effects.js:106 (MEASURED). So
+     the ability system's avatar was the thrower's pawn: player-owned, not a projectile.
+   - New MEASURED agreement, across earlier runs: the census logged 47 effect cue requests
+     `GE_Soldier_Adrenaline_Heal for=BP_Spectre_Pawn_FT_C` in logs/hands-off-sounds1.txt, and 94 in
+     logs/hands-off-listen1.txt. Neither run has a single `Adrenaline.Healing ... event=2` handled line, and sounds1
+     used only 46 of its 96 handled lines. Every handled executed cue in logs/ is either a bridge shot cue on the
+     weapon or a bot dummy's cue (RadialDamage, Camera.Shake, Burning).
+   - Which instruction drops the cue is still unmeasured: 0x3081f2c, a null rep (asc+0x341/0x388), or Spectre's
+     slot 0x558 saying "not authority" together with a key that is not local.
+   - The same gap hides every executed cue on the player's own ability system, not only the Splinter's (INFERRED from
+     the above; reported, not repaired here).
+11. **Confirmed (MEASURED logs/hands-off-grenade1.txt 222-223),** with one correction: the dummy's cue is payload 1.
+   It went through the flush's 0x24a53fa branch (rep slot 0x18 = 0x3081a20), not through the 0x30/0x3081e50 path. It
+   agrees with the gate only by the same test in a sibling routine.
+12. **Confirmed (READ, MEASURED).** logs/range-bridge.log 134218, 134572 and 135096 read "Original local shot cue
+   delivery connected"; the log has 172 such lines. LocalShotPresentation.h:59-68 puts localDispatchShotCue in slot
+   0x290 only when the table is image+0x74ec928 with 0x24a4d70 and 0x24a0a20. "Every session" is not checked line
+   by line.
+13. **Confirmed (READ),** with two differences: 0x247d0a0 fetches the manager itself (0x2458220 chain) and passes a
+   copy of the tag; the bridge uses the manager it was given and the caller's tag.
+14. **Confirmed (MEASURED grenade1)** for the flash and for the Swarm's actor, but not for the pictures:
+    - flash: Flashed handled with events 0/1/3 on the pawn and the dummy (290-299); no Flashed event=2 in any log;
+      `GC_FlashBlend_C x2` at line 66;
+    - Swarm: `BP_ToxinSphere_C x1 / appeared: y`;
+    - the pictures (093-095) were not re-viewed.
+15. **Confirmed (READ).** logs/map-file-list.txt has 864 lines, all .umap; runtime/inspected-assets/Spectre/Content
+   holds only ScriptBundles. No GC_ name for the Splinter exists in logs/ or in the bundle.
+
+What section 14 did not consider:
+- **The recovery replaces the game's own server part instead of adding the message.** The described change returns
+  without running 0x24a4d70. For that tag, the authority route's own code never runs: the pending cue, the flush and
+  0x3081e50's effect-context step (0x3081e85-0x3081eec, which on role 3 calls the context's vslot 0x68). On the
+  dedicated server that code ran, and the client then received the message. The owner's rule allows a stand-in only
+  for the message. The game's own receiving body shows how to add the message without consuming the request: it
+  copies, then calls 0x520 with the copy (0x25cdec4-0x25cded9). Grenade2 already ran the original route with this
+  very request: no error and no crash (MEASURED, hands-off-grenade2.txt report lines `errors 0`). So keeping it costs
+  nothing that has been seen.
+- **Missing null guard:** see claim 1. The call must check that asc and [asc+0x390] are both non-null.
+- **14.6's "a projectile avatar must still be alive"** does not apply to grenade2's choice: the avatar was the
+  thrower's pawn (claim 10). So 0x247d0a0 would play the cue on the thrower's pawn, with the place in the parameters.
+  Whether the notify draws at Location or on the target actor is still open.
+- **Measure before building.** Whether the original route hands the Splinter tag to slot 0x2d0 at all is not settled
+  offline. If it does, and nothing is drawn, the bridge change cannot help, because the cause is then the notify or
+  the target.
+
+Whether the recovery stands: **only in a corrected form, and only after one measurement.** As it should read:
+
+> Step 1, measurement (no new code). A run with grenade2's candidate (the version in commit 2261cf3,
+> `git show 2261cf3:mod/candidate/explosion-notices.js`, as its own step or script stage), with the `presentation`
+> stage (cuecensus) entered before the Splinter throws. Term: the bridge's lines in that run's transcript show no
+> `Cue census handled tag=GameplayCue.Ability.Soldier.Splinter.Explosion` line while the handled budget (96) is not
+> used up. If such lines appear, stop: the cause is then downstream (the notify or the target), and the bridge change
+> below is not built.
+> Step 2, bridge change (described only). In localDispatchShotCue (tools/LocalShotPresentation.h:37), in the branch
+> that is not a local shot, when asc is non-null, [asc+0x390] is non-null and nameAt(tag) is
+> "GameplayCue.Ability.Soldier.Splinter.Explosion", and inside the existing __try:
+> (1) Copy the 12-byte tag and the 16-byte key into the bridge's stack, and copy the parameters into an 8-aligned
+>     0xd0-byte stack buffer with the game's copy routine 0x24591f0(dest, src), as 0x25cde80 does.
+> (2) Call the original 0x24a4d70(manager, asc, tag, prediction, parameters) unchanged. That is the game's own server
+>     part, and it releases its own parameters.
+> (3) If the ability system's table slot 0x520 is base+0x247d0a0, call it with (asc, &tagCopy, &keyCopy, copy). Do
+>     not release afterwards: 0x247d0a0 releases the copy itself. If the slot does not match, release the copy with
+>     0x2458410.
+> Game's own: the script parameters and the execute call, 0x24a4d70 and its flush, 0x247d0a0, manager slot 0x2d0
+> and the notify. Stand-ins:
+> - the server's execution (when, on which ability system, with which parameters; grenade2's choice gives the
+>   thrower's pawn's ability system);
+> - the server's message to this client (the bridge's call to 0x520).
+> Nothing new is written into the image; slot 0x290 is already the bridge's. Proving terms add, from the census:
+> exactly one `handled tag=GameplayCue.Ability.Soldier.Splinter.Explosion ... event=2` per sub-grenade explosion. Two
+> would mean the original route also delivered, a double play. Add the pictures of the Splinter windows against
+> grenade2c, and a new class in `new-classes` if the notify is an actor.
+
+## 15. The notice-only step and its proving pair grenade4c / grenade4 (prepared 2026-12-02; nothing run)
+
+### 15.1 What exists
+
+- `mod/candidate/explosion-notice-only.js` (repaired): part (a) of `mod/candidate/explosion-notices.js` alone, the
+  game's own `Client_OnExploded` once per explosion on the next tick, with the same stand-down. Repairs to the file as
+  the earlier session left it (READ, its committed form in 3bc0ceb):
+  - the header still described the cue as a stand-in and named the two-notice patch;
+  - the cue's leftovers (`cue-run`, `cue-delivered`, `no-tag`, `cue-watch`, the tag clock with `Date.now()`, the reads
+    of the hit and the tag) are gone, so a projectile's unreadable tag can no longer count as an error;
+  - it has its own global `global.localExplosionNoticeOnly` and refuses to install while `global.localExplosionNotices`
+    (the two-notice candidate) is installed, so that no projectile gets the notice from both.
+  Counters per class: `called`, `already`, `stood-down` (true/false), `errors`. Report: `active`, `seen`, `listening`,
+  `classes`, `errors`. The notice lines are character for character those of the two-notice candidate (the test
+  checks).
+- `tools/test-explosion-notice-only.cjs`: 13 tests, 13 pass (MEASURED, node --test, 2026-12-02), with deliberate
+  breaks (the routine throws, the delegate refuses, the actor list throws, unreadable `bExploded`, tag and name, remove
+  while a notice waits, a second install, another controller). The fixture's clock answers `Date.now()`; the candidate
+  stamps no time. Seven deliberate mutations of the candidate (stand-down removed, counter removed, the call made
+  inside the game's delegate, the once-guard removed, the two-candidate refusal removed, errors swallowed, the watch
+  counting unbound projectiles) each fail at least one test (MEASURED, scratch copies). The two-notice test still
+  passes 9 of 9.
+- `tools/pending/allnight/grenade/explosion-notice-only-setup.patch`, made as the two-notice patch was. v65 gets
+  `mod/restore-local-explosion-notice-only.js` (new in the patch: the candidate's code from `(function(){` on, with a
+  step header) as step 37 directly after the explosion-actor step, success text `"ran":true`; the leave handler
+  disposes `global.localExplosionNoticeOnly`; `tools/test-range-setup-manifest.ps1` checks the place, the line, once
+  only, not in v60, the step equal to the candidate, the default word and `"ran":true`, and v65 = v60 + 5 steps.
+  With it applied the manifest test PASSED and the node test passed 13 of 13 (its step-equality test then active).
+  Then `git -c core.autocrlf=false apply -R`; the three loaded files' sha1 equal those before the edit (3756edd5
+  navigation, 19fa3b48 manifest, 3f20b371 manifest test); `git apply --check` on the committed files is clean (all
+  MEASURED, 2026-12-02). It must not be applied together with `explosion-notices-setup.patch` (both change the same
+  manifest-test lines).
+
+### 15.2 Part 2 (the cue): nothing written
+
+The condition for a script candidate does not hold: the route of section 14 needs a bridge change (no script call
+reaches slot 0x520: 14.3 and 14.7 claim 5, READ), and the second reader's verdict (14.7) is that the recovery stands
+only in a corrected form and only after one measurement. So there is no `explosion-cue.js` and no run grenade5. The
+next cue step is 14.7's step 1 (a census run with grenade2's candidate); it is not entered here.
+
+### 15.3 The runs
+
+Tags checked unused: `logs/hands-off-grenade4c.txt` and `logs/hands-off-grenade4.txt` do not exist (2026-12-02).
+The stage list is section 10's, unchanged except that the report stages send `mod/candidate/explosion-notice-only.js`
+(the word `report` only reads; in the control it replies `installed` false, "not installed"). Silent (no
+-MasterVolume, no sound stages); pictures only in entry 2. About 8 minutes each. Script numbers as in section 10:
+1 report; 6 and 8 Splinter collects; 9 report; 13 and 15 Swarm collects; 16 report; 20 report after kitsthree;
+entry 2: 24 Splinter picture series, 26 Splinter collect, 29 Swarm series, 31 Swarm collect, 32 report. The
+runner's script path rule (`tools/run-hands-off-session.ps1`:333) accepts the file name (READ).
+
+Control, the owner's build as committed (36 steps):
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag grenade4c -Stages gate,script:mod/candidate/explosion-notice-only.js:report,script:mod/probe/grenade-effects.js:install,script:mod/probe/grenade-effects.js:kit-soldier,script:mod/probe/kit-select.js::15,script:mod/probe/grenade-effects.js:throw-floor-primary:10,script:mod/probe/grenade-effects.js:collect,script:mod/probe/grenade-effects.js:throw-dummy-primary:10,script:mod/probe/grenade-effects.js:collect,script:mod/candidate/explosion-notice-only.js:report,script:mod/probe/grenade-effects.js:kit-guardian,script:mod/probe/kit-select.js::15,script:mod/probe/grenade-effects.js:throw-floor-tertiary:10,script:mod/probe/grenade-effects.js:collect,script:mod/probe/grenade-effects.js:throw-floor-tertiary:10,script:mod/probe/grenade-effects.js:collect,script:mod/candidate/explosion-notice-only.js:report,script:mod/probe/grenade-effects.js:dispose,script:mod/probe/grenade-effects.js:kit-restore,script:mod/probe/kit-select.js::15,gate,kitsthree,script:mod/candidate/explosion-notice-only.js:report,leave,reenter,gate,script:mod/probe/grenade-effects.js:install,script:mod/probe/grenade-effects.js:kit-soldier,script:mod/probe/kit-select.js::15,script:mod/probe/screen-shot.js:series-70-100-splinter,script:mod/probe/grenade-effects.js:throw-floor-primary:12,script:mod/probe/grenade-effects.js:collect,script:mod/probe/grenade-effects.js:kit-guardian,script:mod/probe/kit-select.js::15,script:mod/probe/screen-shot.js:series-70-100-swarm,script:mod/probe/grenade-effects.js:throw-floor-tertiary:12,script:mod/probe/grenade-effects.js:collect,script:mod/candidate/explosion-notice-only.js:report,script:mod/probe/grenade-effects.js:dispose,script:mod/probe/grenade-effects.js:kit-restore,script:mod/probe/kit-select.js::15,leave
+
+Patched, in the same block directly after the control. First
+`git -c core.autocrlf=false apply tools/pending/allnight/grenade/explosion-notice-only-setup.patch`, then
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag grenade4 -Stages gate,script:mod/candidate/explosion-notice-only.js:report,script:mod/probe/grenade-effects.js:install,script:mod/probe/grenade-effects.js:kit-soldier,script:mod/probe/kit-select.js::15,script:mod/probe/grenade-effects.js:throw-floor-primary:10,script:mod/probe/grenade-effects.js:collect,script:mod/probe/grenade-effects.js:throw-dummy-primary:10,script:mod/probe/grenade-effects.js:collect,script:mod/candidate/explosion-notice-only.js:report,script:mod/probe/grenade-effects.js:kit-guardian,script:mod/probe/kit-select.js::15,script:mod/probe/grenade-effects.js:throw-floor-tertiary:10,script:mod/probe/grenade-effects.js:collect,script:mod/probe/grenade-effects.js:throw-floor-tertiary:10,script:mod/probe/grenade-effects.js:collect,script:mod/candidate/explosion-notice-only.js:report,script:mod/probe/grenade-effects.js:dispose,script:mod/probe/grenade-effects.js:kit-restore,script:mod/probe/kit-select.js::15,gate,kitsthree,script:mod/candidate/explosion-notice-only.js:report,leave,reenter,gate,script:mod/probe/grenade-effects.js:install,script:mod/probe/grenade-effects.js:kit-soldier,script:mod/probe/kit-select.js::15,script:mod/probe/screen-shot.js:series-70-100-splinter,script:mod/probe/grenade-effects.js:throw-floor-primary:12,script:mod/probe/grenade-effects.js:collect,script:mod/probe/grenade-effects.js:kit-guardian,script:mod/probe/kit-select.js::15,script:mod/probe/screen-shot.js:series-70-100-swarm,script:mod/probe/grenade-effects.js:throw-floor-tertiary:12,script:mod/probe/grenade-effects.js:collect,script:mod/candidate/explosion-notice-only.js:report,script:mod/probe/grenade-effects.js:dispose,script:mod/probe/grenade-effects.js:kit-restore,script:mod/probe/kit-select.js::15,leave
+
+then `git -c core.autocrlf=false apply -R tools/pending/allnight/grenade/explosion-notice-only-setup.patch` and
+`git status --short` (no `mod/restore-local-explosion-notice-only.js`, the three files unmodified), each logged in the
+block log.
+
+Terms, by the letter (section 10's terms 1-3, 6-8 and 10 as corrected in runs.md; expected numbers from grenade4c):
+1. Transcripts: grenade4 "37 setup steps ran in-game", grenade4c "36 setup steps"; in both "reenter: second range
+   entry completed its in-game setup", "completed with the game still running", closed by this runner, "saved
+   settings changed by this run and restored"; no crash folder newer than the block's start
+   (`python tools/read-crash-dump.py list`); the block log shows "patch applied" before grenade4, "patch taken out"
+   after it and "setup files are as committed".
+2. grenade4 script 1: `"installed":true`, report `errors` empty, every class `errors` 0 (it may list the puck,
+   `GAP_RedeployThrowProjectile_C` called 1). grenade4c script 1: `"installed":false`.
+3. Collects 6, 8 and 26 of grenade4: 9 projectiles, 9 exploded; each of the 8 `GAP_Soldier_Splinter_SubProjectile_C`
+   rows has `client-calls` 1 and `hidden-250` true, 24 of 24 (grenade4c: 0 and false, 24 of 24); window
+   `client-calls` `base GAP_Soldier_Splinter_SubProjectile_C` 8 and `base GAP_Soldier_Splinter_C` 1 (no
+   `splinter-child` key is required, section 11 term 3). The same windows' `fx` have no `cue-execute` row with the
+   Splinter's template in either run (no cue is requested).
+3b. (In place of terms 4 and 5, which were about the cue.) Report 9: the child class called 16, already 0, stood-down
+   false, errors 0; `GAP_Soldier_Splinter_C` called 2, errors 0. Report 32: child called 8, main called 1, errors 0.
+   Report `errors` empty in reports 9, 16, 20 and 32.
+6. Damage, windows 6, 8 and 26: dummy-before/after and the `new-classes` dummy entries identical to grenade4c's same
+   windows.
+7. Swarm, collects 13, 15 and 31: as grenade4c (projectiles, `new-classes` BP_ToxinSphere_C 1, Burning and Poisoned,
+   dummy values), plus exactly what the notice adds: `client-calls` `base GAP_ToxinGrenade_C` 1 and one `fx` row
+   `system-at` `NS_ToxinGrenade_Explosion` per window. Report 16: `GAP_ToxinGrenade_C` called 2, errors 0.
+8. kitsthree: grenade4's `kits (three)` line and its per-kit `errors` equal grenade4c's. Report 20: no class with
+   errors. The flash slot reads as in grenade4c (Effect.Flashed on self and dummy, `GC_FlashBlend_C` 2); the flash
+   grenade gets the notice only (called 1), no cue.
+10. Every `gate result` line of grenade4 reads as grenade4c's, line for line (grenade2c had True, False, True).
+11. Pictures, entry 2, Splinter series (script 24, about 70 at 100 ms). The range judged is grenade4c's 038-053, the
+    range in which grenade2c showed the dark splinter bodies on the floor and against the targets; if grenade4c's
+    bodies lie in another range, that range of grenade4c is judged instead. From 042 on, every place where grenade4c
+    shows the body of an exploded sub-grenade shows none in grenade4's picture of the same number. Bodies still in
+    flight or not yet exploded may show in both. Named picture by picture in the record. No burst is expected or
+    required.
+
+Decision rule: the step goes into the owner's build only if terms 1-3, 3b, 6-8, 10 and 11 hold by the letter. If
+grenade4c is unusable (a throw window without its projectiles), nothing is adopted on this pair. A known flaw is kept
+for comparability with grenade2c: the list's second gate leaves the body off the dummy ("body swapped: False",
+section 11 term 8).

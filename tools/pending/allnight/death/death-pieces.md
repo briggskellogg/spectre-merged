@@ -174,3 +174,163 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.
 - Whether the weapon's effect context carries a hit result in standalone is not known. B0 settles it. If it does
   not, the direction cannot be had by the owner's rule without the server's trace.
 - Death foley notifies, the hit effect object 0x308fab0 and the outline at death are not read.
+
+## 6. Reading of run `deathlook1` (2026-11-30 23:26-23:32, v65, nothing applied; read 2026-12-02, file-only)
+
+Nothing was started for this reading. Times below are each probe's own clock unless a wall time is given.
+"Kill A" and "kill B" are the two watched kills of entry 2. "Kill C" is the pictured kill of entry 3.
+
+### 6.1 The run differs from the §4 line
+
+- The stage list that ran has **no `sound-capture` stages** (MEASURED `logs/hands-off-deathlook1.txt:1`). So there is
+  no recording of the death's sound, and nothing in this run speaks to the victim's death foley.
+- Everything else in §4's line ran in order. `idle` (14 s, lines 211-212) outlasted the 12 s series: the last picture
+  was written at 23:31:24.011 (line 254).
+
+### 6.2 Session health
+
+- **Setup steps:** 36 in each of the three entries, v65 (MEASURED `logs/launcher-deathlook1.txt:14,17,20`; the
+  transcript prints only the first, line 11).
+- **Close:** closed by the runner, exit 0xFFFFFFFF "closed by this runner" (MEASURED transcript 243-245). The game was
+  still running 30 s after each leave (lines 73, 185, 240).
+- **Settings:** 23 saved settings files copied at start (line 1). "changed by this run and restored:
+  GameUserSettings.ini, Engine.ini" (line 255). Input.ini is not in the changed list.
+- **Crash folders:** none newer than 2026-11-29 01:31 in `%LOCALAPPDATA%\Spectre\Saved\Crashes` (MEASURED, listing
+  read today).
+- **Damage feedback:** PASS in all three entries (lines 40, 113, 210).
+- **Kill feed (entry 2):** `feed-calls` 2, `heard` 2, 0 skipped (MEASURED `feel-deathlook1-script-18-kill-feed-report.json`).
+- **Death presentation:** one deferred call per kill and no dropped call. Entries 1 and 2 had 2 each; entry 3 had 1
+  (MEASURED `death-status-2/4/5.json`, transcript 64, 176, 227).
+- **Overlap census:** 0 range-world instances on an image table (line 231).
+- **Probe errors** (none of them in the death's own columns):
+  - death-facts: 517 cell errors; the listed ones are all `montage-weight` "function is not defined"
+    (`script-10..16`, `report.errors`).
+  - hit-reaction-watch: 2 errors, "GetTransform on invalid object", at body removal (`script-9`).
+
+### 6.3 The watched kills (entry 2)
+
+**Where the shots came from.**
+- The enemy-presentation step records the camera-to-dummy direction, the dummy's position and its actor yaw on
+  every non-killing hit (`with.direction`, `with.location`, `with.pawn-yaw`; READ `mod/candidate/enemy-presentation.js:341-354`).
+- In all 20 rows of entries 1 and 2 they read:
+  - direction (-0.32, 0.93, -0.18);
+  - location (-800, -8870, 90);
+  - pawn-yaw -90.
+
+  (MEASURED `script-2-…report.json` and `script-17-…report.json`, `flinch.recent`.)
+- The killing shots are skipped by that step (`skipped-kill` 2).
+- The aim never moved across the kills: control yaw 108.844 and pitch -4.768 in every row of `feedback-2.json` and
+  `dummy-kill.json` (MEASURED). Entry 3: 108.878 / -4.792 (`feedback-3.json`).
+- So each killing shot travelled along (-0.32, 0.93), and the dummy faced (0, -1):
+  - forward-dot = **-0.93**;
+  - the shooter stood 19° to the dummy's right of straight ahead (INFERRED arithmetic; UE right vector at yaw -90 is
+    (1, 0)).
+- **Every kill of this run was a shot from in front.**
+- The pictures agree: the dummy faces the camera in 038, 045, 050 and 051.
+
+**Kill A (dummy …474505).**
+- Death-facts clock (`script-10/11/12`, rows):
+
+| what | when | values |
+|---|---|---|
+| kill | 14212 | `dead-flag` 1, `hp` 0 |
+| montage starts | 14258 (+46) | `collision-profile` Ragdoll; montage index 1 of `overview.montages` = **`AN_Shared_Stand_Death_Forward02_3P_Montage`** |
+| physics | 14758 (+546) | `physics` 1 |
+| role 3 | 14770 (+558) | |
+| body pending kill | 15717 (+1505) | every cell "invalid object" |
+| next dummy | 15813 (+1601) | playing `AN_AR_Standard_WeaponDraw_3P_Montage` |
+
+- `pawn-dead` and `avatar-dead` read 0 in every row up to removal. IsDead never became true.
+- `actor-hidden` stayed 0 and `mesh-visible` stayed 1: the body was destroyed, not hidden.
+- **Mesh yaw:**
+  - 0 from the first row to the last montage row;
+  - -88.9 in the first physics row;
+  - then it wanders between -60.7 and -118.5 under physics;
+  - -111.0 at 15700.
+- **Flinch before the kill:** `AN_Shared_Flinch_Backward_3P_Montage` on all 5 non-killing hits (hit-reaction-watch
+  `hits`).
+- **The montage moved the pose.** Hit-reaction-watch measures in actor-local coordinates, +X = the dummy's facing
+  (READ `mod/probe/hit-reaction-watch.js:190-196`).
+  - The killing hit is at 13457. The montage ran from 13496 to 13998, position 0.004 → 0.508 s.
+  - Over 73 rows in a row (13690-13998) the montage position rose, head-x rose and head-z fell.
+  - Over the montage: head-x -5 → +83, head-z 68 → 27. Physics came on at 14002.
+  - The body came to rest with head-x ≈ +188 and pelvis-x ≈ +128 cm (rows to 14895). That is about 1.9 m along the
+    dummy's facing, which is toward the shooter.
+- The next dummy appeared at 14958 (+1501) on that clock.
+
+**Kill B (dummy …473157).** Hit-reaction-watch clock:
+- The killing hit is at 30409.
+- Montage index 3, **`AN_Shared_Stand_Death_Forward05_3P_Montage`**, from 30435 (+26). Position 0.004 → 0.717 s
+  over 150 rows, of which 66 in a row (30859-31146) were forward and down.
+- Physics 1 at 31151 (+742). Enemy-presentation gives +753: death-at 65348, physics-at 66101.
+- At rest: head-x ≈ +185, again along the facing.
+- Next dummy at 31905 (+1496). Enemy-presentation's scan saw it at +1653.
+- **Mesh yaw is not recorded for kill B.** Death-facts stops 2500 ms after the first kill (`after-kill-ms`,
+  `ended` 16722), so it has no rows for the second kill. That is a limit of the probe.
+
+**Entry 1 (unwatched) as a control.**
+- Physics came on 561 and 765 ms after each death (MEASURED `script-2-…report.json` `bodies`).
+- Next dummies at +1512 and +1615.
+- No montage names were recorded in entry 1.
+
+### 6.4 What the pictures show (kill C, entry 3)
+
+Pictures looked at: 001, 008, 038, 045, 050, 051, 052, 053, 054, 055, 056, 057, 058, 059, 060, 061, 066, 080. They
+are 150 ms apart; 001 was taken at 23:31:12.158.
+
+| pictures | what is on screen |
+|---|---|
+| 001-008 | Before the probe turns to the dummy: the view is on a blue barrel. |
+| 038, 045, 050 | Shots 3-5: the dummy is upright, **faces the camera** and holds its rifle. The yellow outline is on. A white hit marker shows at the crosshair (045). |
+| 051 | The killing shot: ammunition 6, the pistol in recoil, a **red** kill marker at the crosshair. The dummy is still upright and armed. |
+| 052 | (+~150 ms) The kill-feed entry "SpectreMergeLoca… [pistol] Bot 1" slides in at the left. The arms are flung wide, the head is thrown back and the knees buckle; the hands are empty. This matches the montage's first 100 ms, when head-x goes *backward* to -17 before the forward pitch (kill A rows 13511-13615). |
+| 053-054 | The same pose deepens. |
+| 055 | (+~600) The body twists toward screen right and pitches forward and down. |
+| 056 | (+~750) It is face-down, hands reaching toward the camera. |
+| 057-060 | (+~900 to +1350) It lies at the bottom of the screen, nearer the camera, head toward the shooter and legs raised behind. It is still between pictures. Part of it is under the HUD. The outline stays on. A dark object stays at its waist. |
+| 061 | (+~1500) The old body is gone. A new dummy stands at the spawn point, rifle low (the weapon draw). |
+| 066, 080 | The new dummy is upright and armed. The kill-feed entry is still on screen at 080 (+~4.3 s). |
+
+What the numbers do not give:
+- The body falls **toward the shooter**, nearly along the line of fire, and ends close to the camera.
+- The rifle leaves the hands at the start of the death. Whether the dark object at the waist in 057-060 is the rifle
+  cannot be settled at the size these pictures are shown at (no image library on this machine to crop them).
+- The outline stays on the dead body.
+- The kill marker is red, against white for an ordinary hit.
+
+### 6.5 The note's claim (only the "Forward" set plays, the direction byte is always 0)
+
+**Supports:**
+- Both watched kills played a `Stand_Death_Forward*` montage (02 and 05; MEASURED). The two differ, which fits a random
+  pick inside one five-entry sub-table (INFERRED).
+- IsDead stayed false on both the pawn and the avatar through the whole death (MEASURED kill A). That matches "no
+  death context was written" (§0.3).
+- Each kill was a front shot with forward-dot -0.93. By §0.2's reading of OnDeath (forward-dot < -0.38 → 1), the
+  original would have written 1 here, and the run shows the set that §0.2 takes for index 0.
+
+**Contradicts:** nothing in this run.
+
+**What the run cannot tell:**
+- **The dummy faced the shooter in every kill of this run** (yaw -90, the same spot and the same aim in all three
+  entries). So the run cannot tell a constant 0 from a computed value. Whether "Forward" is index 0 or index 1 of the
+  table rests on the INFERRED table order (§5), and a single direction cannot separate the two cases.
+- The two hit-info vectors that each `hit-told` event carries read (0, 0, 0) (MEASURED `feedback-3.json` `events`;
+  hashed names `^AAUDJ0XH…`, `^AAOPU986…`). What they are is not read, and they do not decide anything here.
+
+**The kill that could tell them apart:**
+- A shot from the dummy's side.
+  - Shooter about 350 cm from (-800, -8870) at (-450, -8870), the dummy's right, aiming along yaw 180; or at
+    (-1150, -8870), aiming along yaw 0.
+  - The original arithmetic gives a Left or Right index there (READ 0x32d03df..0x32d0448 as cited in §0.2).
+  - If a `Stand_Death_Forward*` montage plays both from the side and from in front, the byte does not follow the
+    direction, whatever the table order.
+- A kill from behind (at (-800, -8520), yaw -90) adds the case where the original also gives 0. Ours should then look
+  the same as today's.
+- The record to keep is the same as entry 2: death-facts and hit-reaction-watch, with pawn-yaw from enemy-presentation.
+- No existing stage puts the shooter at a chosen point. `dummy` walks the navigation path to the dummy and stops
+  where it stops (READ `tools/run-hands-off-session.ps1:1655-1667`, `mod/probe/walk-to-dummy.js`). That needs a new
+  probe with its offline test.
+- Whether the dummy turns to face a shooter who stands to its side is not known. Its yaw stayed -90 here, but the
+  shooter never moved.
+- The direct measurement is still B0/C1's: read the context byte +0x118 at the death ring. It needs a staged,
+  read-only bridge build (§3).
