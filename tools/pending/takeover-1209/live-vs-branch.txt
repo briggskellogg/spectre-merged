@@ -1,0 +1,164 @@
+commits 30 paths changed in branch 319 status entries 72
+
+## MISSING-live (tip has it) 233
+   PROJECT-STATUS.md
+   agent/MATCH-SELECTION.md
+   agent/eleven-squad-session.cjs
+   agent/match-selection.cjs
+   mod/candidate/bot-move-fire.js
+   mod/candidate/local-match-input-preferences.js
+   mod/candidate/local-match-sponsor-start.js
+   mod/candidate/local-match-sponsors.js
+   mod/candidate/local-match-view-owned-reason.js
+   mod/candidate/local-match-view.js
+   mod/candidate/match-start-gate.js
+   mod/candidate/select-local-sponsor.js
+   mod/local-match-catalog.json
+   mod/local-match-selection.example.json
+   mod/local-match-selection.remaining-sponsors.json
+   mod/prepare-local-match-identity.js
+   mod/probe/local-customization-meshes.js
+   mod/probe/local-match-input-readiness.js
+   mod/probe/local-presentation-snapshot.js
+   mod/probe/match-bot-native-facts.js
+   mod/probe/match-fire-state-facts.js
+   mod/probe/match-native-facts.js
+   mod/probe/match-round-observer.js
+   mod/probe/match-selection.js
+   mod/probe/match-view-functions.js
+   mod/probe/selection-catalog.js
+   tools/AuthoritySnapshotCopyMetadata.h
+   tools/BotPrimaryCommandIdentity.h
+   tools/BotPrimaryGrantPolicy.h
+   tools/LocalAuthoritySnapshot.h
+   tools/LocalBotPrimaryCommand.h
+   tools/LocalBotPrimaryGrant.h
+   tools/LocalMatchCombatIdentity.h
+   tools/LocalMatchDamage.h
+   tools/LocalMatchHitObserver.h
+   tools/LocalMatchOverlapIdentity.h
+   tools/LocalMatchReady.h
+   tools/LocalMatchTimerMode.h
+   tools/LocalMatchWeaponCommand.h
+   tools/LocalMatchWeaponGrant.h
+   tools/LocalMatchWeapons.h
+   tools/MatchDamageCommandIdentity.h
+   tools/MatchDamageDiagnostics.h
+   tools/MatchDamageEffectIdentity.h
+   tools/MatchDamageRouter.h
+   tools/MatchExecutionScope.h
+   tools/MatchHitCommandIdentity.h
+   tools/MatchHitObserverCore.h
+   tools/MatchHitObserverTestFixture.h
+   tools/MatchOverlapCommandIdentity.h
+   tools/MatchOwnedEngineContext.h
+   tools/MatchOwnedEngineContextCode.h
+   tools/MatchOwnedEngineScope.h
+   tools/MatchReadyIdentity.h
+   tools/MatchTimerMode.h
+   tools/MatchTimerModeCode.h
+   tools/MatchTimerModeIdentity.h
+   tools/MatchTimerRegistry.h
+   tools/MatchWeaponCommandIdentity.h
+   tools/capture-state-descriptors.py
+   ... 173 more
+
+## live differs from every commit 1
+   FIRST-PRINCIPLES.md
+
+## live only (not in branch) 3
+   mod/candidate/grenade-factory-repair-1205.js
+   mod/probe/ability-cue-assets.js
+   mod/probe/grenade-effects-1205.js
+
+## live==base (branch change not in live) 18
+   agent/squad-command-router.cjs
+   mod/probe/grenade-effects.js
+   mod/probe/match-load.js
+   tools/LocalAimPresentation.h
+   tools/LocalAimTrace.h
+   tools/LocalNativeCopy.h
+   tools/LocalRangeBridge.cpp
+   tools/pending/allnight/aim/trace-stalls.py
+   tools/run-hands-off-session.ps1
+   tools/start-merged.ps1
+   tools/test-dummy-client-copy.cjs
+   tools/test-enemy-presentation.cjs
+   tools/test-match-load.cjs
+   tools/test-range-leave.cjs
+   tools/test-range-setup-manifest.ps1
+   tools/test-squad-command-router.cjs
+   tools/tests/aim-presentation-harness.cpp
+   tools/tests/test-read-aim-trace.py
+
+## live==tip 43
+   Start Voice Companion.cmd
+   agent/ELEVENLABS-CONNECTION.md
+   agent/voice/.gitignore
+   agent/voice/README.md
+   agent/voice/build.cjs
+   agent/voice/hosted-agent.json
+   agent/voice/hosted-tool.json
+   agent/voice/package-lock.json
+   agent/voice/package.json
+   agent/voice/provider.cjs
+   agent/voice/provider.ps1
+   agent/voice/provision-agent.ps1
+   agent/voice/public/app.mjs
+   agent/voice/public/audio-frame.html
+   agent/voice/public/audio-frame.mjs
+   agent/voice/public/index.html
+   agent/voice/public/isolated-sdk.mjs
+   agent/voice/public/style.css
+   agent/voice/public/voice-controller.mjs
+   agent/voice/sdk-entry.mjs
+   agent/voice/server.cjs
+   agent/voice/start-voice.cjs
+   agent/voice/test-isolated-sdk.mjs
+   agent/voice/test-provider.cjs
+   agent/voice/test-server.cjs
+   agent/voice/test-voice-controller.mjs
+   agent/voice/verify-live.cjs
+   mod/candidate/bot-original-shot.js
+   mod/candidate/hull-mine-overlap.js
+   mod/candidate/siphon-wave-lifecycle.js
+   mod/candidate/twin-mend-transition.js
+   mod/probe/ability-effect-state.js
+   mod/probe/bot-control-facts.js
+   mod/probe/bot-fire-eligibility.js
+   mod/probe/dummy-lifecycle-status.js
+   mod/probe/patches-lifecycle-facts.js
+   mod/probe/practice-drop-call.js
+   mod/probe/repair-kit-choice.js
+   mod/restore-local-hull-mine.js
+   mod/restore-local-sponsors.js
+   tools/pending/hidden-grasp-lifecycle-20261205.md
+   tools/pending/patches-lifecycle-facts-20261205.md
+   tools/read-aim-trace.py
+
+## live==tip (CRLF only) 25
+   SPECTRE-MERGED.md
+   mod/candidate/actor-state-machines.js
+   mod/candidate/explosion-actors-2.js
+   mod/candidate/explosion-notice-only.js
+   mod/candidate/hidden-grasp-lifecycle.js
+   mod/probe/early-projectile-flight.js
+   mod/probe/nano-sphere-facts.js
+   mod/probe/repair-runtime-status.js
+   mod/probe/splinter-cue-facts.js
+   mod/restore-local-actor-state-machines.js
+   mod/restore-local-buying.js
+   mod/restore-local-dummy-lifecycle.js
+   mod/restore-local-explosion-actors.js
+   mod/restore-local-explosion-notice-only.js
+   mod/restore-local-grenades.js
+   mod/restore-local-hidden-grasp.js
+   mod/restore-local-navigation.js
+   mod/restore-local-siphon-wave.js
+   tools/pending/ability-restoration-status-20261205.md
+   tools/pending/gameplay-repair-20261205.md
+   tools/pending/match-current-status-20261204.md
+   tools/range-setup-manifest.ps1
+   tools/test-actor-state-machines.cjs
+   tools/test-explosion-actors-2.cjs
+   tools/test-explosion-notice-only.cjs
