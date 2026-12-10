@@ -1776,6 +1776,17 @@ The run: `tools/pending/block-1201/enemysetup2-run.json`, committed with this pa
 - `tools/session-helpers/start-session-checked.ps1` now takes `-Argument` (a build number handed to the command); its checks were tried with `-CheckOnly`.
 - Not run in the game: the four sessions (`abil1a`, `abil1b` on the owner's build, then both with 81). They take the screen and are audible at 30 % volume. INFERRED from the stage lists and the length of today's sessions: about five to seven minutes each.
 
+**December 10, 16:44: the first two ability measuring sessions ran on the owner's build (`abil1a` the walls, `abil1b` the thrown objects and Pulsefinder); the two on v81 wait. Not yet judged by the terms: this entry is how the sessions themselves went.**
+
+- After the owner's "Yes, run them". `abil1a`: 16:27:24 to 16:32:50. `abil1b`: 16:36:17 to 16:43:13. Both: completed with the game still running, closed by the runner, saved settings byte for byte as before, the owner's pictures folder 0 and 0, no game process afterwards. 39 and 49 pictures; one sound recording each (38.3 MB, 54.8 MB).
+- The reader, `abil1a`: 351 lines, 293 ok, 9 marked. `abil1b`: 369 lines, 287 ok, 2 null, 14 marked.
+- Faults of the measuring itself, found by the runs (MEASURED):
+  - every use carries the error "camera rotation: function is not defined on type BP_SpectreCameraManager_C": the probe's spare reading of the camera's rotation (`mod/probe/ability-measure-run.js` 370) calls a routine a script cannot call on that type. The facing check of a use reads another rotation and is not touched (every such use reads "valid").
+  - two uses of `abil1b` have no record (Pulsefinder, Splinter Grenade): the joined pages end at character 49,092, so the record is longer than the four pages a use is collected in.
+  - three uses are void by the terms: Smoke Shift (the dummy died of the test shots of the uses before it, and a new one appeared at 8609 ms), Forcefield (its shot tests first meet a shield section left by Hex Barrier), Nano Sphere (its forward shot first meets the sentry left by Arc Sentry).
+- A start refused, nothing launched: at 16:34:22 the runner refused `abil1b` because a full-screen application was in front (never forced). The chain's next try at 16:36 was let through by the runner, because the application was no longer in front, while it was still open. That is not what waiting should mean. The starter now also refuses while an application that was in front at an earlier refusal is still open at all (`tools/session-helpers/start-session-checked.ps1`; the names are kept in a local file under `logs`, outside the repository), and `tools/session-helpers/ability-chain.sh` (new) waits until such an application has been closed for three minutes before it tries again. `abil1a-v81` and `abil1b-v81` wait on that.
+- Lesson: a helper that tries first and waits only after a refusal starts a session the moment the screen is free for an instant. Wait first, by the process, then try.
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.

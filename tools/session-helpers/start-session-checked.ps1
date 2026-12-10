@@ -19,6 +19,14 @@ foreach ($name in $live.Keys) {
 $game = @(Get-Process | Where-Object { $_.ProcessName -like '*Spectre*' })
 "game processes: $($game.Count)"
 if ($game.Count) { $bad += 'a game process is running' }
+# Applications the owner had in front when a session was refused: no session starts while one of them still runs,
+# in front or not. Their names stay in a local file under logs (which is not in the repository), one per line.
+$holdFile = Join-Path $root 'logs\hold-while-running.txt'
+if (Test-Path -LiteralPath $holdFile) {
+    $held = @(Get-Content -LiteralPath $holdFile | Where-Object { $_ -and (Get-Process -Name $_ -ErrorAction SilentlyContinue) })
+    "applications on the hold list still running: $($held.Count)"
+    if ($held.Count) { $bad += 'an application of the owner that was in front at an earlier refusal is still running' }
+}
 $transcript = Join-Path $root "logs\hands-off-$Tag.txt"
 if (Test-Path -LiteralPath $transcript) { $bad += "a transcript of $Tag exists" }
 if (-not (Test-Path -LiteralPath (Join-Path $root $Command))) { $bad += "no command $Command" }
