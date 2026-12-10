@@ -1,0 +1,78 @@
+diff --git a/mod/candidate/finish-practice-readiness.js b/mod/candidate/finish-practice-readiness.js
+index d5991e5..15927a8 100644
+--- a/mod/candidate/finish-practice-readiness.js
++++ b/mod/candidate/finish-practice-readiness.js
+@@ -37,7 +37,7 @@
+   throw Error('A required local recovery stage is absent');
+  if(expected===3){
+   const presentation=global.localThreeBodyPresentation;
+-  if(!presentation||typeof presentation.report!=='function'||!presentation.report().active)
++  if(presentation&&(typeof presentation.report!=='function'||!presentation.report().active))
+    throw Error('Three-body Practice presentation is not active');
+  }
+  state.release(pc);
+diff --git a/tools/start-merged.ps1 b/tools/start-merged.ps1
+index 72e2bd4..96d826a 100644
+--- a/tools/start-merged.ps1
++++ b/tools/start-merged.ps1
+@@ -26,6 +26,11 @@ if ($ThreeBodies) {
+     . (Join-Path $PSScriptRoot 'three-body-practice.ps1')
+     Write-Output 'Three-body Practice selected. Alpha is yellow, Beta is blue, and Omega is red.'
+ }
++# Three bodies on the in-game setup route (tools/pending/three-body; kept here since the session threebody2b): a
++# bridge from v81 on knows the travel word 'threebodies'. The range's own game mode then makes three bodies, and
++# the same setup steps as for two run inside the game in one pass. Earlier builds keep the route above.
++$threeBodyBatch = [bool]($ThreeBodies -and $lifecycle -and $selectedBuild.version -ge 81)
++if ($threeBodyBatch) { Write-Output "Three bodies through the in-game setup (build v$($selectedBuild.version), travel word threebodies)." }
+ if ($CandidateReadiness -and $RecoveryMode -ne 'NativeLocal') { throw 'Candidate readiness requires NativeLocal recovery.' }
+ if (($CandidateWeaponEffects -or $CandidateWeaponPresentation) -and $RecoveryMode -ne 'NativeLocal') { throw 'Candidate weapon presentation requires NativeLocal recovery.' }
+ if ($CandidateWeaponEffects -and $CandidateWeaponPresentation) { throw 'Choose one weapon candidate.' }
+@@ -192,13 +197,13 @@ try {
+     $session.state='loading-range'
+     Write-PracticeSession $session $runtime
+     Write-Output 'Loading the local practice range...'
+-    if ($lifecycle -and !$ThreeBodies) {
++    if ($lifecycle -and (!$ThreeBodies -or $threeBodyBatch)) {
+         if (!$CandidateReadiness -or !$CandidateWeaponPresentation -or $RecoveryMode -ne 'NativeLocal') { throw 'The in-game range setup requires the complete NativeLocal build.' }
+         Write-RangeSetupManifest (Join-Path $runtime 'range-setup-manifest.txt') ([int]$selectedBuild.version)
+         Remove-Item -LiteralPath (Join-Path $runtime 'range-lifecycle.json') -ErrorAction SilentlyContinue
+         # A pending copy left by an earlier replace that failed belongs to an earlier request.
+         Remove-Item -LiteralPath (Join-Path $runtime 'range-lifecycle.json.tmp') -ErrorAction SilentlyContinue
+-        $request = Send-LocalCommand 'rangebatch'
++        $request = Send-LocalCommand $(if ($threeBodyBatch) { 'rangebatch:threebodies' } else { 'rangebatch' })
+         $deadline = [datetime]::UtcNow.AddSeconds(120)
+         do {
+             Start-Sleep -Milliseconds 250
+@@ -213,7 +218,8 @@ try {
+         if ($effectsResult.candidate -ne $presentationStatusVersion) { throw 'The loaded weapon presentation build does not match the selected build.' }
+         $readyLine = Get-Content -LiteralPath (Join-Path $root 'logs/range-setup-result.txt') | Where-Object { $_ -match 'finish-practice-readiness\.js\tok\t' } | Select-Object -Last 1
+         if ($readyLine) { ($readyLine -split "`t")[4] | Set-Content -LiteralPath (Join-Path $root 'logs/practice-readiness-latest.json') }
+-        Write-Output "Original two-body practice range loaded ($RecoveryMode, v$($selectedBuild.version)): $($life.total) setup steps ran in-game in $($life.setupMs) ms. Recovery is incomplete; see SPECTRE-MERGED.md for verified behavior and remaining issues."
++        if ($threeBodyBatch) { Write-Output "Three-body practice range loaded ($RecoveryMode, v$($selectedBuild.version)): $($life.total) setup steps ran in-game in $($life.setupMs) ms. Swapping and the puck go round the three bodies; puck colours, labels and the choice of the other teammate are not in yet." }
++        else { Write-Output "Original two-body practice range loaded ($RecoveryMode, v$($selectedBuild.version)): $($life.total) setup steps ran in-game in $($life.setupMs) ms. Recovery is incomplete; see SPECTRE-MERGED.md for verified behavior and remaining issues." }
+         $session.state='range'
+         Write-PracticeSession $session $runtime
+         # Nothing is sent to the game while the player is in the range.
+diff --git a/tools/test-practice-readiness.cjs b/tools/test-practice-readiness.cjs
+index 59a61ea..64e1f51 100644
+--- a/tools/test-practice-readiness.cjs
++++ b/tools/test-practice-readiness.cjs
+@@ -89,12 +89,16 @@ test('three-body readiness requires visible inactive bodies, distinct spawns and
+  const two=range(2);two.target=null;two.pawns[1].bHidden=true;two.pawns[1].K2_GetActorLocation=two.pawns[0].K2_GetActorLocation;
+  assert.equal(two.finish().avatars,2);
+ });
+-test('three-body input stays blocked until the presentation reports active',()=>{
+- const f=range();delete f.context.localThreeBodyPresentation;
++test('three-body input stays blocked while an installed presentation does not report active',()=>{
++ const f=range();f.context.localThreeBodyPresentation={};
+  assert.throws(f.finish,/presentation/);assert.equal(f.pc.reasons.ability.size,1);
+  f.context.localThreeBodyPresentation={report:()=>({active:false})};assert.throws(f.finish,/presentation/);
+  f.context.localThreeBodyPresentation.report=()=>({active:true});assert.equal(f.finish().ready,true);
+ });
++test('three bodies are ready without a presentation on the in-game setup route, which installs none',()=>{
++ const f=range();delete f.context.localThreeBodyPresentation;assert.equal(f.finish().ready,true);
++ const g=range();g.context.localThreeBodyPresentation=null;assert.equal(g.finish().avatars,3);
++});
+ test('swap validation checks every body and rolls back a failed delegate registration',()=>{
+  for(const change of [
+   f=>f.pawns[0].swaps.push(f.pawns[2].swaps.pop()),
