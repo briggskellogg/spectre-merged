@@ -15,7 +15,9 @@
 // It installs nothing, calls no setter and no function of the game other than
 // getters, and it never presses Fire or the confirm action: every case ends by
 // putting the puck away with the original cancel and, if a swap happened, by
-// swapping back with the original swap, and says whether that succeeded.
+// swapping back with the original swap, then taking the start item again with
+// its own equip action and lowering a raised sight with AltFire if needed, and
+// says whether that succeeded.
 // It must only run with nobody at the controls. Its own check is small:
 // nothing is sent unless the view has been still for the first 450 ms and none
 // of twelve keys is down then or between cases (the default movement keys, the
@@ -30,9 +32,14 @@
 // 181): DualityEquipment (the puck), UseDualitySwap (the swap), AbilityCancel
 // (the throw's own cancel, bundle 16264-16266). AltFire only to lower a sight
 // that the cancel's key raised, as mod/probe/feel-probe-start.js 141-143 does.
+// The equip action of the item held at the start (GetItemEquipInputName, for
+// example SecondaryWeapon) only if another item is in hand after a case.
 //
-// The three cases, each from the same base (starting body in control, no puck
-// in hand, no swap under way, no redeploy registered):
+// The three cases, each from the same base ("as before"): the starting body in
+// control, the item in hand the one held at the start (so not the puck), no swap
+// machine active (running or queued), no redeploy registered, the sight down
+// (the aim fraction at most 0.05, or at most the value read at the start), no
+// test input held and no release of one that failed.
 //   second-press   the puck action (held 150 ms); once the throw is aiming and
 //                  600 ms more, the puck action again (a 40 ms tap). What is in
 //                  hand and the throw's state before, 300 ms after and 1500 ms
@@ -54,20 +61,34 @@
 //                  is pressed and the case has no answer.
 // After each case the puck is put away with the cancel and the 1.2 s after it
 // are watched as well ('swap-after-put-away-...' under 'restore'): a swap press
-// that the puck had blocked may be replayed at that moment.
+// that the puck had blocked may be replayed at that moment. Then the body is
+// swapped back if needed, the item held at the start is taken again with its own
+// equip action if another is in hand, and a sight left up is lowered with one
+// AltFire press (not while it is already falling); the aim fraction is read again
+// after that press and 'restore.aim-dropped' says whether it came down.
 // For every press: at how many timer ticks the game's own
 // LibSpectreGameplay.IsPlayerActionHeld(pawn, action) (bundle 10751, 10935)
 // said yes while the test input held it, and in the 200 ms after the release.
-// "A swap started" = a swap ability's SwapSM is active on some body (found the
-// way mod/restore-local-swap-queue.js 16-18 finds it) or the body in control
-// changed.
+// "A swap started" = the body in control changed, or a swap ability's SwapSM
+// (found the way mod/restore-local-swap-queue.js 16-18 finds it) ran a state that
+// is not a queued one. A machine that is active only in a queued state (bundle
+// 19876-19893: a swap pressed during a redeploy, during the cooldown, or at death)
+// is '-machine-active' but not '-started'; the states are listed in '-states'.
+// A swap still queued when the run ends is said in 'state.swap-queued-at-end'.
+// A release of a test input that throws is kept in 'state.releases-failed' and
+// makes "as before" fail.
 //
 // Words (global.scriptStageWord, from the runner's 'script:' stage):
 //   run        start the three cases; returns at once. About 20 to 30 s. After
-//              55 s no further case is started and a case under way is cut
+//              38 s no further case is started and a case under way is cut
 //              short and PUT BACK (the same steps as after every case); after
-//              80 s the probe ends whatever it is doing. The stage list waits
-//              longer than that before it asks for the result.
+//              80 s the probe ends whatever it is doing. The caps of the putting
+//              back add up to 39.2 s; with 2 s for the timer's own steps the
+//              worst-case putting back after the soft end ends by 79.2 s, inside
+//              the hard end ('setup.caps' gives the numbers). The stage list
+//              waits longer than 80 s before it asks for the result.
+//              It refuses to start without a swap machine to watch, without a
+//              readable aim fraction, or outside "as before".
 //   state      (default) progress
 //   collect    the setup, each case with its marks, presses, findings and how
 //              it was put back
@@ -75,7 +96,8 @@
 //              changes; columns in the reply)
 //   stop       end now, releasing what the probe holds. It puts nothing back
 //              (the next stage would start in the middle of it); the reply's
-//              'base-now' says whether the range is as the run found it.
+//              'base-now' says whether the range is as the run found it, and
+//              'swap-queued-now' whether a swap machine is in a queued state.
 // A reading that fails becomes the text 'ERROR: ...' or, in a row, null. Labels
 // are lower-case and hyphenated on purpose: the engine rewrites reflected names
 // in script text, string literals included.
@@ -125,11 +147,17 @@
  function make(pc){
   const PUCK='DualityEquipment',SWAP='UseDualitySwap',CANCEL='AbilityCancel',AIM='AltFire',PUCK_SLOT=32;
   const SHORT={};SHORT[PUCK]='puck';SHORT[SWAP]='swap';SHORT[CANCEL]='cancel';SHORT[AIM]='aim';
-  const RUN_CAP=80000,SOFT_CAP=55000,ROW_CAP=1500,ROWS_PER_PAGE=450,AFTER_UP=200;
+  const RUN_CAP=80000,SOFT_CAP=38000,ROW_CAP=1500,ROWS_PER_PAGE=450,AFTER_UP=200,ADS_DOWN=0.05,TICK_SLACK=2000;
+  // The caps of the putting back, in the order of its steps (ms). SOFT_CAP + their sum + TICK_SLACK <= RUN_CAP:
+  // a case cut at the soft end is put back in full before the hard end, if a timer step takes at most 140 ms.
+  const PUT={swapEnd:6000,putAway:1500,replayWatch:1200,swapEnd2:6000,swapBack:7000,swapSettle:5000,swapBackAgain:7000,
+   putAwayAgain:1500,baseItem:2000,settle:500,aimLook:400,aimBack:700,last:400};
+  const RESTORE_WORST=Object.keys(PUT).reduce((sum,k)=>sum+PUT[k],0);
   const COLUMNS=['case','ms','hand','puck-in-hand','ability-active','throw-running','throw-state','swap-running','swap-state',
    'control','puck-held','swap-held','down','redeploy'];
   const self={version:1,controller:pc,running:false,why:'',began:0,ended:0,ticks:0,errors:[],cases:[],rows:[],dropped:0,names:[],
-   held:new Map(),presses:[],program:[],at:0,waiting:null,answer:null,current:null,watch:null,timer:null,setup:null,lastKey:'',winding:''};
+   held:new Map(),presses:[],program:[],at:0,waiting:null,answer:null,current:null,watch:null,timer:null,setup:null,lastKey:'',winding:'',
+   unreleased:[],queuedAtEnd:null};
   const ps=pc.PlayerState;
   const input=UMTInputBlueprintFunctionLibrary['^AAgNh6FqdtXuHkP3IqNE87lBE'];
   const fail=e=>{if(self.errors.length<24)self.errors.push(String(e).slice(0,150));};
@@ -174,6 +202,10 @@
   };
   const bodies=()=>{try{return Array.from(ps.AvatarStates).map(s=>s.getPawn());}catch(e){return [];}};
   const bodyIndex=pawn=>self.setup?self.setup.pawns.indexOf(pawn):-1;
+  const adsNow=()=>read(()=>Math.round(pawnNow().GetADSFrac()*1000)/1000);
+  // Down: at most 0.05, or at most what it was at the start.
+  const sightDown=ads=>typeof ads==='number'&&(ads<=ADS_DOWN||(!!self.setup&&typeof self.setup.ads==='number'&&ads<=self.setup.ads+0.001));
+  const queuedName=name=>String(name).toLowerCase().indexOf('queued')>=0;
   const swapNow=()=>{
    if(!self.setup||!self.setup.swaps.length)return {running:null,name:null,body:null};
    for(const entry of self.setup.swaps){
@@ -194,15 +226,24 @@
     'swap-action-held':q(()=>LibSpectreGameplay.IsPlayerActionHeld(pawn,SWAP)),
     'ads-frac':read(()=>Math.round(pawn.GetADSFrac()*1000)/1000)};
   };
-  // True, or the text of what is not as a case must find it.
+  // A swap machine active in a queued state: its name; false if none is; null without a machine to read.
+  const queuedNow=()=>{const sw=swapNow();if(sw.running===null)return null;return sw.running===true&&queuedName(sw.name)?sw.name:false;};
+  // True, or the text of what is not as a case must find it ("as before").
   const base=()=>{
    const pawn=pawnNow();
    if(!pawn||pawn!==self.setup.pawn)return 'another body is in control';
-   if(isPuck(handOf(pawn)))return 'the puck is in hand';
-   if(swapNow().running===true)return 'a swap is under way';
+   const hand=handOf(pawn);
+   if(isPuck(hand))return 'the puck is in hand';
+   if(hand!==self.setup.base)return 'another item is in hand ('+kindof(hand)+'; at the start '+kindof(self.setup.base)+')';
+   const sw=swapNow();
+   if(sw.running===true)return 'a swap machine is active ('+sw.name+')';
    if(read(()=>ps.GetActiveRedeployActor()))return 'a redeploy actor is registered';
    if(read(()=>ps.IsRedeployInProgress())===true)return 'a redeploy is in progress';
+   const ads=adsNow();
+   if(typeof ads!=='number')return 'the aim fraction cannot be read';
+   if(!sightDown(ads))return 'the sight is up (aim fraction '+ads+'; at the start '+self.setup.ads+')';
    if(self.held.size)return 'a test input is still held';
+   if(self.unreleased.length)return 'a release of the test input failed ('+self.unreleased.map(u=>u.action).join(', ')+')';
    return true;
   };
 
@@ -217,7 +258,14 @@
    if(c)c.presses.push(record);
    return record;
   };
-  const releaseAll=()=>{for(const action of Array.from(self.held.keys())){try{input(pc,action,1);}catch(e){fail(e);}self.held.delete(action);}};
+  // A release that throws is kept: the engine may still hold the press, so "as before" fails on it.
+  const release=action=>{
+   const entry=self.held.get(action);
+   try{input(pc,action,1);}catch(e){fail(e);if(self.unreleased.length<12)self.unreleased.push({action:SHORT[action]||'base-item',ms:now(),error:bad(e)});}
+   if(entry&&entry.record['up-ms']===null)entry.record['up-ms']=now();
+   self.held.delete(action);
+  };
+  const releaseAll=()=>{for(const action of Array.from(self.held.keys()))release(action);};
   const sampleHeld=()=>{
    const t=now();
    for(const record of self.presses){
@@ -236,21 +284,25 @@
    'yes-after-release':record['yes-after-release']});
 
   // ---- the watch for a swap, from a press on
-  const startWatch=()=>{self.watch={since:now(),started:false,'first-ms':null,states:[],'body-changed':false};return self.watch;};
+  // Started: the body changed, or the machine ran a state that is not a queued one. Active: any state at all.
+  const startWatch=()=>{self.watch={since:now(),started:false,active:false,'first-ms':null,states:[],'body-changed':false};return self.watch;};
   const feedWatch=()=>{
    const w=self.watch;
    if(!w)return;
    const sw=swapNow(),other=pawnNow()!==self.setup.pawn;
-   if(sw.running===true||other){
-    if(!w.started){w.started=true;w['first-ms']=now()-w.since;}
-    if(other)w['body-changed']=true;
-    if(sw.running===true&&w.states[w.states.length-1]!==sw.name&&w.states.length<12)w.states.push(sw.name);
+   if(sw.running===true){
+    w.active=true;
+    if(w.states[w.states.length-1]!==sw.name&&w.states.length<12)w.states.push(sw.name);
    }
+   if(other||(sw.running===true&&!queuedName(sw.name))){
+    if(!w.started){w.started=true;w['first-ms']=now()-w.since;}
+   }
+   if(other)w['body-changed']=true;
   };
   const endWatch=(target,prefix)=>{
    const w=self.watch;self.watch=null;
    if(!w)return;
-   target[prefix+'-started']=w.started;target[prefix+'-first-ms']=w['first-ms'];
+   target[prefix+'-started']=w.started;target[prefix+'-machine-active']=w.active;target[prefix+'-first-ms']=w['first-ms'];
    target[prefix+'-states']=w.states;target[prefix+'-body-changed']=w['body-changed'];
   };
 
@@ -316,28 +368,43 @@
   const home=()=>pawnNow()===self.setup.pawn&&swapIdle();
   const away=()=>!puckInHand();
   const RESTORE=[
-   c=>{c.restore={steps:[]};return {until:swapIdle,cap:7000};},
+   c=>{c.restore={steps:[]};return {until:swapIdle,cap:PUT.swapEnd};},
    (c,w)=>{
     c.restore['swap-ended']=w.met;
-    if(puckInHand()){c.restore.steps.push('cancel');startWatch();press(CANCEL,60,c,'put-away');return {until:away,cap:1500};}
+    if(puckInHand()){c.restore.steps.push('cancel');startWatch();press(CANCEL,60,c,'put-away');return {until:away,cap:PUT.putAway};}
     c.restore['swap-after-put-away-started']='not applicable: the puck was already out of the hand';
    },
-   c=>{if(self.watch)return {wait:1200};},
-   c=>{endWatch(c.restore,'swap-after-put-away');return {until:swapIdle,cap:7000};},
-   c=>{if(pawnNow()!==self.setup.pawn){c.restore.steps.push('swap-back');press(SWAP,60,c,'swap-back');return {until:home,cap:8000};}},
-   c=>{if(pawnNow()!==self.setup.pawn)return {until:swapIdle,cap:6000};},
-   c=>{if(pawnNow()!==self.setup.pawn){c.restore.steps.push('swap-back-again');press(SWAP,60,c,'swap-back-again');return {until:home,cap:8000};}},
-   c=>{c.restore['body-restored']=pawnNow()===self.setup.pawn;if(puckInHand()){c.restore.steps.push('cancel-again');press(CANCEL,60,c,'put-away-again');return {until:away,cap:1500};}},
-   c=>{if(puckInHand()&&self.setup.baseAction){c.restore.steps.push('base-item');press(self.setup.baseAction,60,c,'base-item');return {until:away,cap:2000};}},
-   c=>{c.restore['puck-away']=!puckInHand();return {wait:500};},
-   c=>{const ads=read(()=>pawnNow().GetADSFrac());c.restore['ads-frac']=ads;if(typeof ads==='number'&&ads>0.5){c.restore.steps.push('aim-toggle-back');press(AIM,90,c,'aim-back');return {wait:700};}},
-   c=>{c.marks['after-restore']=snap();const b=base();c.restore.base=b===true?'as before':b;if(b!==true){c['left-behind']=b;stop('could-not-restore');}return {wait:400};}
+   c=>{if(self.watch)return {wait:PUT.replayWatch};},
+   c=>{endWatch(c.restore,'swap-after-put-away');return {until:swapIdle,cap:PUT.swapEnd2};},
+   c=>{if(pawnNow()!==self.setup.pawn){c.restore.steps.push('swap-back');press(SWAP,60,c,'swap-back');return {until:home,cap:PUT.swapBack};}},
+   c=>{if(pawnNow()!==self.setup.pawn)return {until:swapIdle,cap:PUT.swapSettle};},
+   c=>{if(pawnNow()!==self.setup.pawn){c.restore.steps.push('swap-back-again');press(SWAP,60,c,'swap-back-again');return {until:home,cap:PUT.swapBackAgain};}},
+   c=>{c.restore['body-restored']=pawnNow()===self.setup.pawn;if(puckInHand()){c.restore.steps.push('cancel-again');press(CANCEL,60,c,'put-away-again');return {until:away,cap:PUT.putAwayAgain};}},
+   // The item held at the start, taken again with its own equip action if another one is in hand.
+   c=>{if(pawnNow()===self.setup.pawn&&handOf(pawnNow())!==self.setup.base&&self.setup.baseAction){c.restore.steps.push('base-item');press(self.setup.baseAction,60,c,'base-item');return {until:()=>handOf(pawnNow())===self.setup.base,cap:PUT.baseItem};}},
+   c=>{c.restore['puck-away']=!puckInHand();c.restore['item-as-at-start']=handOf(pawnNow())===self.setup.base;return {wait:PUT.settle};},
+   // The sight: read, read again a moment later, and only if it is up and not already falling, one AltFire press.
+   c=>{const ads=adsNow();c.restore['ads-frac']=ads;c.restore['ads-at-start']=self.setup.ads;c.restore['aim-back-pressed']=false;c.restore['aim-dropped']=null;
+    if(typeof ads==='number'&&!sightDown(ads)){c.sightSeen=ads;return {wait:PUT.aimLook};}},
+   c=>{
+    if(c.sightSeen===undefined)return;
+    const ads=adsNow();c.restore['ads-frac-before-aim-back']=ads;
+    if(typeof ads==='number'&&!sightDown(ads)&&ads>=c.sightSeen-0.01){c.restore.steps.push('aim-toggle-back');c.restore['aim-back-pressed']=true;press(AIM,90,c,'aim-back');}
+    return {wait:PUT.aimBack};
+   },
+   c=>{
+    if(c.sightSeen===undefined)return;
+    const ads=adsNow();c.restore['ads-frac-after-aim-back']=ads;
+    c.restore['aim-dropped']=c.restore['aim-back-pressed']?sightDown(ads):null;
+   },
+   c=>{c.marks['after-restore']=snap();const b=base();c.restore.base=b===true?'as before':b;if(b!==true){c['left-behind']=b;stop('could-not-restore');}return {wait:PUT.last};}
   ];
   const program=()=>{
    const list=[];
    let start=null;
-   list.push({fn:()=>{start=view();return {wait:450};}});
-   list.push({fn:()=>{if(turned(view(),start,0.02)||keyDown())stop('player-active-before-start');}});
+   // The still-view check: a view that cannot be read stops the run; nothing is pressed without the check.
+   list.push({fn:()=>{try{start=view();}catch(e){fail(e);stop('view-unreadable');return;}return {wait:450};}});
+   list.push({fn:()=>{let moved=true;try{moved=turned(view(),start,0.02)||keyDown();}catch(e){fail(e);stop('still-check-failed');return;}if(moved)stop('player-active-before-start');}});
    for(const pair of CASES){
     const c={name:pair[0],ran:false,why:'',marks:{},presses:[],findings:{},restore:null};
     self.cases.push(c);
@@ -375,6 +442,7 @@
    if(self.timer!==null){try{clearInterval(self.timer);}catch(e){}self.timer=null;}
    letGo();
    self.watch=null;self.waiting=null;
+   try{self.queuedAtEnd=queuedNow();}catch(e){self.queuedAtEnd=bad(e);}
    // An end inside a case: nothing was put back. Said on the case, with what the base reads now.
    const c=self.current;
    if(why!=='finished'&&underWay(c)&&!c['left-behind']){
@@ -410,7 +478,7 @@
    if(LibGameplay.GetPlayerController(GWorld,0)!==pc){stop('controller-changed');return;}
    const wall=Date.now();
    for(const pair of Array.from(self.held.entries())){
-    if(wall>=pair[1].until){try{input(pc,pair[0],1);}catch(e){fail(e);}pair[1].record['up-ms']=now();self.held.delete(pair[0]);}
+    if(wall>=pair[1].until)release(pair[0]);
    }
    sampleHeld();
    feedWatch();
@@ -437,7 +505,8 @@
     const step=self.program[self.at++];
     self.current=step.c||null;
     let asked=null;
-    try{asked=step.fn(step.c,self.answer||{met:true,ms:0});}catch(e){fail(e);if(step.c)step.c.error=bad(e);}
+    // A step outside a case (the still-view check, the end) that throws stops the run; inside a case it is said on the case.
+    try{asked=step.fn(step.c,self.answer||{met:true,ms:0});}catch(e){fail(e);if(step.c)step.c.error=bad(e);else{stop('step-threw');return;}}
     self.answer=null;
     if(asked&&self.running)self.waiting=Object.assign({since:Date.now()},asked);
    }
@@ -460,12 +529,17 @@
    });
    let baseAction='';
    if(hand){const v=read(()=>pawn.GetItemEquipInputName(hand));baseAction=v&&String(v)!=='None'?String(v):'';}
-   self.setup={pawn:pawn,pawns:pawns,swaps:swaps,baseAction:baseAction,base:hand};
+   self.setup={pawn:pawn,pawns:pawns,swaps:swaps,baseAction:baseAction,base:hand,ads:null};
+   self.setup.ads=adsNow();
    self.view={'in-control':label(pawn),bodies:pawns.map(label),'control-index':pawns.indexOf(pawn),hand:kindof(hand),
     'hand-equip-action-found':!!baseAction,'puck-item':label(puck),'puck-ability':label(throwOf(pawn).ability),
     'swap-machines':swaps.length,'held-getter-kind':q(()=>typeof LibSpectreGameplay.IsPlayerActionHeld),
+    'ads-at-start':self.setup.ads,
+    caps:{'soft-ms':SOFT_CAP,'hard-ms':RUN_CAP,'restore-worst-ms':RESTORE_WORST,'tick-slack-ms':TICK_SLACK,'fits':SOFT_CAP+RESTORE_WORST+TICK_SLACK<=RUN_CAP},
     next:q(()=>label(ps.GetNextUncontrolledAvatar()))};
    if(!puck)return {started:false,error:'ERROR: the body in control has no item in the puck slot',setup:self.view};
+   // Without a swap machine a swap under way or queued could not be seen, and the putting back could not wait for one.
+   if(!swaps.length)return {started:false,error:'ERROR: no swap machine found on the bodies',setup:self.view};
    const b=base();
    if(b!==true)return {started:false,error:'ERROR: base not met: '+b,setup:self.view};
    self.program=program();self.at=0;self.began=Date.now();self.running=true;
@@ -480,7 +554,8 @@
     'ms-per-tick':self.ticks?Math.round(ms/self.ticks*100)/100:null,
     step:self.at,steps:self.program.length,'case':self.current?self.current.name:null,rows:self.rows.length,dropped:self.dropped,
     'row-pages':Math.ceil(self.rows.length/ROWS_PER_PAGE),
-    held:Array.from(self.held.keys()).map(a=>SHORT[a]||'base-item'),'base-now':b,errors:self.errors};
+    held:Array.from(self.held.keys()).map(a=>SHORT[a]||'base-item'),'base-now':b,'releases-failed':self.unreleased,
+    'swap-queued-now':self.setup?q(()=>queuedNow()):null,'swap-queued-at-end':self.running?null:self.queuedAtEnd,errors:self.errors};
   };
   self.collect=()=>({state:self.report(),setup:self.view||null,
    cases:self.cases.map(c=>({name:c.name,ran:c.ran,why:c.why,began:c.began===undefined?null:c.began,ended:c.ended===undefined?null:c.ended,

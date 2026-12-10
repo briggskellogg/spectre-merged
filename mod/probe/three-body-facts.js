@@ -9,6 +9,15 @@
 // a getter written in the game's script is counted and never run. That an engine
 // getter only hands out the stored value is INFERRED from how reflected members
 // behave, not shown for every member, so 'slots' stays last in a session.
+// An engine getter is told by Function.prototype.toString.call(getter) holding
+// '[native code]' (the getter's own toString is never asked: a script getter could
+// bring one). A bound function or a Proxy of a function would pass that test too;
+// the bundle defines no property with a bound getter and its only two 'new Proxy'
+// are MobX's (READ), so that case is not expected, not excluded.
+// One level down, 'slots' goes only into values handed out by an engine getter,
+// never into a plain field of the player state: a plain field can hold a script
+// object (a MobX Proxy, for example), and listing or reading its members would run
+// that object's own traps. So no script of the game's runs in 'slots'.
 // Design: tools/pending/three-body/design.md, "Stage 0" and "Second reading".
 // Terms: tools/pending/three-body/stage0/terms.md. Reader: tools/read-three-body-stage0.py.
 //
@@ -30,8 +39,10 @@
 //             is for what it became ('needles' in the reply says so). Nothing
 //             is done to get around the engine's rewriting of names.
 //   slots     LAST IN A SESSION. Reads every accessor of the player state once
-//             (and, one level down, of the structs and plain objects it holds:
-//             not actors, not components) and names those whose value is the
+//             (and, one level down, of the structs and objects its ENGINE GETTERS
+//             hand out: not actors, not components, not plain fields' values;
+//             2.5 s in all, checked at every name and every read; one read has no
+//             bound of its own) and names those whose value is the
 //             next body's avatar state, the next body, the active avatar state
 //             or the body in control, with whether the descriptor has a setter;
 //             and, apart ('id-matches'), number members equal to the next
@@ -257,7 +268,7 @@
  // Is the getter the engine's own (a reflected member: reading it hands out the stored value and runs no
  // script)? Seen from its text alone; the getter is not called for this. A getter written in the game's
  // script is never read by 'members' or 'slots': what it does besides answering is not known.
- function engineGetter(d){try{return !!d&&typeof d.get==='function'&&String(d.get).indexOf('[native code]')>=0;}catch(e){return false;}}
+ function engineGetter(d){try{return !!d&&typeof d.get==='function'&&Function.prototype.toString.call(d.get).indexOf('[native code]')>=0;}catch(e){return false;}}
  function notRead(){return 'a getter written in script: not read';}
  function valueKind(object,key){
   return q(()=>{const v=object[key];if(v===undefined)return 'undefined';if(v===null)return 'null';
@@ -323,6 +334,7 @@
    try{names=Object.getOwnPropertyNames(current);}catch(e){break;}
    for(const key of names){
     if(seen.has(key)||key==='constructor')continue;
+    if(!within()){cut=true;break;}
     seen.add(key);
     let d=null;
     try{d=Object.getOwnPropertyDescriptor(current,key);}catch(e){d=null;}
@@ -333,8 +345,9 @@
     // Plain data members count too (a script-side field, or a struct's own fields); functions never.
     if(!accessor&&(typeof d.value==='function'||d.value===undefined))continue;
     if(found.length>=cap){cut=true;break;}
-    found.push([key,accessor?typeof d.set==='function':d.writable===true,depth]);
+    found.push([key,accessor?typeof d.set==='function':d.writable===true,depth,accessor]);
    }
+   if(cut)break;
    try{current=Object.getPrototypeOf(current);}catch(e){break;}
    depth++;
   }
@@ -350,7 +363,7 @@
   const which=v=>{for(const t of targets)if(v===t[1])return t[0];return null;};
   const nextId=NS?q(()=>NS.getAvatarId()):null,NID=typeof nextId==='number'?nextId:null;
   const res={'next-pawn':shown(nextPawn),'next-avatar-state':shown(nextState),'next-avatar-id':nextId,'pawn-in-control':shown(control),'active-avatar-state':shown(active),
-   evaluated:0,'read-errors':0,'script-getters-left-alone':0,matches:[],'id-matches':[],'id-matches-total':0,holders:0,'holders-not-read':[],truncated:false,
+   evaluated:0,'read-errors':0,'script-getters-left-alone':0,'plain-objects-not-entered':0,matches:[],'id-matches':[],'id-matches-total':0,holders:0,'holders-not-read':[],truncated:false,
    'id-note':'id-matches are number members equal to the next body\'s avatar id; a number can be equal by chance'};
   if(!NP){res.error='ERROR: no next body to look for';return res;}
   const match=(path,key,setter,equals,level,inner)=>{if(res.matches.length<60)res.matches.push({path:String(path).slice(0,160),
@@ -377,7 +390,9 @@
     if(w){match(prefix+key,key,entry[1],w,entry[2],deeper?'player-state':'held-object');continue;}
     if(Array.isArray(v)){for(let i=0;i<v.length&&i<16;i++){const e=which(v[i]);if(e)match(prefix+key+'['+i+']',key,entry[1],e,entry[2],'array');}continue;}
     if(!deeper)continue;
-    // One level down: structs and plain objects only. Actors and components are left alone.
+    // One level down: only what an engine getter handed out (entry[3]), never a plain field's value, which may be
+    // a script object with traps of its own. Actors and components are left alone.
+    if(entry[3]!==true){res['plain-objects-not-entered']++;continue;}
     let actor=true;
     try{actor=typeof v.K2_GetActorLocation==='function'||typeof v.GetOwner==='function'||typeof v.K2_GetComponentLocation==='function';}catch(e){actor=true;}
     if(!actor)later.push([key,v]);

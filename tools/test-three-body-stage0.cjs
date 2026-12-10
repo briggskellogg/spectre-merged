@@ -86,7 +86,7 @@ function fixture(options={}){
   constructor(kind,state,owner){super(kind,[new MeshPart('Mesh1P',{toString:()=>'[SK_Arms]',assetPath:'/Game/Arms'},[baseMaterial])],[]);
    this.AvatarState=state;state.pawn=this;this.owner=owner;this.bHidden=false;this.hand=null;this.swap=null;}
   GetPrimaryEquippedItem(){return this.hand;} IsAlive(){return true;} GetOwningPlayerState(){return this.owner;}
-  K2_GetActorLocation(){return {X:100.4,Y:-20.2,Z:90};} GetControlRotation(){return {Pitch:0,Yaw:sim.yaw};}
+  K2_GetActorLocation(){return {X:100.4,Y:-20.2,Z:90};} GetControlRotation(){if(options.viewThrows)throw Error('no view');return {Pitch:0,Yaw:sim.yaw};}
   GetADSFrac(){return sim.ads;} GetItemEquipInputName(item){return item.action;}
   GetController(){return this.owner===player?(bodies[sim.control]===this?pc:null):(this.AvatarState.n===0?botController:null);}
   GetSpectreAbilitySystemComponent(){return {ActivatableAbilities:{Items:[{ReplicatedInstances:this.swap?[this.swap]:[]}]}};}
@@ -124,7 +124,7 @@ function fixture(options={}){
 
  const sim={control:0,yaw:90,ads:0,pending:null,handAt:0,aimAt:0,active:false,state:'',swap:{active:false,from:0,flipAt:0,endAt:0,flipped:true},down:new Set(),buffered:false};
  const player=new PlayerState('BP_SpectrePlayerState_C',false),dummyState=new PlayerState('BP_SpectrePlayerState_C',true);
- const bodies=[],bases=[],pucks=[];
+ const bodies=[],bases=[],pucks=[],others=[];
  for(let i=0;i<2;i++){
   const state=new AvatarState(i);state.owner=player;player.states.push(state);
   const pawn=new Pawn('BP_Spectre_Pawn_FT_C',state,player);
@@ -134,9 +134,9 @@ function fixture(options={}){
   puck.ability={toString:()=>'[GA_RedeployThrow_C_1]',ProjectileMesh:puckMesh,
    ThrowSM:new Machine(()=>({active:sim.active&&sim.control===i,name:sim.active&&sim.control===i?sim.state:''}))};
   Object.defineProperty(puck.ability,'bIsActive',{get:()=>sim.active&&sim.control===i});
-  pawn.swap={toString:()=>'[GA_Swap_C_'+i+']',SwapSM:new Machine(()=>({active:sim.swap.active&&sim.swap.from===i,name:sim.swap.active?'StartTransfer':''}))};
+  pawn.swap={toString:()=>'[GA_Swap_C_'+i+']',SwapSM:new Machine(()=>({active:sim.swap.active&&sim.swap.from===i,name:sim.swap.active?(sim.swap.name||'StartTransfer'):''}))};
   pawn.hand=base;state.items=[base,puck];
-  bodies.push(pawn);bases.push(base);pucks.push(puck);
+  bodies.push(pawn);bases.push(base);pucks.push(puck);others.push(new Item('BP_Rifle_Auto_C',1,'PrimaryWeapon',[],[]));
  }
  for(let i=0;i<2;i++){const state=new AvatarState(i);state.owner=dummyState;dummyState.states.push(state);const p=new Pawn('BP_Spectre_Bot_ShootingRange_Dummy_C',state,dummyState);if(i===1)p.bHidden=true;}
  const projectile=new Actor('GAP_RedeployThrowProjectile_C',[new MeshPart('Mesh',puckMesh,[bodyOne,bodyTwo])],[new Effect('Projectile Trail','NS_Puck_Trail',colour(0.2,0.6,1))]);
@@ -145,11 +145,13 @@ function fixture(options={}){
   [new Effect('DiscParticleSystem','NS_Disc',colour(0,0.7,1)),new Effect('ColumnParticleSystem','NS_Column',colour(0,0.7,1))]);
  disc.isDisc=true;disc.PawnToRedeploy=bodies[1];disc.RedeployDiscStateMachine=new Machine(()=>({active:true,name:'Deploy'}));
 
- const putAway=()=>{bodies[sim.control].hand=bases[sim.control];sim.active=false;sim.state='';sim.pending=null;};
+ // cancelOther: the cancel leaves another item in hand than the one held before (the base item's own action brings it back).
+ const putAway=()=>{bodies[sim.control].hand=options.cancelOther?others[sim.control]:bases[sim.control];sim.active=false;sim.state='';sim.pending=null;};
  const startSwap=()=>{if(sim.swap.active)return;putAway();sim.swap={active:true,from:sim.control,flipAt:clock+500,endAt:clock+900,flipped:false};};
  const allow=()=>options.swapWhilePuck==='always'||(options.swapWhilePuck==='before-aim'&&sim.state==='Equipping');
  const input=(controller,action,event)=>{
   calls.inputs.push([clock,action,event]);
+  if(event===1&&options.releaseThrows===action)throw Error('release refused');
   if(event===1){sim.down.delete(action);return;}
   sim.down.add(action);
   const pawn=bodies[sim.control],inHand=pawn.hand===pucks[sim.control];
@@ -158,16 +160,23 @@ function fixture(options={}){
    if(!inHand&&!sim.pending){sim.pending=pucks[sim.control];sim.handAt=clock+100;if(!options.lateMachine&&!options.noEquipTick){sim.active=true;sim.state='Equipping';}}
    else if(inHand&&options.secondPressPutsAway)putAway();
   }else if(action==='UseDualitySwap'){
-   if(sim.active&&!allow()){if(options.bufferReplay)sim.buffered=true;}else startSwap();
+   // queueWhilePuck: the swap goes into a queued state for 600 ms and moves no body (the original's cooldown queue).
+   if(sim.active&&!allow()){if(options.bufferReplay)sim.buffered=true;if(options.queueWhilePuck&&!sim.swap.active)sim.swap={active:true,from:sim.control,flipAt:0,endAt:clock+600,flipped:true,name:'SwapCooldownQueued'};}else startSwap();
   }else if(action==='AbilityCancel'){
    if(inHand&&!options.stuck){putAway();if(sim.buffered){sim.buffered=false;startSwap();}}
+   // cancelAims: the cancel's key (the right mouse button) raises the sight as well.
+   if(options.cancelAims)sim.ads=1;
+  }else if(action==='AltFire'){
+   if(!options.aimStuck)sim.ads=sim.ads>0.5?0:1;
+  }else if(action==='SecondaryWeapon'){
+   if(pawn.hand!==pucks[sim.control])pawn.hand=bases[sim.control];
   }
  };
  const advance=()=>{
   // lateMachine: the old guess (the machine starts with the puck in hand and aims 300 ms later). noEquipTick: no tick shows Equipping.
   if(sim.pending&&clock>=sim.handAt){bodies[sim.control].hand=sim.pending;sim.pending=null;sim.active=true;sim.state=options.lateMachine?'Equipping':'Targeting';sim.aimAt=clock+300;}
   if(sim.active&&sim.state==='Equipping'&&!sim.pending&&options.lateMachine&&clock>=sim.aimAt)sim.state='Targeting';
-  if(sim.swap.active){
+  if(sim.swap.active&&!sim.swap.hold){
    if(!sim.swap.flipped&&clock>=sim.swap.flipAt){sim.control=1-sim.control;sim.swap.flipped=true;}
    if(clock>=sim.swap.endAt)sim.swap.active=false;
   }
@@ -224,13 +233,13 @@ test('no probe holds a call that changes the game',()=>{
  for(const name of FILES){
   const code=source[name].split('\n').filter(line=>!/^\s*\/\//.test(line)).join('\n');
   for(const pattern of [/\.Set[A-Z]\w*\s*\(/,/CreateDynamicMaterialInstance/,/UpdateNextAvatarState\s*\(/,/TryPossessOtherPawn\s*\(/,/\.Add\s*\(/,/\.Broadcast\s*\(/,
-   /\.Possess\s*\(/,/ForceViewRotation/,/ExecuteConsoleCommand/,/LOCALAPPDATA/,/Input\.ini/,/Server[A-Z]\w*\s*\(/,/Spawn\w*\s*\(/,/Destroy\w*\s*\(/])
+   /\.Possess\s*\(/,/\.(Remove|Bind|Unbind|Activate|Deactivate|Execute|Try|Clear|Reset|Apply|Give|Grant|Cancel|End)[A-Z]\w*\s*\(/,/ForceViewRotation/,/ExecuteConsoleCommand/,/LOCALAPPDATA/,/Input\.ini/,/Server[A-Z]\w*\s*\(/,/Spawn\w*\s*\(/,/Destroy\w*\s*\(/])
    assert.equal(pattern.test(code),false,name+' holds '+pattern);
  }
  // The two reading probes send no input at all; only the keys probe knows the engine's test input.
  assert.equal(/UMTInputBlueprintFunctionLibrary/.test(source['three-body-facts']+source['three-body-look']),false);
- // The keys probe names actions, never keys to press: the only key names are the seven it looks at for a hand on the controls.
- assert.deepEqual(source['three-body-keys'].match(/input\(pc,[^)]*\)/g).sort(),['input(pc,action,0)','input(pc,action,1)','input(pc,pair[0],1)']);
+ // The keys probe names actions, never keys to press: the only key names are the twelve it looks at for a hand on the controls.
+ assert.deepEqual(source['three-body-keys'].match(/input\(pc,[^)]*\)/g).sort(),['input(pc,action,0)','input(pc,action,1)']);
 });
 
 test('facts: the named fields of a two-body range, twice, with nothing changed',()=>{
@@ -416,7 +425,10 @@ test('keys: a second press that does nothing, a swap the puck blocks, no replay'
  const c=k.done(),cases=byName(c);
  assert.equal(c.state.running,false);assert.equal(c.state.why,'finished');assert.deepEqual(c.state.errors,[]);assert.deepEqual(c.state.held,[]);
  assert.equal(c.state['base-now'],'as before');assert.equal(c.state.winding,null);assert.ok(c.state['ms-per-tick']>0);
- assert.equal(c.state['row-pages'],c['row-pages']);assert.ok(c.state['ms-running']<55000);
+ assert.equal(c.state['row-pages'],c['row-pages']);assert.ok(c.state['ms-running']<38000,'ms-running '+c.state['ms-running']);
+ // The new fields: no failed release, no swap queued at the end or now, the item and the sight as at the start.
+ assert.deepEqual(c.state['releases-failed'],[]);assert.equal(c.state['swap-queued-at-end'],false);assert.equal(c.state['swap-queued-now'],false);
+ assert.deepEqual(c.setup.caps,{'soft-ms':38000,'hard-ms':80000,'restore-worst-ms':39200,'tick-slack-ms':2000,fits:true});assert.equal(c.setup['ads-at-start'],0);
  const a=cases['second-press'].findings;
  assert.equal(a['puck-in-hand-after-first-press'],true);assert.equal(a['aiming-seen'],true);
  assert.equal(a['second-press-put-the-puck-away'],false);assert.equal(a['throw-state-after-second-press'],'Targeting');
@@ -427,13 +439,14 @@ test('keys: a second press that does nothing, a swap the puck blocks, no replay'
  assert.equal(first.action,'puck');assert.ok(first['held-yes']>10&&first['held-yes']===first.ticks);assert.equal(first['yes-after-release'],0);
  assert.ok(second['hold-ms']===40&&second['held-yes']>3);
  const b=cases['swap-in-hand'].findings;
- assert.equal(b['pressed-before-aiming'],true);assert.equal(b['throw-state-at-swap-press'],'Equipping');assert.equal(b['swap-started'],false);
+ assert.equal(b['pressed-before-aiming'],true);assert.equal(b['throw-state-at-swap-press'],'Equipping');assert.equal(b['swap-started'],false);assert.equal(b['swap-machine-active'],false);
  // The swap is pressed while the throw is in Equipping and the puck still on its way: in hand it would already be aiming.
  assert.equal(b['moment-at-swap-press'],'equipping-puck-pending');assert.equal(b['puck-in-hand-at-swap-press'],false);
  assert.equal(b['puck-pending-at-swap-press'],true);assert.equal(b['puck-ability-active-at-swap-press'],true);assert.equal(b['swap-pressed'],true);
  const d=cases['swap-in-aim'].findings;
  assert.equal(d['swap-during-aim-started'],false);assert.equal(d['cancel-put-the-puck-away'],true);assert.equal(d['swap-after-cancel-started'],false);
- for(const x of c.cases){assert.equal(x.ran,true);assert.equal(x.restore.base,'as before');assert.equal(x.restore['body-restored'],true);assert.equal(x.restore['puck-away'],true);}
+ for(const x of c.cases){assert.equal(x.ran,true);assert.equal(x.restore.base,'as before');assert.equal(x.restore['body-restored'],true);assert.equal(x.restore['puck-away'],true);
+  assert.equal(x.restore['item-as-at-start'],true);assert.equal(x.restore['aim-back-pressed'],false);assert.equal(x.restore['aim-dropped'],null);assert.equal(x.error,null);}
  assert.deepEqual(cases['second-press'].restore.steps,['cancel']);assert.equal(cases['second-press'].restore['swap-after-put-away-started'],false);
  assert.deepEqual(cases['swap-in-aim'].restore.steps,[]);assert.match(cases['swap-in-aim'].restore['swap-after-put-away-started'],/^not applicable/);
  // Only the three original actions were pressed, every press was released, and the throw was never confirmed.
@@ -487,7 +500,7 @@ test('keys: which moment the swap press caught is said, and a missed moment is n
  for(const x of c.cases)assert.equal(x.restore.base,'as before');
 });
 
-test('keys: past 55 s a case under way is cut short and put back; a puck that cannot be put away is reported',()=>{
+test('keys: past the soft end (38 s) a case under way is cut short and put back; a puck that cannot be put away is reported',()=>{
  let k=keysRun({});
  k.f.run(1300);
  assert.equal(k.f.bodies[0].hand,k.f.pucks[0]);
@@ -537,6 +550,98 @@ test('keys: nothing is pressed with a hand on the controls or without the pieces
  assert.equal(typeof stopped['base-now'],'string');
 });
 
+test('keys: "as before" holds the sight and the item in hand; failed releases, queued swaps and an unreadable view are said',()=>{
+ // The cancel's key raises the sight: one AltFire press lowers it, and the aim fraction is read again after it.
+ let k=keysRun({cancelAims:true}),c=k.done(),cases=byName(c);
+ assert.equal(c.state.why,'finished',JSON.stringify(c.state));
+ assert.deepEqual(cases['second-press'].restore.steps,['cancel','aim-toggle-back']);
+ assert.deepEqual([cases['second-press'].restore['aim-back-pressed'],cases['second-press'].restore['aim-dropped'],cases['second-press'].restore['ads-frac-after-aim-back']],[true,true,0]);
+ assert.equal(cases['second-press'].restore.base,'as before');assert.equal(k.f.sim.ads,0);
+ // A sight that stays up is not "as before": the run stops there.
+ k=keysRun({cancelAims:true,aimStuck:true});c=k.done();cases=byName(c);
+ assert.equal(c.state.why,'could-not-restore');assert.equal(cases['second-press'].restore['aim-dropped'],false);
+ assert.match(cases['second-press'].restore.base,/^the sight is up/);assert.equal(cases['swap-in-hand'].ran,false);
+ // Another item in hand after the cancel: the start item's own equip action takes it back.
+ k=keysRun({cancelOther:true});c=k.done();cases=byName(c);
+ assert.equal(c.state.why,'finished',JSON.stringify(c.state));assert.deepEqual(cases['second-press'].restore.steps,['cancel','base-item']);
+ assert.equal(cases['second-press'].restore['item-as-at-start'],true);assert.equal(k.f.bodies[0].hand,k.f.bases[0]);
+ // Without that action the other item stays, and "as before" says so.
+ k=keysRun({cancelOther:true,strip:({bodies})=>{bodies.forEach(b=>{b.GetItemEquipInputName=()=>'None';});}});c=k.done();
+ assert.equal(c.state.why,'could-not-restore');assert.match(byName(c)['second-press'].restore.base,/^another item is in hand/);
+ // A release that throws is kept, and "as before" fails on it.
+ k=keysRun({releaseThrows:'DualityEquipment'});c=k.done();
+ assert.equal(c.state.why,'could-not-restore');assert.equal(c.state['releases-failed'][0].action,'puck');
+ assert.match(byName(c)['second-press'].restore.base,/^a release of the test input failed \(puck/);
+ // A swap press that only queues: the machine was active, the swap did not start.
+ k=keysRun({queueWhilePuck:true});c=k.done();
+ const b=byName(c)['swap-in-hand'].findings;
+ assert.deepEqual([b['swap-machine-active'],b['swap-started'],b['swap-body-changed'],b['swap-states']],[true,false,false,['SwapCooldownQueued']]);
+ assert.equal(c.state.why,'finished');assert.equal(c.state['swap-queued-at-end'],false);
+ // A swap machine still queued when the run ends: a field of its own, at the end and now.
+ k=keysRun({});k.f.run(520);
+ Object.assign(k.f.sim.swap,{active:true,from:0,hold:true,name:'SwapCooldownQueued'});
+ const s=k.f.send('three-body-keys','stop').state;
+ assert.equal(s['swap-queued-at-end'],'SwapCooldownQueued');assert.equal(s['swap-queued-now'],'SwapCooldownQueued');assert.match(s['base-now'],/^a swap machine is active/);
+ // A view that cannot be read stops the run before anything is pressed.
+ k=keysRun({viewThrows:true});c=k.done();
+ assert.equal(c.state.why,'view-unreadable');assert.deepEqual(k.f.calls.inputs,[]);assert.equal(c.cases.every(x=>x.ran===false),true);
+ // No swap machine to watch: nothing is started.
+ k=keysRun({strip:({bodies})=>{bodies.forEach(x=>{x.swap=null;});}});
+ assert.equal(k.begun.run.started,false);assert.match(k.begun.run.error,/no swap machine/);assert.deepEqual(k.f.calls.inputs,[]);assert.equal(k.f.timers.size,0);
+ // An aim fraction that cannot be read: not started either.
+ k=keysRun({strip:({bodies})=>{bodies.forEach(x=>{x.GetADSFrac=()=>{throw Error('no sight');};});}});
+ assert.equal(k.begun.run.started,false);assert.match(k.begun.run.error,/aim fraction cannot be read/);
+});
+
+test('keys: the soft end, the caps of the putting back and the hard end add up',()=>{
+ const src=source['three-body-keys'];
+ const put=JSON.parse('{'+src.match(/const PUT=\{([^}]*)\}/)[1].replace(/(\w+):/g,'"$1":')+'}');
+ const sum=Object.values(put).reduce((a,b)=>a+b,0);
+ const soft=Number(src.match(/SOFT_CAP=(\d+)/)[1]),hard=Number(src.match(/RUN_CAP=(\d+)/)[1]),slack=Number(src.match(/TICK_SLACK=(\d+)/)[1]);
+ assert.equal(sum,39200);assert.ok(soft+sum+slack<=hard,soft+' + '+sum+' + '+slack+' > '+hard);
+ // Every wait of the putting back takes its cap from that table, and every entry of the table is used.
+ const block=src.slice(src.indexOf('const RESTORE=['),src.indexOf('const program='));
+ assert.equal(/(cap|wait):\s*\d/.test(block),false);
+ assert.deepEqual(Array.from(new Set(block.match(/PUT\.(\w+)/g).map(x=>x.slice(4)))).sort(),Object.keys(put).sort());
+ // Near the worst case on the stand-in: cut at the soft end inside a case, the other body in control with its swap
+ // never ending, the puck stuck, the sight stuck up. The putting back runs to its end before the hard end.
+ const k=keysRun({stuck:true,cancelAims:true,aimStuck:true});
+ k.f.run(1300);
+ k.f.sim.ads=1;k.f.sim.control=1;Object.assign(k.f.sim.swap,{active:true,from:1,hold:true,name:'StartTransfer'});
+ k.f.run(37000,37000);
+ k.f.run(45000);
+ const c=k.f.send('three-body-keys','collect');
+ assert.equal(c.state.running,false);assert.equal(c.state.why,'could-not-restore',JSON.stringify(c.state));
+ assert.equal(byName(c)['second-press'].cut,'time-cap');assert.ok(c.state['ms-running']<hard,'ms-running '+c.state['ms-running']);
+ assert.equal(k.f.sim.down.size,0);assert.equal(k.f.timers.size,0);
+});
+
+test('facts: the engine-getter test reads the function text itself, slots enters only what engine getters hand out, and the walk keeps its time',()=>{
+ const ran=[];
+ const f=fixture({strip:({player})=>{
+  // A getter written in script with its own toString claiming native code: still a script getter, never run.
+  const get=function(){ran.push('disguised getter');return null;};get.toString=()=>'function get() { [native code] }';
+  Object.defineProperty(Object.getPrototypeOf(player),'NextAvatarDisguisedForTheTest',{get:get,configurable:true});
+  // A plain field holding a script object with traps: slots must not list or read its members.
+  player.plainProxyForTheTest=new Proxy({},{ownKeys(){ran.push('trap ownKeys');return [];},get(){ran.push('trap get');return undefined;},
+   getOwnPropertyDescriptor(){ran.push('trap descriptor');return undefined;},has(){ran.push('trap has');return false;}});
+ }});
+ const m=f.send('three-body-facts','members').members;
+ const row=m.matches.find(x=>x.key==='NextAvatarDisguisedForTheTest');
+ assert.equal(row['engine-getter'],false);assert.equal(row.holds,'a getter written in script: not read');
+ const s=f.send('three-body-facts','slots').slots;
+ assert.ok(s['plain-objects-not-entered']>=1);assert.equal(s['script-getters-left-alone'],3);
+ assert.deepEqual(ran,[]);assert.deepEqual(f.calls.mutations,[]);
+ // What an engine getter hands out is still entered (the planted struct is found one level down).
+ assert.ok(s.matches.some(x=>x.path==='^AAheldStructForTheTest00.Inner'));
+ assert.ok(source['three-body-facts'].includes("Function.prototype.toString.call(d.get).indexOf('[native code]')"));
+ // A clock that runs 200 ms at every look: the walk over names stops itself at 2.5 s and says so.
+ const slow=fixture({strip:({sandbox})=>{let t=0;sandbox.Date={now:()=>(t+=200)};}});
+ const late=slow.send('three-body-facts','slots').slots;
+ // Cut while walking the names, before the first read (the first version checked the time only between reads).
+ assert.equal(late.truncated,true);assert.equal(late.evaluated,0);assert.deepEqual(slow.calls.mutations,[]);
+});
+
 // ---- the stage list of the command, played against the stand-in, and the reader over what it wrote
 const command=fs.readFileSync(path.join(root,'tools/pending/three-body/stage0/run-stage0.cmd'),'utf8');
 const runnerLine=command.split(/\r?\n/).find(l=>/run-hands-off-session\.ps1 /.test(l)&&/-Stages /.test(l));
@@ -577,7 +682,7 @@ test('the command: one session of the runner as it is, the keys part waited out,
  assert.ok(command.indexOf('call :backup')<command.indexOf('run-hands-off-session.ps1 -Tag')&&command.indexOf('call :backup')>0);
  // Every writer in the command, and where it writes: logs, or the fresh copy under runtime\player-settings. Never the saved-game folder.
  const writers=command.match(/(Copy-Item|New-Item|Add-Content|Remove-Item|Move-Item|Set-Content|Out-File|Rename-Item)[^;|}]*/g);
- assert.equal(writers.length,5,writers.join(' | '));
+ assert.equal(writers.length,7,writers.join(' | '));
  for(const w of writers){
   if(w.startsWith('Copy-Item'))assert.match(w,/-Destination (\$c$|'logs\\range-setup-result-threebody0\.txt')/);
   else if(w.startsWith('New-Item'))assert.match(w,/-Force -Path \$o /);
@@ -585,7 +690,23 @@ test('the command: one session of the runner as it is, the keys part waited out,
   else assert.fail(w);
  }
  assert.ok(command.includes("$t=Join-Path 'runtime\\player-settings' ")&&command.includes('$o=Join-Path $t $d;')&&command.includes('$c=Join-Path $o $f.Name;'));
- assert.deepEqual(command.split(/\r?\n/).filter(l=>/^(if exist \S+ )?del /.test(l)),['if exist logs\\range-setup-result-threebody0.txt del logs\\range-setup-result-threebody0.txt']);
+ // Nothing is deleted: a file of an earlier attempt is moved to a free name (only files this command writes), and
+ // the series log is appended to, one '====' line for each attempt.
+ assert.equal(command.split(/\r?\n/).some(l=>/(^|[\s&(])(del|erase|rd|rmdir)\s/i.test(l)),false);
+ const moves=command.split(/\r?\n/).filter(l=>/^move /i.test(l));
+ assert.deepEqual(moves,['move /y "%~1" "%~1.earlier-%KEEP_N%" > nul']);
+ const kept=command.split(/\r?\n/).filter(l=>/^call :keep /.test(l)).map(l=>l.slice(11));
+ assert.deepEqual(kept,['logs\\runner-threebody0.out','logs\\runner-threebody0.err','logs\\threebody0-settings-before.txt','logs\\threebody0-settings-after.txt','logs\\range-setup-result-threebody0.txt','logs\\threebody0-readings.txt']);
+ assert.equal(/> *logs\\series-threebody0\.txt/.test(command.replace(/>>/g,'')),false,'the series log is never overwritten');
+ assert.ok(command.includes('echo ==== attempt started'));
+ // setlocal; started detached it waits for nothing; Windows' own tools by full path; the runner's outcome, a refusal's error
+ // output, a missing Python and the reader's exit code all go into the series log.
+ assert.match(command,/^@echo off\r\nsetlocal\r\n/);
+ assert.equal(/\bpause\b|\btimeout\b|choice\.exe|Read-Host/i.test(command),false);
+ assert.equal(command.split(/\r?\n/).some(l=>/^powershell /i.test(l)),false);
+ assert.ok(command.includes('set "PS=%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"'));
+ assert.match(command,/session threebody0 \(completed\|stopped\)/);assert.match(command,/runner-threebody0\.err'; \$l=@\(\); if\(Test-Path/);
+ assert.match(command,/PYTHON NOT FOUND/);assert.match(command,/set READER_EXIT=%errorlevel%/);assert.match(command,/set RUNNER_EXIT=%errorlevel%/);
 });
 
 const python=path.join(process.env.LOCALAPPDATA||'','Programs/Python/Python312/python.exe');
@@ -634,7 +755,7 @@ test('the reader: a clean session reads without an error, and every condition of
   put('range-setup-result-threebody0.txt',setup.join('\r\n'));
   const settings=['AA  15714  C:\\x\\Spectre\\Saved\\Config\\WindowsClient\\Input.ini','BB  824  C:\\x\\Spectre\\Saved\\SaveGames\\SpectreSettings.sav'].join('\r\n');
   put('threebody0-settings-before.txt',settings);put('threebody0-settings-after.txt',settings);
-  const series=['series started','fresh copy of the saved settings: 5 files copied to runtime\\player-settings\\2026-12-09-1800-before-threebody0',
+  const series=['==== attempt started','fresh copy of the saved settings: 5 files copied to runtime\\player-settings\\2026-12-09-1800-before-threebody0',
    'pictures folder before the run: 3 files','18:00 starting threebody0','pictures folder after the run: 3 files'];
   put('series-threebody0.txt',series.join('\r\n'));
   const read=()=>{const r=child.spawnSync(python,[path.join(root,'tools/read-three-body-stage0.py'),'threebody0','--logs',dir],{encoding:'utf8',env:Object.assign({},process.env,{PYTHONIOENCODING:'utf-8',PYTHONDONTWRITEBYTECODE:'1'})});
@@ -645,7 +766,13 @@ test('the reader: a clean session reads without an error, and every condition of
   // What the terms name is in the table: both passes, the dummy, the HUD's active body, the state before the second press.
   for(const needle of ['-- pass 2','other 0: index of its primary body','other 0: loadout stored: armor length',"HUD: active body of the local player's store",
    'HUD store reached by that route','second-press: puck-ability-active-before-second-press','swap-in-hand: moment-at-swap-press','equipping-puck-pending',
-   'per-tick rows, all pages fetched','picture files = pictures asked','the range after the keys part','setup step 2: world time and bodies','fresh copy of the saved settings'])
+   'per-tick rows, all pages fetched','picture files = pictures asked','the range after the keys part','setup step 2 (last entry): world time and bodies','fresh copy of the saved settings',
+   // Fields the terms name that the first reader never printed, and the readings it read by position.
+   "script 1: body 0","\"is-active-state\":true","\"controller\":","other 0: primary avatar id","other 0: loadout built now","flight: the thrower's team",
+   'swap-in-hand: throw-running-at-swap-press','second-press: aiming-seen','swap-in-aim: swap-during-aim-body-changed','swap-in-aim: swap-during-aim-states',
+   "a moment apart: the earlier reading is script 1's",'script 29: game mode MaxAvatarsPerPlayer','script 13: body 1','script 28: next body','script 42: body in control',
+   'engine getters','getters written in script, counted and not read','swap-in-hand: swap started (body and states)','releases of the test input that failed',
+   'a swap queued when the run ended','soft end + worst putting back fits the hard end','0 lines marked !!'])
    assert.ok(clean.out.includes(needle),needle);
   // A picture after the throw press is not a picture of the flying puck.
   const flight=clean.out.split(/\r?\n/).find(l=>l.includes('picture of the puck in flight'));
@@ -664,9 +791,54 @@ test('the reader: a clean session reads without an error, and every condition of
   broken('the moment before aiming was missed',d=>{d.cases[1].findings['pressed-before-aiming']=false;},/ERROR +\| swap-in-hand: pressed-before-aiming/);
   broken('something was left behind',d=>{d.cases[0]['left-behind']='the puck is in hand';},/ERROR +\| second-press: LEFT BEHIND/);
   broken('a page of rows was not fetched',d=>{d['row-pages']=5;},/ERROR +\| per-tick rows, all pages fetched/);
+  let r;
+  // The reader on replies and files of other shapes: it never stops, says what is wrong, and ends with exit code 1.
+  const snapshot=()=>new Map(fs.readdirSync(dir).map(x=>[x,fs.readFileSync(path.join(dir,x))]));
+  const back=saved=>{for(const x of fs.readdirSync(dir))if(!saved.has(x))fs.unlinkSync(path.join(dir,x));for(const [x,b] of saved)fs.writeFileSync(path.join(dir,x),b);};
+  const file=n=>fs.readdirSync(dir).find(x=>x.startsWith('feel-threebody0-script-'+n+'-'));
+  const edit=(n,change)=>{const x=file(n),d=JSON.parse(fs.readFileSync(path.join(dir,x),'utf8')),r=change(d);put(x,JSON.stringify(r===undefined?d:r));};
+  const drop=n=>fs.unlinkSync(path.join(dir,file(n)));
+  const whole=snapshot();
+  const variant=(label,change,...patterns)=>{
+   change();const r=read();back(whole);
+   assert.equal(/Traceback|could not read this section/.test(r.out),false,label+': '+r.out.slice(-800));
+   assert.match(r.out,/readings of the terms: \d+ ok/,label);assert.match(r.out,/== 7\. The keys/,label);assert.match(r.out,/== 2, the wide look/,label);
+   assert.equal(r.code,1,label);
+   for(const p of patterns)assert.ok(r.flagged.some(l=>p.test(l)),label+': '+p+' not among: '+r.flagged.join(' | '));
+   return r;
+  };
+  variant('the members reply is an error text',()=>edit(3,()=>({probe:'three-body-facts',word:'members',error:'ERROR: boom'})),/MISSING +\| member names read/,/NOTE +\| .*members\.json answered: ERROR: boom/);
+  variant('the first facts reply is an error text',()=>edit(1,()=>({probe:'three-body-facts',word:'read',error:'ERROR: boom'})),/MISSING +\| game mode MaxAvatarsPerPlayer/,/ERROR +\| a moment apart: the earlier reading is script 1/);
+  variant('the game ended by itself',()=>put('hands-off-threebody0.txt',transcript.map(l=>l.replace('completed with the game still running','completed; the game had already ended').replace('closed by this runner','ENDED BY ITSELF')).join('\r\n')),/ERROR +\| how the session ended/,/ERROR +\| how the game ended/);
+  variant('the runner could not put a settings file back',()=>put('hands-off-threebody0.txt',transcript.concat(['[18:09:04.000] could not restore Input.ini: denied']).join('\r\n')),/ERROR +\| a saved settings file NOT put back/);
+  variant('script 1 is missing',()=>drop(1),/ERROR +\| a moment apart: the earlier reading is script 1/,/MISSING +\| game mode object/);
+  variant('script 2 is missing',()=>drop(2),/MISSING +\| a moment apart: milliseconds between/);
+  variant('script 2 is not a moment after script 1',()=>edit(2,d=>{d.player.next.earlier['ms-ago']=82000;}),/ERROR +\| a moment apart: milliseconds between/);
+  variant('the slots file is absent',()=>drop(43),/MISSING +\| accessors and plain fields read/);
+  variant('the slots reply stopped on an error',()=>edit(43,d=>{d.slots.error='ERROR: no next body to look for';}),/ERROR +\| slots: stopped on an error/);
+  variant('the re-entry failed',()=>{
+   put('hands-off-threebody0.txt',transcript.map(l=>l.replace('second range entry completed its in-game setup','second range entry did NOT complete')).join('\r\n'));
+   for(let n=29;n<=43;n++)put(file(n),JSON.stringify({probe:'x',word:'y',refused:'original standalone range required'}));
+  },/ERROR +\| second range entry/,/MISSING +\| script 29: game mode MaxAvatarsPerPlayer/,/MISSING +\| look probe started/,/MISSING +\| accessors and plain fields read/);
+  variant('the keys part was not put back',()=>edit(12,d=>{d.state['base-now']='the puck is in hand';}),/ERROR +\| the range after the keys part/);
+  variant('the stop reply was lost',()=>drop(12),/MISSING +\| the range after the keys part/);
+  variant('a release failed and a swap stayed queued',()=>edit(12,d=>{d.state['releases-failed']=[{action:'puck',ms:900,error:'ERROR: x'}];d.state['swap-queued-at-end']='SwapCooldownQueued';}),
+   /ERROR +\| releases of the test input that failed/,/ERROR +\| a swap queued when the run ended/);
+  variant('a step of a case threw',()=>edit(7,d=>{d.cases[0].error='ERROR: TypeError: x';}),/ERROR +\| second-press: a step threw/);
+  variant('the sight did not drop after AltFire',()=>edit(7,d=>{d.cases[0].restore['aim-back-pressed']=true;d.cases[0].restore['aim-dropped']=false;}),/ERROR +\| second-press: put back, the sight dropped/);
+  variant('the look probe of pass 2 never started',()=>drop(31),/MISSING +\| look probe started/);
+  variant('the collect reply is an error text',()=>edit(7,()=>({probe:'three-body-keys',word:'collect',error:'ERROR: reply exceeded bound','reply-characters':50000})),/MISSING +\| how the run ended/);
+  variant('lists of odd shapes',()=>{edit(7,d=>{d.cases[2]='ERROR: odd';});edit(3,d=>{d.members.matches.push('odd');d.members.lookups='ERROR: odd';});edit(1,d=>{d.player.bodies[1]='ERROR: odd';d.others[0].bodies=[7];});},
+   /MISSING +\| swap-in-aim: case/,/ERROR +\| script 1: body 1/);
+  variant('a probe error and a cut member list',()=>{edit(7,d=>{d.state.errors=['TypeError: x'];});edit(3,d=>{d.members.truncated=true;});},/NOTE +\| probe errors/,/NOTE +\| the member list was cut/);
+  variant('an earlier attempt in the series log and nothing of this one',()=>put('series-threebody0.txt',series.concat(['==== attempt started','18:20 starting threebody0']).join('\r\n')),/MISSING +\| fresh copy of the saved settings/);
+  // A swap machine that only queued is not a started swap, whatever the machine did; alone it is no error.
+  edit(7,d=>{const x=d.cases[1].findings;x['swap-started']=true;x['swap-machine-active']=true;x['swap-states']=['SwapCooldownQueued'];x['swap-body-changed']=false;});
+  r=read();back(whole);
+  assert.equal(r.code,0,r.flagged.join(' | '));assert.match(r.out,/swap-in-hand: swap started \(body and states\) +\| no: queued only \(SwapCooldownQueued\)/);
   const last=path.join(dir,'shot-threebody0-'+String(pictures).padStart(3,'0')+'.png');
   fs.unlinkSync(last);
-  let r=read();
+  r=read();
   assert.equal(r.code,1);assert.equal(r.flagged.length,1,r.flagged.join(' | '));assert.match(r.flagged[0],/ERROR +\| picture files = pictures asked/);
   fs.writeFileSync(last,'');
   // Without the line that says this session loaded the range, the setup result is not taken as this session's.
