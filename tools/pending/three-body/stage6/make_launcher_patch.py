@@ -20,19 +20,24 @@ ANCHOR_FUNCTION = ('if ($threeBodyBatch) { Write-Output "Three bodies through th
 FUNCTION = r'''# Three bodies: the two steps of the three-body range (the puck key's choice of the other teammate; the puck's
 # colours and the bodies' names) go into the in-game setup's step list directly before the readiness step. The
 # game then installs them on every range entry while the player's input is still held, and the bridge tries each
-# again every tick for up to ten seconds (flag 1) until its reply holds "installed":true, as it does for the
+# again every tick for up to ten seconds (flag 1) until its reply holds the step's check text, as it does for the
 # readiness step; a step that never installs stops the setup with its reply in logs/range-setup-result.txt.
 # The step list for two bodies (tools/range-setup-manifest.ps1) is not changed by this.
 function Add-ThreeBodySetupSteps([string]$Path, [string]$Root) {
-    $steps = @('mod/three-body-puck-key.js', 'mod/three-body-colours.js')
-    foreach ($step in $steps) { if (!(Test-Path -LiteralPath (Join-Path $Root $step) -PathType Leaf)) { throw "Three bodies: the setup step $step is missing." } }
-    $installed = "$([char]34)installed$([char]34):true"
+    $q = [char]34
+    # The colour step's check holds the step's name: a reply of that step that did not install can carry
+    # "installed":true inside its report, and the bridge looks for the check text anywhere in the reply.
+    $steps = @(
+        @('mod/three-body-puck-key.js', "${q}installed${q}:true"),
+        @('mod/three-body-colours.js', "${q}step${q}:${q}three-body-colours${q},${q}installed${q}:true")
+    )
+    foreach ($step in $steps) { if (!(Test-Path -LiteralPath (Join-Path $Root $step[0]) -PathType Leaf)) { throw "Three bodies: the setup step $($step[0]) is missing." } }
     $lines = [Collections.Generic.List[string]]::new()
     foreach ($line in [IO.File]::ReadAllLines($Path)) { if ($line) { $lines.Add($line) } }
     $at = -1
     for ($i = 0; $i -lt $lines.Count; $i++) { if (($lines[$i] -split "`t")[2] -eq 'mod/candidate/finish-practice-readiness.js') { $at = $i } }
     if ($at -lt 0) { throw 'Three bodies: the readiness step is not in the setup step list.' }
-    for ($i = $steps.Count - 1; $i -ge 0; $i--) { $lines.Insert($at, (@('S', '1', $steps[$i], $installed) -join "`t")) }
+    for ($i = $steps.Count - 1; $i -ge 0; $i--) { $lines.Insert($at, (@('S', '1', $steps[$i][0], $steps[$i][1]) -join "`t")) }
     if ($lines.Count -gt 48) { throw "Three bodies: $($lines.Count) setup steps; the bridge takes 48." }
     [IO.File]::WriteAllText($Path, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
 }
