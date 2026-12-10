@@ -331,6 +331,77 @@ function runFor(g, ms) { for (let t = 0; t < ms; t += 4) { g.wall += 4; for (con
   check('walk with the puck in hand: refused', /the puck is in hand/.test(g.walk('walk').run.error));
   check('unknown word: an error text', g.walk('nonsense').error === 'ERROR: unknown word');
 }
+// 16b. (stage 4b) 'arm' beside a stand-in of the runner's gate stage (mod/probe/through-gate.js 90-92: the puck action
+// tapped 60 ms with the puck not in hand, the throw about 1.1 s later, the swap 0.45 s after that). The gate is ours:
+// the throw here takes the puck out of the hand and the swap goes to the stored next body, as MEASURED in threebody4.
+function gateSim(g, at) {
+  const ev = [];
+  const T = at.tap;
+  ev.push([T, () => { g.ctx.probeGate = { done: false, phase: 'equip', steps: [] }; g.input('DualityEquipment', 0); }]);
+  ev.push([T + 60, () => g.input('DualityEquipment', 1)]);
+  ev.push([T + at.fire, () => { const p = g.control(); if (p.hand === p.puck) { p.hand = p.gun; p.thr.state = 'Throwing'; } g.ctx.probeGate.phase = 'thrown'; }]);
+  ev.push([T + at.fire + 200, () => { const p = g.pawns.find(q => q.thr.state === 'Throwing'); if (p) { p.thr.active = false; p.thr.state = 'None'; } }]);
+  ev.push([T + at.fire + 450, () => { g.input('UseDualitySwap', 0); g.ctx.probeGate.phase = 'swap'; }]);
+  ev.push([T + at.fire + 510, () => g.input('UseDualitySwap', 1)]);
+  ev.push([T + at.fire + 1500, () => { g.ctx.probeGate.phase = 'walk on'; }]);
+  ev.push([T + at.fire + 4000, () => { g.ctx.probeGate.done = true; g.ctx.probeGate.why = 'arrived'; }]);
+  return ev;
+}
+function runWith(g, ms, ev) {
+  const start = g.wall;
+  for (let t = 0; t < ms; t += 4) {
+    g.wall += 4;
+    for (const e of ev) if (!e.done && g.wall - start >= e[0]) { e.done = true; e[1](); }
+    for (const fn of Array.from(g.timers.values())) fn();
+    if (t % 16 === 0) g.tick();
+  }
+}
+{
+  // The measured timing: the gate's tap about 5 s after the arm starts (walk to the gate 3.9 s, aim 0.5 s, the
+  // runner's turn-round about 0.8 s), the throw 1106 ms after the tap.
+  const g = makeGame(); g.install(); g.ticks(2);
+  const s = g.walk('arm');
+  check('arm: started', s.run && s.run.started === true, JSON.stringify(s));
+  runWith(g, 16000, gateSim(g, { tap: 5200, fire: 1106 }));
+  const st = g.walk('state'), seq = st.sequences.find(q => q.name === 'arm');
+  const rec = name => seq && seq.records.find(r => r.name === name);
+  const armed = rec('armed'), after = rec('after-arm'), gate = rec('after-gate');
+  check('arm: finished with the press made', seq && seq.why === 'finished' && seq.findings.pressed === true && seq.findings['aim-seen'] === true, JSON.stringify(seq && seq.findings));
+  check("arm: the gate's tap seen as not-in-hand before the armed press, no choice yet", armed && armed.since.presses === 1 && armed.since.ignored['not-in-hand'] === 1 && armed.since.choices === 0 && armed['gate-phase'] === 'equip', JSON.stringify(armed));
+  check('arm: after the press one choice, next = the other teammate, still in hand and aiming, the gate still in equip', after && after.since.choices === 1 && after['next-index'] === 2 && after['puck-in-hand'] === true && after['throw-state'] === 'Targeting' && after['gate-phase'] === 'equip', JSON.stringify(after));
+  check('arm: after the gate the body in control is the one the armed press chose', gate && gate['in-control-index'] === 2 && seq.findings['body-changed'] === true, JSON.stringify(gate));
+  check('arm: it pressed the puck action once only, and never the cancel', seq.presses.length === 1 && seq.presses[0].action === 'puck', JSON.stringify(seq.presses));
+}
+{
+  // The throw comes before the aim has settled (0.1 s after the tap): nothing is pressed, the ring's next is placed.
+  const g = makeGame(); g.install(); g.ticks(2);
+  g.walk('arm');
+  runWith(g, 16000, gateSim(g, { tap: 3000, fire: 100 }));
+  const seq = g.walk('state').sequences.find(q => q.name === 'arm');
+  const gate = seq.records.find(r => r.name === 'after-gate');
+  check('arm too late: nothing pressed, the record says why, the ring\'s next placed', seq.findings.pressed === false && /aim ended|not in hand/.test(seq.skip) && seq.presses.length === 0 && gate && gate['in-control-index'] === 1, JSON.stringify([seq.findings, seq.skip, gate]));
+}
+{
+  // No gate at all: the wait ends at its cap, nothing is pressed, the sequence still finishes inside the hard end.
+  const g = makeGame(); g.install(); g.ticks(2);
+  g.walk('arm');
+  runWith(g, 22000, []);
+  const seq = g.walk('state').sequences.find(q => q.name === 'arm');
+  check('arm with no gate: nothing pressed, finished before the hard end', seq.why === 'finished' && seq.findings['aim-seen'] === false && seq.findings.pressed === false && seq.presses.length === 0 && seq.ended < 20000, JSON.stringify(seq));
+}
+{
+  // A puck item replaced after the step's install (the stand-in's assumption for a throw that replaces it): the probe
+  // reads the puck in hand and sees it aiming; the step, holding the item of its install, counts no choice.
+  const g = makeGame(); g.install(); g.ticks(2);
+  const p = g.pawns[0], thr2 = machine('ThrowSM_new');
+  p.puck = { GetSlot: () => 32, GetPrimaryAbilityInstance: () => ({ ThrowSM: thr2 }), toString: () => '[Puck_new ]' };
+  p.thr = thr2;
+  g.walk('walk');
+  runFor(g, 9000);
+  const seq = g.walk('state').sequences[0];
+  const a2 = seq.records.find(r => r.name === 'after-second');
+  check('a replaced puck: the probe sees it aiming, the step makes no choice (the reader then says N)', seq.findings['aiming-seen'] === true && a2 && a2['throw-state'] === 'Targeting' && a2.since.choices === 0, JSON.stringify([seq.findings, a2]));
+}
 // 17. the texts
 check('the step never possesses, presses, sets a view or binds a key', !/TryPossessOtherPawn|UMTInput|ForceViewRotation|SetControlRotation|K2_SetActor|BindAction|BindKey|setInterval|setTimeout|SaveGame|SaveConfig/.test(STEP));
 check('the step writes the list in exactly two places', (STEP.match(/ps\.AvatarStates=/g) || []).length === 2);

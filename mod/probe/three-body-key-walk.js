@@ -5,9 +5,10 @@
 // installs before it. It presses ORIGINAL ACTIONS BY NAME through the engine's
 // test input, as mod/probe/three-body-keys.js 162 and 255 do
 // (UMTInputBlueprintFunctionLibrary[...](controller, action, 0 press / 1 release)),
-// names no key and binds none. It never presses Fire or the confirm action: the
-// puck is put away with the original cancel (AbilityCancel) at the end of every
-// sequence. The session's own 'gate' stage throws the puck afterwards.
+// names no key and binds none. It never presses the throw or the confirm action:
+// the puck is put away with the original cancel (AbilityCancel) at the end of every
+// sequence but 'arm', whose puck the gate stage running beside it throws. The
+// session's own 'gate' stage throws the puck afterwards.
 // It must only run with nobody at the controls: a sequence does not start while
 // one of twelve keys is down (the check of mod/probe/three-body-keys.js 176-177);
 // the runner's own guards are what keep the session unattended.
@@ -36,10 +37,28 @@
 //                  the cancel; records 'aiming', 'after-choice', 'after-cancel'
 //                  with the next body before and after and after the puck is away.
 //                  The session's gate stage then throws the puck.
+//   arm            (stage 4b; runs right before the runner's 'gate' stage, with no
+//                  wait of its own, so that both run at once) record 'before'; wait,
+//                  up to 12 s, until the puck is in hand, the throw is aiming and the
+//                  puck action is not held (the gate's own tap, mod/probe/through-gate.js
+//                  90, took it out); 150 ms more; if the puck is still in hand and
+//                  aiming, record 'armed' and press the puck action once (80 ms),
+//                  250 ms, record 'after-arm' (choices +1, next = the other teammate,
+//                  still in hand and aiming, the gate still in its 'equip' phase);
+//                  otherwise record 'aim-ended' and press nothing. Then wait, up to
+//                  6 s, until the gate's throw and swap have put another body in
+//                  control, 1200 ms more, record 'after-gate'. It never puts the puck
+//                  away and never presses the throw: the gate throws (through-gate.js
+//                  91, about 1.1 s after its tap) and swaps (92). Its records also hold
+//                  the gate's progress (global.probeGate: phase, done), the witness that
+//                  the armed press came before the gate's throw.
 //   stop           ends a sequence now, releasing what it holds (puts nothing back).
 // A sequence word returns at once ({started:true}); the sequence runs on a 1 ms
 // timer, as mod/probe/three-body-keys.js 546 does, and is over in about 3 to 10 s
 // (hard end at 20 s). Its records are read with the word 'state'.
+// The puck's throw machine is read from the item in hand when the hand holds the
+// puck (else from the body's inventory, cached): a puck item replaced by a throw is
+// then still read as it is (stage 4b: the walk again after a throw and a swap).
 // Every record holds the step's counters, their change since the sequence's first
 // record, the two indices, puck in hand and the throw's state.
 // Labels are lower-case and hyphenated on purpose: the engine rewrites reflected
@@ -49,7 +68,7 @@
  const word=String(global.scriptStageWord||'state');
  global.scriptStageWord='';
  const MAX_REPLY=44000;
- const out={probe:'three-body-key-walk',version:1,word:word};
+ const out={probe:'three-body-key-walk',version:2,word:word};
  const bad=e=>'ERROR: '+String(e).slice(0,150);
  const finish=()=>{
   let s;
@@ -65,14 +84,14 @@
   let W=global.threeBodyKeyWalk;
   if(!W||W.controller!==pc){if(W&&W.running)W.stop('another range');W=global.threeBodyKeyWalk=make(pc);}
   if(word==='state'){out.state=W.report();out.now=W.now();out.step=W.stepReport();out.sequences=W.sequences;}
-  else if(word==='walk'||word==='during-swap'||word==='choose-by-key'){out.run=W.begin(word);}
+  else if(word==='walk'||word==='during-swap'||word==='choose-by-key'||word==='arm'){out.run=W.begin(word);}
   else if(word==='stop'){W.stop('word');out.state=W.report();}
   else out.error='ERROR: unknown word';
  }catch(e){out.error=bad(e);}
  return finish();
 
  function make(pc){
-  const PUCK='DualityEquipment',SWAP='UseDualitySwap',CANCEL='AbilityCancel',PUCK_SLOT=32,HARD_END=20000;
+  const PUCK='DualityEquipment',SWAP='UseDualitySwap',CANCEL='AbilityCancel',PUCK_SLOT=32,HARD_END=20000,ARM_CAP=12000,ARM_SETTLE=150;
   const SHORT={};SHORT[PUCK]='puck';SHORT[SWAP]='swap';SHORT[CANCEL]='cancel';
   const ps=pc.PlayerState;
   const input=UMTInputBlueprintFunctionLibrary['^AAgNh6FqdtXuHkP3IqNE87lBE'];
@@ -98,7 +117,7 @@
    if(found)puckCache.set(pawn,found);
    return found;
   };
-  const throwMachine=pawn=>{const item=puckOf(pawn);const ability=item?read(()=>item.GetPrimaryAbilityInstance()):null;return ability?read(()=>ability.ThrowSM):null;};
+  const throwMachine=pawn=>{const hand=handOf(pawn);const item=isPuck(hand)?hand:puckOf(pawn);const ability=item?read(()=>item.GetPrimaryAbilityInstance()):null;return ability?read(()=>ability.ThrowSM):null;};
   const throwName=()=>{const m=throwMachine(pawnNow());return m&&read(()=>m.IsActive())===true?String(read(()=>m.GetCurrentStateName())):null;};
   const aiming=()=>throwName()==='Targeting';
   const bodies=()=>{try{return Array.from(ps.AvatarStates).map(s=>s?s.getPawn():null);}catch(e){return [];}};
@@ -139,6 +158,9 @@
     'puck-action-held':q(()=>LibSpectreGameplay.IsPlayerActionHeld(pawn,PUCK))};
   };
   self.now=now;self.stepReport=stepReport;
+  const puckHeld=()=>read(()=>LibSpectreGameplay.IsPlayerActionHeld(pawnNow(),PUCK))===true;
+  // The runner's gate stage keeps its progress in global.probeGate (mod/probe/through-gate.js 29 and 33): a script value.
+  const gateNow=()=>{const g=global.probeGate;if(!g)return {'gate-phase':null,'gate-done':null};return {'gate-phase':read(()=>String(g.phase)),'gate-done':read(()=>!!g.done)};};
 
   // ---- inputs, released by the timer
   const press=(action,hold,name)=>{
@@ -157,6 +179,7 @@
    const r=stepReport(),n=now();
    const rec={name:name,ms:Date.now()-c.began,counters:r.error?r.error:counters(r)};
    Object.assign(rec,n);
+   if(c.name==='arm')Object.assign(rec,gateNow());
    if(!c.base&&!r.error)c.base=counters(r);
    if(c.base&&!r.error){
     const d={presses:r.presses-c.base.presses,choices:r.choices-c.base.choices,ignored:{}};
@@ -197,7 +220,25 @@
    'choose-by-key':puckOut.concat([
     c=>{if(c.skip)return;record('aiming');press(PUCK,80,'choose');return {wait:700};},
     c=>{if(c.skip)return;record('after-choice');}
-   ],putAway)
+   ],putAway),
+   // No cancel and no throw here: the gate's own stage does both of what follows the press.
+   'arm':[
+    c=>{record('before');self.startBody=pawnNow();return {until:()=>puckInHand()&&aiming()&&!puckHeld(),cap:ARM_CAP};},
+    (c,w)=>{
+     c.findings['aim-seen']=w.met;c.findings['ms-to-aim']=w.ms;c.findings['gate-at-aim']=gateNow();
+     if(!w.met){c.findings.pressed=false;c.skip='the puck was not in hand and aiming within 12 s: nothing was pressed';return;}
+     return {wait:ARM_SETTLE};
+    },
+    c=>{
+     if(c.skip)return;
+     if(!(puckInHand()&&aiming())){c.findings.pressed=false;c.skip='the aim ended before the armed press: nothing was pressed';record('aim-ended');return;}
+     const r=record('armed');c.findings.pressed=true;c.findings['gate-at-press']={'gate-phase':r['gate-phase'],'gate-done':r['gate-done']};
+     press(PUCK,80,'armed');return {wait:250};
+    },
+    c=>{if(c.findings.pressed===true)record('after-arm');return {until:()=>pawnNow()!==self.startBody&&swapIdle(),cap:6000};},
+    (c,w)=>{c.findings['body-changed']=w.met;c.findings['ms-to-body-change']=w.ms;return {wait:1200};},
+    c=>{record('after-gate');}
+   ]
   };
 
   // ---- the timer
