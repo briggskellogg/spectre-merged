@@ -1727,6 +1727,12 @@ The run: `tools/pending/block-1201/enemysetup2-run.json`, committed with this pa
 - MEASURED, after the range was entered again: no step of the first entry is present (the script world is new); the second install attached to six machines; a choice by the key, the puck put away, and the gate stage's throw placed body 2, the chosen one.
 - Not shown: a person's short tap of the real key; two bodies live (offline only); the colours following the choice (the next session).
 
+**December 10, 15:03: correction to the 14:49 entry: the names are drawn. `threebody5`'s pictures 014 and 023 show them.**
+
+- The 14:49 entry said the words alpha, beta, omega were not seen in the pictures looked at. Those were 001, 003, 007, 010, 012, 015, 017 and 021; pictures 014 and 023 were not among them. MEASURED (looked at now): picture 014 shows "omega [11m]" in small text under a red ring near the crosshair, with a blue marker held at the screen's right edge; the reader's note reports "beta [11m]" under a blue ring in 023 (that one not looked at by me).
+- The reading `tools/pending/three-body/labels-reading.md` (a second reader, nothing run; its claims about 014 checked by eye, the rest as marked there): the marker is the game's own `PlayerIndicator` on each body, drawn natively; READ in the bundle (78302 to 78325) the script only sets its label, colour, texture and visibility. MEASURED across the sessions' pictures: the game draws a marker's text only when the marker is on screen and near the crosshair, with the distance; a marker held at the screen's edge shows no text. This was so for the player's display name before our step and is so for our names now.
+- Not established: the exact rule (how near the crosshair, or only the nearest marker); whether a field the game itself writes on such markers (`bDrawLabelOnTopOfIcon`, READ 27700 on map pings) changes it; the body in control has no marker text.
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.
