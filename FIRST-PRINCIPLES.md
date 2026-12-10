@@ -1659,6 +1659,13 @@ The run: `tools/pending/block-1201/enemysetup2-run.json`, committed with this pa
 - Not established before the run: whether the HUD store's two swap flags are kept up on this route (if they read as anything but false every choice is refused and the answer is X, not a wrong answer); whether the list takes a write from a script (the experiment's own question, answer L).
 - The stage 3 command was made again from `run-stage2c.cmd`: the kept launcher and readiness step, the runner patched for the session only. MEASURED with the stand-in: the patch goes in and comes out with the three files as before; a patch left in is refused.
 
+**December 10, 14:24: `threebody2c` ran: outcome A, no line marked. The kept launcher and readiness step bring up three bodies; the start command `Start Spectre Merged - Three Bodies.cmd` is proven as far as a test can drive it.**
+
+- The run: 14:20:48 to 14:24:17 on the staged v81, terms committed before (`bceb32e`); it was started when the full-screen application's process had ended. Must-not-change terms all met: the runner patch came out with the three files byte for byte as before, saved settings byte for byte as before, pictures folder 0 and 0, "completed with the game still running", "closed by this runner", `latest-build.json` unchanged (v68), no game process afterwards. Reader exit 0.
+- MEASURED through the kept files: both range entries ran the forty setup steps in the game (375 ms and 312 ms) with three bodies; the readiness step replied `{"ready":true,"avatars":3}` with its narrower demand; three presses of the swap action walk 0, 1, 2, 0; the puck through the gate placed the next body and the swap took it.
+- Not shown: a person's own hands on that start command (the test presses the menu's buttons through their handlers); puck colours, labels, the choice of the other teammate.
+- Kept in the repository from the scratch folder: `tools/session-helpers/` (the checked start of a session, the dry-run driver that refuses unless the scratch command calls the stand-in, the two generators of stage 2's later commands).
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.
