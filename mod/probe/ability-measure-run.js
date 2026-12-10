@@ -36,7 +36,7 @@
 //                   <ability>: forcefield, prepared-wall, partition, vector-wall,
 //                   smoke-shift, hyper-dome, hex-barrier, nano-sphere, patches,
 //                   dazzler, recon-wing, glare-burst, splinter-grenade, meltdown,
-//                   dead-zone, wave-scan, arc-sentry.
+//                   dead-zone, wave-scan, arc-sentry, pulsefinder.
 //                   The stage's wait must outlast 'stage-wait-s' of the word
 //                   'abilities'.
 //   collect-<n>     page n (1 to 4) of the last use's record, as text: the
@@ -50,7 +50,8 @@
 // +1300) and the aim again; a picture; the slot action pressed at T (+600, or
 // +1900 with the control shot) and released 150 ms later; for abilities used
 // with the left button the aim again at T+1000, the facing read at T+1050 and the
-// left button at T+1100 (released +150). The use moment U is the left press
+// left button at T+1100 (released +150; the item in hand is read just before the
+// press). The use moment U is the left press
 // (or T). At U plus each of the ability's moments: every actor the use brought,
 // the traces, for walls each actor's components and wall fields and traces
 // across it, the dummy, the thrower, a picture. For walls with a shot test: at
@@ -63,9 +64,15 @@
 // thrower's health, armour and tags and the item's count; every 250 ms a census
 // of all actors (new ones tracked: class, place, distance from the aim point and
 // from the thrower, state machines, gone).
-// A use is VALID only if the kit holds the expected item in the slot, the body
-// stands 150 to 700 cm from the dummy, and both facing reads have the dummy within
-// 3 degrees of the view's yaw and the aim point within 3 degrees of the view.
+// A use is VALID only if the kit holds the expected item in the slot with a charge
+// of at least 1, the body stands 150 to 700 cm from the dummy, both facing reads
+// have the dummy within 3 degrees of the view's yaw and the aim point within 3
+// degrees of the view, and, for abilities used with the left button, the item in
+// hand at the left press (the game's own reader, GetPrimaryEquippedItem) is the
+// ability's item: otherwise Fire goes to the weapon and its hit would read as the
+// ability's effect. The press is still made and recorded. Every trace hit says
+// whether the actor met is one an earlier use left standing ('leftover'); the
+// reader judges that.
 // Every press is released on every way out: the end, 'stop', a step that throws,
 // the body changing, the hard end (14 s + window after the word).
 // Reply labels are lower-case and hyphenated: the engine rewrites reflected names
@@ -100,7 +107,12 @@
   'meltdown':A('secondary',[66,80,95,65,114,101,97,67,111,110,116,114,111,108,95,83,101,99,111,110,100,97,114,121,95,69,113,117,105,112,109,101,110,116,95,67],'floor-short-30',true,'thrown',[1500,4000,8000],10000,0),
   'dead-zone':A('tertiary',[66,80,95,65,82,68,101,118,105,99,101,95,68,105,115,116,111,114,116,105,111,110,70,105,101,108,100,95,69,113,117,105,112,109,101,110,116,95,67],'floor-short-60',true,'thrown',[1000,5000,10500],12500,0),
   'wave-scan':A('primary',[66,80,95,76,111,111,107,111,117,116,95,80,114,105,109,97,114,121,95,80,117,108,115,101,83,99,97,110,95,69,113,117,105,112,109,101,110,116,95,67],'floor-beyond-250',true,'thrown',[1000,3000,8000,13000],15000,0),
-  'arc-sentry':A('tertiary',[66,80,95,76,111,111,107,111,117,116,95,84,101,114,116,105,97,114,121,95,87,97,116,99,104,101,114,83,101,110,116,114,121,95,69,113,117,105,112,109,101,110,116,95,67],'floor-short-150',true,'thrown',[1000,3000,6000],9000,0)
+  'arc-sentry':A('tertiary',[66,80,95,76,111,111,107,111,117,116,95,84,101,114,116,105,97,114,121,95,87,97,116,99,104,101,114,83,101,110,116,114,121,95,69,113,117,105,112,109,101,110,116,95,67],'floor-short-150',true,'thrown',[1000,3000,6000],9000,0),
+  // Pulsefinder (Umbra's reveal; the SecondaryEquipment slot holds it, tools/pending/kits/Recon.md 9-12). It is used
+  // on the slot key alone (offhand, Recon.md 119, 135-136: a left press would fire the pistol), aimed at the dummy.
+  // Its sensor runs 30 s (SensorDuration, Recon.md 118), a wave 0.4 s after the start and then every 2 s: the window
+  // covers the whole sensor so that no wave of it is taken for the next use's own.
+  'pulsefinder':A('secondary',[66,80,95,80,114,105,109,97,114,121,95,82,101,99,111,110,95,72,101,97,114,116,98,101,97,116,83,101,110,115,111,114,95,69,113,117,105,112,109,101,110,116,95,67],'dummy',false,'thrown',[600,2600,8000,16000,31000],32000,0)
  };
  const out={probe:'ability-measure-run',version:VERSION,word};
  const st=global.abilityMeasure||(global.abilityMeasure={serial:0,run:null,last:null,history:[],left:[]});
@@ -164,16 +176,16 @@
   const world=GWorld,t0=Date.now();
   const R={pc,input,body,world,cfg,key,held:[],timers:[],tick:null,before:null,projectiles:new Map(),tracked:new Map(),otherNew:new Map(),
    ticks:0,lastTick:null,maxGap:0,lastCensus:-1e9,lastAbility:{},lastDummy:null,lastThrower:null,lastTags:{dummy:[],thrower:[]},lastCount:null,
-   aimPoint:null,dropped:{},startItem:null,startInput:null,startIsWeapon:false,pages:[],size:0};
+   aimPoint:null,dropped:{},startItem:null,startInput:null,startIsWeapon:false,leftSet:new Set(),pages:[],size:0};
   R.now=()=>Date.now()-t0;
   st.serial++;
   const rec=R.rec={probe:'ability-measure-run',version:VERSION,use:key,serial:st.serial,'started-at':t0,
    config:Object.assign({slot:cfg.slot,aim:cfg.aim,left:cfg.left,kind:cfg.kind,moments:cfg.moments.slice(),window:cfg.window,shot:cfg.shot},waitFor(cfg)),
    'item-expected':String.fromCharCode.apply(null,cfg.item),kit:null,times:{},steps:[],stand:null,aim:null,
-   'facing-before':null,'facing-at-use':null,valid:false,'invalid-why':[],'start-item':null,'start-input':null,'start-is-weapon':null,
+   'facing-before':null,'facing-at-use':null,'in-hand-at-use':null,valid:false,'invalid-why':[],'start-item':null,'start-input':null,'start-is-weapon':null,
    baseline:null,leftovers:null,control:null,moments:[],shot:null,projectiles:[],'projectiles-dropped':[],tracked:[],'other-new':[],
    'ability-states':[],'actor-states':[],'dummy-changes':[],'thrower-changes':[],'tag-changes':[],'count-changes':[],
-   'count-before':null,'count-end':null,ticks:null,pictures:[],end:null,errors:[],done:false,trimmed:0};
+   'count-before':null,'count-end':null,ticks:null,pictures:[],end:null,errors:[],done:false,trimmed:0,'dummy-replaced':null};
   st.run=R;
   R.finish=finish;
   step('word');
@@ -294,7 +306,10 @@
   // -- game reads --
   function findDummy(){
    const pawnClass=typeof ASpectrePlayerPawn!=='undefined'?ASpectrePlayerPawn:AActor;
-   return list(pawnClass).find(a=>/BP_Spectre_Bot_ShootingRange_Dummy_C_/.test(String(a)))||null;
+   const all=list(pawnClass).filter(a=>/BP_Spectre_Bot_ShootingRange_Dummy_C_/.test(String(a)));
+   if(all.length<2)return all[0]||null;
+   // A killed dummy's body stays for a moment beside its replacement (run deathshow2): the dummy is the one with an avatar state and health.
+   return all.find(a=>{try{return !!a.AvatarState&&a.AvatarState.getHealth()>0;}catch(e){return false;}})||all[0];
   }
   function tagNames(value){
    const found=[];
@@ -360,6 +375,7 @@
   function hitOf(h){
    if(!h)return null;
    return {blocking:rd('hit blocking',()=>!!h.bBlockingHit),actor:rd('hit actor',()=>short(h.Actor)),own:rd('hit own',()=>!!h.Actor&&R.tracked.has(h.Actor)),
+    leftover:rd('hit leftover',()=>!!h.Actor&&R.leftSet.has(h.Actor)),
     component:rd('hit component',()=>text(h.Component)),distance:rd('hit distance',()=>Math.round(h.Distance)),at:rd('hit place',()=>vec(h.Location))};
   }
   function traces(){
@@ -475,11 +491,13 @@
     try{const r=global.kitSelect&&typeof global.kitSelect.report==='function'?global.kitSelect.report():null;k.complete=r?r.complete===true:'ERROR: kit-select has not run';k['player-sponsor']=r?r['player-sponsor']:null;}catch(e){k.complete='ERROR: '+String(e).slice(0,80);}
     k['slot-item']=rd('slot item',()=>short(slotItem()));
     k.match=!isErr(k['slot-item'])&&!!k['slot-item']&&String(k['slot-item']).indexOf(rec['item-expected'])===0;
+    k.count=itemCount();
+    k['charge-ok']=typeof k.count==='number'&&k.count>=1;
     return k;
    };
    const poll=()=>guard('kit-poll',()=>{
     const k=look();rec.kit=k;
-    if(k.complete===true&&k.match){step('kit ready');main();return;}
+    if(k.complete===true&&k.match&&k['charge-ok']){step('kit ready');main();return;}
     if(R.now()>=deadline){rec['invalid-why'].push('kit-not-ready');finish('kit-not-ready');return;}
     R.timers.push(setTimeout(poll,KIT_POLL_MS));
    });
@@ -497,6 +515,7 @@
    if(!rec.stand.ok)rec['invalid-why'].push('stand-'+dcm+'-cm');
    R.before=new Set(list(AActor));
    for(const p of list(AAbilityProjectile))R.before.add(p);
+   for(const x of st.left)if(!pendingKill(x.actor))R.leftSet.add(x.actor);
    const si=rd('item in hand',()=>R.body.GetPrimaryEquippedItem());
    R.startItem=isErr(si)?null:si;
    rec['start-item']=isErr(si)?si:short(si);
@@ -534,7 +553,7 @@
     U=T+1100;
     at(T+1000,'aim at use',()=>aimAt(R.aimPoint,'aim-point'));
     at(T+1050,'facing at use',()=>{rec['facing-at-use']=facing('at-use',R.aimPoint);});
-    at(U,'left press',()=>{for(const a of LEFT)press(a);});
+    at(U,'left press',()=>{rec['in-hand-at-use']=inHandNow();for(const a of LEFT)press(a);});
     at(U+150,'left release',()=>{for(const a of LEFT)release(a);});
    }else{
     at(T-50,'facing at use',()=>{rec['facing-at-use']=facing('at-use',R.aimPoint);});
@@ -549,8 +568,23 @@
    const fb=rec['facing-before'],fu=rec['facing-at-use'];
    if(!fb||fb.valid!==true)why.push('facing-before-'+(fb?fb['yaw-off']+'-'+fb['aim-off']:'missing'));
    if(!fu||fu.valid!==true)why.push('facing-at-use-'+(fu?fu['yaw-off']+'-'+fu['aim-off']:'missing'));
-   if(!rec.kit||rec.kit.match!==true)why.push('kit');
+   if(!rec.kit||rec.kit.match!==true||rec.kit['charge-ok']!==true)why.push('kit');
+   if(cfg.left&&rec.times['t-use']!==undefined){
+    const h=rec['in-hand-at-use'];
+    if(!h||h.match!==true)why.push('not-in-hand-at-use-'+(h?String(h.item).slice(0,60):'not-read'));
+   }
    rec.valid=why.length===0;
+  }
+  // What is in hand at the left press, by the game's own reader of the equipped item.
+  function inHandNow(){
+   const r={ms:R.now(),item:null,'is-slot-item':null,match:false};
+   const h=rd('item in hand',()=>R.body.GetPrimaryEquippedItem());
+   if(isErr(h)){r.item=h;return r;}
+   r.item=short(h);
+   const s=rd('slot item',()=>slotItem());
+   r['is-slot-item']=isErr(s)?s:same(h,s);
+   r.match=r['is-slot-item']===true||(!!r.item&&String(r.item).indexOf(rec['item-expected'])===0);
+   return r;
   }
   function leftovers(){
    const res=[];
@@ -672,6 +706,8 @@
     if(R.before.has(a)||R.tracked.has(a))continue;
     if(pendingKill(a))continue;
     const cls=short(a)||'?';
+    // A new dummy is the range's replacement for a killed one (about 1.5 s after the kill), not an actor of the ability.
+    if(/^BP_Spectre_Bot_ShootingRange_Dummy_C/.test(cls)){if(rec['dummy-replaced']===null)rec['dummy-replaced']=t;R.before.add(a);continue;}
     if(R.tracked.size>=MAX_TRACKED){R.otherNew.set(cls,(R.otherNew.get(cls)||0)+1);R.before.add(a);continue;}
     let n=0;for(const x of R.tracked.values())if(x.cls===cls)n++;
     R.tracked.set(a,{cls,n,first:t,gone:null,'life-span':rd('life span',()=>Math.round(a.GetLifeSpan()*100)/100),
