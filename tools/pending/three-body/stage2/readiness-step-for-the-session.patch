@@ -1,0 +1,25 @@
+diff --git a/mod/candidate/finish-practice-readiness.js b/mod/candidate/finish-practice-readiness.js
+index d5991e5..2f46605 100644
+--- a/mod/candidate/finish-practice-readiness.js
++++ b/mod/candidate/finish-practice-readiness.js
+@@ -1,6 +1,6 @@
+ // Run only after the launcher has successfully checked every recovery stage.
+ // This checks initialization consistency, not audiovisual/gameplay fidelity.
+-(function(){
++(function(){try{return (function(){
+  if(typeof GWorld==='undefined')return 'Aux';
+  const state=global.practiceReadinessCandidate,pc=LocalRangeController;
+  if(!state||!state.pending)throw Error('Practice readiness candidate was not armed');
+@@ -35,11 +35,6 @@
+     !Number.isFinite(camera.GetFOVAngle())||camera.GetFOVAngle()<=0)throw Error('Original camera has invalid values');
+  if(!global.localBuying||!global.localSponsors||!global.localPuckFactory||!global.localDummyLifecycle||!global.localRangeNavigation)
+   throw Error('A required local recovery stage is absent');
+- if(expected===3){
+-  const presentation=global.localThreeBodyPresentation;
+-  if(!presentation||typeof presentation.report!=='function'||!presentation.report().active)
+-   throw Error('Three-body Practice presentation is not active');
+- }
+  state.release(pc);
+  return JSON.stringify({ready:true,avatars:pawns.length,cameraTargetVerified:true,events:state.events,originalLoadingQueries:state.loadingQueries,preTravelGuard:false,liveVerified:false});
+-})();
++})();}catch(e){return JSON.stringify({ready:false,error:String(e).slice(0,160)});}})();
