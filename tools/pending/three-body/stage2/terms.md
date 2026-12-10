@@ -56,3 +56,17 @@ Whether the other thrown objects now stay on their path is NOT shown here: that 
 ## Reader
 
 `python tools/read-three-body-stage2.py threebody2` prints the outcome first and last and one line per reading; a line marked `!!` is a reading these terms need that is missing or wrong. Exit code 0 only for an outcome A to D with no marked line. Offline (2026-12-09): on `threebody1`'s files it answers D (the step-by-step route), on `threebody0`'s D (the two-body route), on an empty folder D (no transcript); on a made-up A built from `threebody1`'s facts with the launcher, series, setup-result and bridge lines of this route it answers A and marks exactly the three things the fixture lacks (the facts read after a re-entry, the gate record, the landed disc).
+
+## Second try: `threebody2b` (written December 10 before its run)
+
+`threebody2` (December 9, 21:42) ended with outcome B: the range was asked for with the word, the game made three bodies, 39 of the 40 setup steps passed, and the last one, `mod/candidate/finish-practice-readiness.js`, answered nothing 39 times. READ in that step as it stands in the live folder (another agent's uncommitted change): with three bodies it throws unless `global.localThreeBodyPresentation.report().active`, and that object is installed only by that agent's own start route, not by the setup's forty steps. Which of the step's checks threw is not measured.
+
+The second try is the same session with one more change that lasts for the session only:
+
+- `session-b.patch` is `session.patch` plus `readiness-step-for-the-session.patch`. In the readiness step the demand for that label display is left out, and the step's body is wrapped so that a check that throws answers `{"ready":false,"error":"<its text>"}`. READ in the bridge (v81's source, `lifeRunStep`): the step passes only if its answer holds `"ready":true`, so a failing step still fails, is still tried again for ten seconds, and its reason is then in the setup's result file.
+- `run-stage2b.cmd` is `run-stage2.cmd` with the tag `threebody2b`, that patch, and the proof by hash over three files (runner, launcher, readiness step). MEASURED on December 10 in scratch copies with a stand-in for the runner, nothing of the game started: on the ordinary paths (runner exit 0, 1 and killed) the patch goes in and comes out with the three files byte for byte as before; a change to the launcher, the runner or the readiness step during the session (inside a changed part and far from one), a patch left in before the start, and a session without a transcript each give the marked line they should.
+
+The terms above hold unchanged, read with "the runner, the launcher and the readiness step" where they say "the runner and the launcher". In addition:
+
+- If step 40 stops again, the answer is B again, and the step's own reason, now in the result file, is the finding.
+- An answer A here shows three bodies on the in-game setup route with the session's change to the readiness step. It does not show that the step as it stands in the live folder passes. What that step should demand with three bodies is decided after this run, and nothing in the owner's build changes by this session.
