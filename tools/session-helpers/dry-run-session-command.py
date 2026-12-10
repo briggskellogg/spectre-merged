@@ -84,7 +84,7 @@ for spec in modes:
     assert source.count("$inL = $launcher -match 'threeBodyBatch'") == 1 and source.count("launcher=$inL;") == 1
     source = source.replace("$inL = $launcher -match 'threeBodyBatch'",
                             "$inL = $launcher -match 'threeBodyBatch'\n$inS = ([IO.File]::ReadAllText('%s')) -match 'ready:false'" % STEP)
-    source = source.replace("launcher=$inL;", "launcher=$inL step=$inS copy=$(Test-Path (Join-Path 'mod' 'candidate/three-body-puck-key.js'));")
+    source = source.replace("launcher=$inL;", "launcher=$inL step=$inS copy=$(Test-Path (Join-Path 'mod' 'candidate/three-body-puck-key.js')) / $(Test-Path (Join-Path 'mod' 'candidate/three-body-colours.js'));")
     with open(stand, 'w', encoding='utf-8', newline='') as handle:
         handle.write(source)
     assert digest(work) == live_now, 'the scratch copies differ from the live files'
@@ -102,7 +102,7 @@ for spec in modes:
         for row in text_of(series).splitlines():
             if any(word in row for word in ('session patch', 'byte for byte', '!!!!!', 'did not start', 'finished ' + tag, 'stops', 'could not', 'reader exit')):
                 print('   ' + row.strip()[:235])
-    print('   step copy left in mod/candidate after the command: %s' % os.path.exists(os.path.join(work, 'mod', 'candidate', 'three-body-puck-key.js')))
+    print('   step copy left in mod/candidate after the command: %s' % os.path.exists(os.path.join(work, 'mod', 'candidate', 'three-body-puck-key.js')) or os.path.exists(os.path.join(work, 'mod', 'candidate', 'three-body-colours.js')))
     transcript = os.path.join(work, 'logs', 'hands-off-%s.txt' % tag)
     if os.path.exists(transcript):
         rows = text_of(transcript).splitlines()
