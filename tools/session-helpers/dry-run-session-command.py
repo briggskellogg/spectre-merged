@@ -62,6 +62,9 @@ for spec in modes:
     for name in os.listdir(os.path.join(live, 'mod', 'probe')):
         if name.startswith('three-body-'):
             shutil.copyfile(os.path.join(live, 'mod', 'probe', name), os.path.join(work, 'mod', 'probe', name))
+    for name in os.listdir(os.path.join(live, 'mod')):
+        if name.startswith('three-body-') and name.endswith('.js'):
+            shutil.copyfile(os.path.join(live, 'mod', name), os.path.join(work, 'mod', name))
     for name in os.listdir(os.path.join(work, 'logs')):
         if tag in name:
             os.remove(os.path.join(work, 'logs', name))
@@ -81,7 +84,7 @@ for spec in modes:
     assert source.count("$inL = $launcher -match 'threeBodyBatch'") == 1 and source.count("launcher=$inL;") == 1
     source = source.replace("$inL = $launcher -match 'threeBodyBatch'",
                             "$inL = $launcher -match 'threeBodyBatch'\n$inS = ([IO.File]::ReadAllText('%s')) -match 'ready:false'" % STEP)
-    source = source.replace("launcher=$inL;", "launcher=$inL step=$inS;")
+    source = source.replace("launcher=$inL;", "launcher=$inL step=$inS copy=$(Test-Path (Join-Path 'mod' 'candidate/three-body-puck-key.js'));")
     with open(stand, 'w', encoding='utf-8', newline='') as handle:
         handle.write(source)
     assert digest(work) == live_now, 'the scratch copies differ from the live files'
@@ -99,6 +102,7 @@ for spec in modes:
         for row in text_of(series).splitlines():
             if any(word in row for word in ('session patch', 'byte for byte', '!!!!!', 'did not start', 'finished ' + tag, 'stops', 'could not', 'reader exit')):
                 print('   ' + row.strip()[:235])
+    print('   step copy left in mod/candidate after the command: %s' % os.path.exists(os.path.join(work, 'mod', 'candidate', 'three-body-puck-key.js')))
     transcript = os.path.join(work, 'logs', 'hands-off-%s.txt' % tag)
     if os.path.exists(transcript):
         rows = text_of(transcript).splitlines()
