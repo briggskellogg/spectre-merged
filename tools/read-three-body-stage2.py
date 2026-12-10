@@ -162,7 +162,8 @@ def session(run, letter, launcher):
             m.note('transcript: ' + l[:170])
     series = m.series_of(run)
     sname = 'series-%s.txt' % run.tag
-    m.line('runner exit code (the command)', m.last(series, r'finished \S+ \(runner exit'), sname, counted=False)
+    m.need('runner exit code (the command)', m.last(series, r'finished \S+ \(runner exit'), sname,
+           lambda v: '(runner exit 0)' in v, 'finished ... (runner exit 0)', counted=letter in ('A', 'A?', 'B', 'C'))
     m.line('session patch applied before the session', m.last(series, r'session patch applied'), sname)
     m.need('session patch taken out, runner and launcher as before',
            m.last(series, r'session patch taken out|runner and launcher: .* byte for byte as before|' + PATCH_ALARM), sname,
@@ -241,7 +242,7 @@ def throw(run, reached):
         m.line('body in control after the stage (index)', now, m.where(a, ['player', 'in-control-index']), null_ok=False)
         if m.is_int(nxt) and m.is_int(now):
             m.line('the body the puck placed and the swap took is the body that was next',
-                   'yes' if now == nxt else 'NO: in control %s, next was %s' % (now, nxt), m.where(a, ['player', 'in-control-index']))
+                   'yes' if now == nxt else 'ERROR: in control %s, next was %s' % (now, nxt), m.where(a, ['player', 'in-control-index']))
         m.put('next body after the stage (index)', a, ['player', 'next', 'body-index'], counted=False)
     else:
         m.line('body positions before and after the stage', MISSING, 'facts read before %s and after' % ('look start' if start else '?'))
@@ -338,7 +339,9 @@ def bridge(run, letter):
     m.need('projectile display: refused or rejected', count(r'projectile display initialization refused|Projectile display initialization rejected'), name, 0)
     selected = [re.search(r'selected simulated state .*class=(\S+)', l) for l in log]
     selected = [s.group(1) for s in selected if s]
-    m.line('projectile display: selected (class of each thrown object)', selected if selected else 0, name, counted=False)
+    m.need('projectile display: selected (class of each thrown object)', selected if selected else MISSING, name,
+           lambda v: any('RedeployThrow' in c for c in v),
+           'at least one selected line with a RedeployThrow class (the puck of the gate stage)', counted=reached)
     declined = [re.search(r'declined class=(\S+) actor=\S+ (.*)$', l) for l in log]
     for d in [d for d in declined if d][:12]:
         m.note('bridge: declined %s %s' % d.groups())

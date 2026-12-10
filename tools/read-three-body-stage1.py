@@ -576,14 +576,15 @@ def swaps(run, reached):
         if pair(before) and pair(afterv):
             moved = afterv[0] != before[0]
             to_next = afterv[0] == before[1]
-            line('press %d: possessed the body that was next' % k, 'yes' if (moved and to_next) else ('ERROR: did not change body' if not moved else 'NO: went to %d, next was %d' % (afterv[0], before[1])), where(a, ['player', 'in-control-index']))
+            line('press %d: possessed the body that was next' % k, 'yes' if (moved and to_next) else ('ERROR: did not change body' if not moved else 'ERROR: went to %d, next was %d' % (afterv[0], before[1])), where(a, ['player', 'in-control-index']))
             ring.append(before[0])
             if k == len(presses):
                 ring.append(afterv[0])
     if ring:
         line('order of bodies in control (indices)', ring, 'facts read before and after each press', counted=False)
         if len(ring) == 4:
-            note('a ring of three gives four indices with the first equal to the last and the middle three distinct: %s' % ('yes' if ring[0] == ring[3] and len(set(ring[:3])) == 3 else 'NO'))
+            ok = ring[0] == ring[3] and len(set(ring[:3])) == 3
+            note(('' if ok else '!! ') + 'a ring of three gives four indices with the first equal to the last and the middle three distinct: %s' % ('yes' if ok else 'NO'))
     events = field((run.all('first-aim-2', 'state') or [None])[-1], ['state', 'events'])
     for e in events if isinstance(events, list) else []:
         note('first-aim-2: %s' % (e[1] if isinstance(e, list) and len(e) > 1 else show(e)))

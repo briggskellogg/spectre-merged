@@ -16,8 +16,8 @@ Written 2026-12-09 before the run. One unattended session, tag `threebody2`, sta
 
 1. The owner's key bindings and saved settings: the runner's line "saved settings unchanged" names neither `Input.ini` nor `SpectreSettings.sav`; the SHA-256 lists of the settings files before and after are identical and list both key files.
 2. The session patch: the series file says "session patch taken out; … are byte for byte as before the session" (the two files' SHA-256 before = after), and no line with `!!!!!`.
-3. `runtime/native/latest-build.json` is as before (v68, sha256 `a9d55766…d582f563`). Checked by hand after the run.
-4. The session ends as others do: "completed with the game still running", "closed by this runner", runner exit 0. A game that ended by itself fails the session; the engine's crash dump is read before any cause is named.
+3. `runtime/native/latest-build.json` is as before (it names v68; the file's own sha256 is `a9d55766…d582f563`). Checked by hand after the run.
+4. The session ends as others do. For the answers A and C: "completed with the game still running", "closed by this runner", runner exit 0 (the reader checks all three). For B and D the runner stops by its own error; the game must then still be "closed by this runner" and no game process may be left (checked by hand). A game that ended by itself fails the session; the engine's crash dump is read before any cause is named.
 5. The engine's pictures folder holds as many files after as before.
 6. Nothing is written into the game image by v81 (READ: the two patches add no write; the selector writes the function objects' entry and the movement components' interface pointer, both heap objects, as v68 does for four classes).
 
@@ -26,7 +26,7 @@ Written 2026-12-09 before the run. One unattended session, tag `threebody2`, sta
 **Does the travel word give three bodies on the in-game setup route, with all forty steps passing?**
 
 - **A (yes):** the launcher prints "Three-body practice range loaded (NativeLocal, v81): 40 setup steps …" for both entries, and the first facts read counts 3 avatar states and `GetMaxAvatarsPerPlayer()` 3. Then all of these must hold, or the answer is "yes, with a fault" and the fault is named:
-  - both entries: 40 setup steps, v81; the setup result file of the run has 40 distinct steps, each ending `ok`; the readiness step's reply and the launcher's copy read `ready` true, `avatars` 3;
+  - both entries: 40 setup steps, v81 (the launcher's line for each entry); the setup result file kept from the run is the second entry's (the first is overwritten) and has 40 distinct steps, each ending `ok`; the readiness step's reply and the launcher's copy read `ready` true, `avatars` 3;
   - the bridge's log: two `rangebatch:threebodies` commands, two travel requests "with three bodies", none without; frame pacing, cap, local presentation and "death presentation … on after" at least once per entry;
   - the swap queue reports 3 bodies after each entry;
   - three presses of the swap action walk 0, 1, 2, 0, each into the body the game named as next (as in `threebody1`);
@@ -40,7 +40,7 @@ Written 2026-12-09 before the run. One unattended session, tag `threebody2`, sta
 
 The session throws one object, the puck, which v68 already covers. Read from the bridge's log:
 
-- "Original projectile display initialization installed on N of N projectile classes" once per entry, N at least 18 (18 in run `ver61`), and no "initialization refused" or "rejected exception". If the install refuses, the bridge's range setup fails as in v68 (all or nothing) and the outcome is B: then the selector, not the word, is the finding.
+- "Original projectile display initialization installed on N of N projectile classes" once per entry, N at least 18 (18 in run `ver61`), and no "initialization refused" or "rejected exception". If the install refuses, the bridge logs "Original puck display setup failed identity/relocation check" and the range setup goes on (READ: v81's source, `LocalRangeBridge.cpp` 758; the same in v68). The outcome is then A or C with this fault marked, and the selector, not the word, is the finding.
 - one "selected simulated state … class=…" line for the puck's flight; any "declined class=" line is listed with its reason.
 - the puck's look (hand, flight, landed disc) is read as in stage 0. The landed disc must be seen on this throw (it was in `threebody0`'s gate pass); if it is not, that is a fault of v81 to be named.
 
