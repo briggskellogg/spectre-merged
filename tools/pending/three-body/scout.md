@@ -34,3 +34,13 @@ So: Alpha is yellow and the main character, Beta is blue, Omega is red. In one b
 2. Everything in the game's script and in the native swap and redeploy paths that picks "the other body" out of two, and what it does with three.
 3. The puck's own material and trail: which parameters carry a colour.
 4. Everything in our setup steps and in the bridge that is installed per body or assumes two.
+
+## The owner's pictures of the three pucks (December 9, later the same day)
+
+The owner sent three pictures with the words "Here is what the 3 pucks should look like." They are kept as `tools/pending/three-body/reference/puck-blue.webp`, `puck-red.webp` and `puck-yellow.webp`. Each shows the same puck in one colourway:
+
+- one half of the shell painted in the body's colour (blue, red, yellow), with two black clamps on its edge and a chevron-and-bar marking: white on the blue and on the red puck, black on the yellow one;
+- the core in the middle: a black frame around a square that glows in the body's colour, with four short glowing bars around it, held by a bracket in the body's colour;
+- the other half of the shell matte black, with a thin trim in the body's colour along its outer edge.
+
+What follows for the colour work (my reading, not the owner's words): a puck's colour is not one tint over the whole model. Four things carry it: the painted half, the glowing core, the bracket and trim, and the colour of the marking; the black half stays black. Whether the game's own puck model and material have these as separate parts or parameters is NOT READ yet, and the puck in hand, the flying puck and the landed disc may each differ. If the game's material offers only one colour parameter, the pictures cannot be met by a parameter alone, and the options (the game's own texture slots, further material instances) must be laid before the owner. Whether the pictures show the game's own puck model or a new shape has to be checked against a picture of the puck in the running game before anything is promised.
