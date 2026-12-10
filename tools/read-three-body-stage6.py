@@ -154,7 +154,7 @@ def numbering(run, files):
           wrong if wrong is MISSING else (wrong + [['extra', n] for n in extra] or 'all %d at their numbers' % len(E)),
           'hands-off-%s.txt: session ... starting: stages' % run.tag, lambda v: isinstance(v, str), 'every one at its number (rows: number, expected, found)')
     line = m.last(run.text('hands-off-%s.txt' % run.tag) or [], r'session \S+ starting: .*stages ')
-    plain = [] if line is MISSING else [s.strip() for s in line.split(' stages ', 1)[1].split(', ')]
+    plain = [] if line is MISSING else [s.strip() for s in line.split(' stages ', 1)[1].split(';', 1)[0].split(', ')]  # the runner's line goes on after a ';' ("; 23 saved settings files copied")
     want = [s for s, _ in s5.PLAN]
     judge('X', 'the whole stage list (with gate, frames, leave, reenter)', 'as PLAN' if plain == want else ('ERROR: %d stages, first difference at %s' % (
         len(plain), next((i for i, (a, b) in enumerate(zip(plain, want)) if a != b), min(len(plain), len(want))))),
@@ -591,7 +591,23 @@ def main(argv):
     plain('setup', s2.setup, run, letter)
     if general[0] > before and 'S' in FAILS:
         general[0] = before
-    plain('bridge', s2.bridge, run, letter)
+    if baseline:
+        # The baseline throws nothing, so the bridge's log has no "selected" line for a thrown object (MEASURED in
+        # threebody6base, where the shared section marked it): listed there, not judged.
+        real_need = m.need
+
+        def need_without_throw(reading, value, where, wanted, wanted_text=None, **kw):
+            if reading.startswith('projectile display: selected'):
+                return m.line(reading + ' (nothing is thrown in the baseline: listed)',
+                              'none' if value is MISSING else value, where, counted=False)
+            return real_need(reading, value, where, wanted, wanted_text, **kw)
+        m.need = need_without_throw
+        try:
+            plain('bridge', s2.bridge, run, letter)
+        finally:
+            m.need = real_need
+    else:
+        plain('bridge', s2.bridge, run, letter)
     plain('owner', m.owner, run)
     if general[0]:
         FAILS.add('X')

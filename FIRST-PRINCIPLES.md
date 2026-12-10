@@ -1748,6 +1748,12 @@ The run: `tools/pending/block-1201/enemysetup2-run.json`, committed with this pa
 - MEASURED with the stand-in, both commands (runner exit 0 and killed): the patch out and the three files as before; with the patch already in nothing is started.
 - Reported by the check and left as open issues, none reachable in this session: the colour step keeps each body's marker and the puck-key step its six machines from the install, so if the game replaces them later (INFERRED: a body dying and coming back) they are not followed until the next range entry; a frame probe's index is misaligned if a frame number is missing.
 
+**December 10, 15:46: `threebody6base` ran (the baseline for the frames): answer X by the reader as committed, for two lines that are the reader's own; the frames are measured. The combined session was held back and the reader corrected.**
+
+- The run: 15:41:37 to 15:44:31 on the staged v81, forty setup steps, neither three-body step. Must-not-change terms all met (the runner patch out with the three files as before, saved settings byte for byte as before, `mod/candidate` holding the same files as before, no game process afterwards).
+- The two marked lines: the reader split the runner's stage list without cutting what follows it on the same line ("; 23 saved settings files copied"), so the last stage never matched; and a shared section asked for the class of a thrown object in a session that throws nothing. Both corrected in `tools/read-three-body-stage6.py`; the real logs then answer Z with exit 0 and the twenty-five fixture sets answer as before. The first fault would have marked the combined session too, so the chain that starts it only after a clean baseline did not start it.
+- MEASURED, idle range, the owner's frame limit 144: 144 engine frames a second; over the last 3 s 433 frames, median 6.946 ms, 99th percentile 7.372 ms, longest 10.018 ms, none over twice the median.
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.
