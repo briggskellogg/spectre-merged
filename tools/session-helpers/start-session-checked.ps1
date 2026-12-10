@@ -1,4 +1,6 @@
-param([string]$Tag, [string]$Command, [string]$Patch = '', [switch]$CheckOnly)
+param([string]$Tag, [string]$Command, [string]$Patch = '', [switch]$CheckOnly, [string]$Argument = '')
+# -Argument: one build number handed to the command (the ability measuring commands take it), or nothing.
+if ($Argument -notmatch '^[0-9]*$') { "NOT STARTED: -Argument takes a build number or nothing"; exit 1 }
 # Checks before an unattended session, then starts its command as a process of its own. Starts nothing unless every
 # check holds. Never forces anything: a game left running, a transcript of the same tag, changed key files or a patch
 # that does not fit each stop it here.
@@ -30,5 +32,5 @@ if ($Patch) {
 if ($bad.Count) { "NOT STARTED: " + ($bad -join '; '); exit 1 }
 if ($CheckOnly) { 'checks hold; nothing started (check only)'; exit 0 }
 $cmd = Join-Path $root $Command
-$p = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/c', ('"{0}"' -f $cmd) -WorkingDirectory $root -WindowStyle Minimized -PassThru
+$p = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/c', (('"{0}"' -f $cmd) + $(if ($Argument) { " $Argument" } else { '' })) -WorkingDirectory $root -WindowStyle Minimized -PassThru
 "started $Tag at $(Get-Date -Format 'HH:mm:ss') as process $($p.Id)"
