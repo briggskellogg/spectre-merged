@@ -1,0 +1,104 @@
+--- a/tools/LocalProjectilePresentation.h
++++ b/tools/LocalProjectilePresentation.h
+@@ -10,7 +10,18 @@
+ // class chain; it was in the build that ended the game in run ver61). Every other
+ // build, v60 and v62 included, compiles v60's selector after the #else, as it was
+ // built into v60 (git eac0030): the four class names, by the function's outer.
+-#if SPECTRE_PRESENTATION_BUILD==61
++// SPECTRE_PROJECTILE_DISPLAY_EVERY_CLASS=1 (proposed after v68,
++// tools/pending/abilities/thrown-objects.md) compiles v61's selector into a build
++// of the v68 line, which writes nothing into the game image. v61 was ended by its
++// write into the image's overlap tables (FIRST-PRINCIPLES.md 874-882), not by this
++// selector; no projectile had been thrown when it ended. The game's own rule: every
++// component on the projectile interface table image+0x7661708 is drawn by slot 8
++// (image+0x30c8950); the display copy selects the main simulated state for each of
++// them, not for four script classes.
++#ifndef SPECTRE_PROJECTILE_DISPLAY_EVERY_CLASS
++#define SPECTRE_PROJECTILE_DISPLAY_EVERY_CLASS 0
++#endif
++#if SPECTRE_PRESENTATION_BUILD==61||SPECTRE_PROJECTILE_DISPLAY_EVERY_CLASS
+ // v61: every script ReceiveBeginPlay whose class derives from the game's
+ // AbilityProjectile (tools/pending/abilities2/projectiles.md section 6: 18 classes
+ // in the script), not four names. These four were hooked by name until v60 and
+@@ -61,25 +72,39 @@
+  if(!pawn)state=projectilePlayerPawnState(instigator,pawnClass,pawn);
+  return pawn&&state==localState;
+ }
++// One line per projectile whose begin ran and was not selected, with its class and
++// the test that declined it, so a proving run can tell each class apart. At most
++// 256 a session; nothing is written.
++static unsigned projectileDecisionLines=0;
++static void projectileDecision(uintptr_t actor,const char* what){
++ if(projectileDecisionLines>=256)return;
++ projectileDecisionLines++;
++ char cls[128]={};
++ if(!safeName(*reinterpret_cast<uintptr_t*>(actor+0x18),cls,sizeof(cls)))strcpy(cls,"?");
++ log("Original projectile display declined class=%s actor=%llx: %s",cls,(unsigned long long)actor,what);
++}
+ static void __fastcall localProjectileBegin(uintptr_t actor,uintptr_t stack,uintptr_t result){
+  originalProjectileBegin(actor,stack,result);
+  __try{
+-  if(!localWeaponPlayerState||!liveObject(localWeaponPlayerState,localWeaponPlayerStateIndex)||
+-     *reinterpret_cast<unsigned char*>(actor+0x114)!=3)return;
+-  if(!liveObject(projectilePawnClass.object,projectilePawnClass.index)||
+-     !projectileIsLocal(actor,localWeaponPlayerState,projectilePawnClass.object))return;
++  if(!localWeaponPlayerState||!liveObject(localWeaponPlayerState,localWeaponPlayerStateIndex))return;
++  if(*reinterpret_cast<unsigned char*>(actor+0x114)!=3){projectileDecision(actor,"role is not 3");return;}
++  if(!liveObject(projectilePawnClass.object,projectilePawnClass.index))return;
++  if(!projectileIsLocal(actor,localWeaponPlayerState,projectilePawnClass.object)){projectileDecision(actor,"neither Owner nor Instigator is the local player's pawn");return;}
+   uintptr_t movement=*reinterpret_cast<uintptr_t*>(actor+0x310);
+-  if(!movement||*reinterpret_cast<uintptr_t*>(movement)!=base+0x76617a8||
+-     *reinterpret_cast<uintptr_t*>(movement+0xf8)!=base+0x7661708)return;
++  if(!movement||*reinterpret_cast<uintptr_t*>(movement)!=base+0x76617a8){projectileDecision(actor,"actor+0x310 is not the game's projectile movement");return;}
++  if(*reinterpret_cast<uintptr_t*>(movement+0xf8)!=base+0x7661708){projectileDecision(actor,"movement+0xf8 is not the game's interface table");return;}
+   uintptr_t state=*reinterpret_cast<uintptr_t*>(movement+0x1a8);
+-  if(!state||!*reinterpret_cast<unsigned char*>(state+0x31))return;
++  if(!state){projectileDecision(actor,"no simulated state at movement+0x1a8");return;}
++  if(!*reinterpret_cast<unsigned char*>(state+0x31)){projectileDecision(actor,"simulated state +0x31 is 0");return;}
+   unsigned slot=projectileBindingCount;
+   for(unsigned i=0;i<projectileBindingCount;i++)if(!liveObject(projectileBindings[i].object,projectileBindings[i].index)){slot=i;break;}
+-  if(slot>=64)return;
++  if(slot>=64){projectileDecision(actor,"64 movements already bound");return;}
+   projectileBindings[slot]={movement,*reinterpret_cast<unsigned*>(movement+8)};
+   if(slot==projectileBindingCount)++projectileBindingCount;
+   *reinterpret_cast<uintptr_t**>(movement+0xf8)=projectileDisplayTable+1;
+-  log("Original projectile display selected simulated state actor=%llx movement=%llx",(unsigned long long)actor,(unsigned long long)movement);
++  char cls[128]={};
++  if(!safeName(*reinterpret_cast<uintptr_t*>(actor+0x18),cls,sizeof(cls)))strcpy(cls,"?");
++  log("Original projectile display selected simulated state actor=%llx movement=%llx class=%s",(unsigned long long)actor,(unsigned long long)movement,cls);
+   notifyLocalProjectile(actor);
+  }__except(EXCEPTION_EXECUTE_HANDLER){log("Projectile display initialization rejected exception=%lx",GetExceptionCode());}
+ }
+@@ -179,7 +204,7 @@
+  if(projectileBeginCount==s.count)return true;
+  removeProjectilePresentation();return false;
+ }
+-#else // v60 and v62: v60 as built
++#else // v60, v62 to v68: v60 as built
+ static const char* projectileBeginClasses[]={"JS_RedeployThrow_Projectile","JS_GrenadeProjectile","JS_Soldier_FlashProjectile","JS_Soldier_SplinterSubProjectile"};
+ static LocalStateBinding projectileBeginFunctions[_countof(projectileBeginClasses)]={};
+ static unsigned projectileBeginCount=0;
+@@ -259,4 +284,4 @@
+  if(projectileBeginCount==_countof(projectileBeginClasses))return true;
+  removeProjectilePresentation();return false;
+ }
+-#endif // SPECTRE_PRESENTATION_BUILD==61
++#endif // SPECTRE_PRESENTATION_BUILD==61||SPECTRE_PROJECTILE_DISPLAY_EVERY_CLASS
+--- a/tools/build-presentation-candidate.ps1
++++ b/tools/build-presentation-candidate.ps1
+@@ -1,5 +1,5 @@
+ # Offline only: writes a separate candidate DLL; never launches/attaches.
+-param([switch]$FiringPresentation, [int]$Version=0, [switch]$Stage)
++param([switch]$FiringPresentation, [int]$Version=0, [switch]$Stage, [switch]$EveryProjectileClass)
+ $ErrorActionPreference = 'Stop'
+ $root = Split-Path $PSScriptRoot -Parent
+ $zig = Join-Path $root 'runtime/zig/zig-windows-x86_64-0.13.0/zig.exe'
+@@ -26,6 +26,8 @@
+         $defines += '-DSPECTRE_WEAPON_FIRE_CANDIDATE=1'
+         $defines += "-DSPECTRE_PRESENTATION_BUILD=$Version"
+     }
++    # The projectile display for every class derived from AbilityProjectile (tools/pending/abilities/thrown-objects.md).
++    if ($EveryProjectileClass) { if (!$Stage) { throw 'A build with -EveryProjectileClass is staged only (-Stage) until its proving run passes.' }; $defines += '-DSPECTRE_PROJECTILE_DISPLAY_EVERY_CLASS=1' }
+     & $zig cc -x c++ -shared -O2 -g -fms-extensions -fno-exceptions @defines -o $staged tools/LocalRangeBridge.cpp -luser32 -ldbghelp
+     if ($LASTEXITCODE -ne 0) { throw 'Candidate bridge compilation failed.' }
+     if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash -ne $before) { throw 'Baseline DLL changed unexpectedly.' }

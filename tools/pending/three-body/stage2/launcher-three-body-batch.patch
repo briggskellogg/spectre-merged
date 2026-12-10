@@ -1,0 +1,42 @@
+diff --git a/tools/start-merged.ps1 b/tools/start-merged.ps1
+index 72e2bd4..5374838 100644
+--- a/tools/start-merged.ps1
++++ b/tools/start-merged.ps1
+@@ -26,6 +26,11 @@ if ($ThreeBodies) {
+     . (Join-Path $PSScriptRoot 'three-body-practice.ps1')
+     Write-Output 'Three-body Practice selected. Alpha is yellow, Beta is blue, and Omega is red.'
+ }
++# Three bodies on the in-game setup route (tools/pending/three-body/stage2, applied only for one session): a
++# bridge from v81 on knows the travel word 'threebodies'. The range's own game mode then makes three bodies, and
++# the same setup steps as for two run inside the game in one pass. Earlier builds keep the route above.
++$threeBodyBatch = [bool]($ThreeBodies -and $lifecycle -and $selectedBuild.version -ge 81)
++if ($threeBodyBatch) { Write-Output "Three bodies through the in-game setup (build v$($selectedBuild.version), travel word threebodies)." }
+ if ($CandidateReadiness -and $RecoveryMode -ne 'NativeLocal') { throw 'Candidate readiness requires NativeLocal recovery.' }
+ if (($CandidateWeaponEffects -or $CandidateWeaponPresentation) -and $RecoveryMode -ne 'NativeLocal') { throw 'Candidate weapon presentation requires NativeLocal recovery.' }
+ if ($CandidateWeaponEffects -and $CandidateWeaponPresentation) { throw 'Choose one weapon candidate.' }
+@@ -192,13 +197,13 @@ try {
+     $session.state='loading-range'
+     Write-PracticeSession $session $runtime
+     Write-Output 'Loading the local practice range...'
+-    if ($lifecycle -and !$ThreeBodies) {
++    if ($lifecycle -and (!$ThreeBodies -or $threeBodyBatch)) {
+         if (!$CandidateReadiness -or !$CandidateWeaponPresentation -or $RecoveryMode -ne 'NativeLocal') { throw 'The in-game range setup requires the complete NativeLocal build.' }
+         Write-RangeSetupManifest (Join-Path $runtime 'range-setup-manifest.txt') ([int]$selectedBuild.version)
+         Remove-Item -LiteralPath (Join-Path $runtime 'range-lifecycle.json') -ErrorAction SilentlyContinue
+         # A pending copy left by an earlier replace that failed belongs to an earlier request.
+         Remove-Item -LiteralPath (Join-Path $runtime 'range-lifecycle.json.tmp') -ErrorAction SilentlyContinue
+-        $request = Send-LocalCommand 'rangebatch'
++        $request = Send-LocalCommand $(if ($threeBodyBatch) { 'rangebatch:threebodies' } else { 'rangebatch' })
+         $deadline = [datetime]::UtcNow.AddSeconds(120)
+         do {
+             Start-Sleep -Milliseconds 250
+@@ -213,7 +218,8 @@ try {
+         if ($effectsResult.candidate -ne $presentationStatusVersion) { throw 'The loaded weapon presentation build does not match the selected build.' }
+         $readyLine = Get-Content -LiteralPath (Join-Path $root 'logs/range-setup-result.txt') | Where-Object { $_ -match 'finish-practice-readiness\.js\tok\t' } | Select-Object -Last 1
+         if ($readyLine) { ($readyLine -split "`t")[4] | Set-Content -LiteralPath (Join-Path $root 'logs/practice-readiness-latest.json') }
+-        Write-Output "Original two-body practice range loaded ($RecoveryMode, v$($selectedBuild.version)): $($life.total) setup steps ran in-game in $($life.setupMs) ms. Recovery is incomplete; see SPECTRE-MERGED.md for verified behavior and remaining issues."
++        if ($threeBodyBatch) { Write-Output "Three-body practice range loaded ($RecoveryMode, v$($selectedBuild.version)): $($life.total) setup steps ran in-game in $($life.setupMs) ms. Unverified test route; see tools/pending/three-body." }
++        else { Write-Output "Original two-body practice range loaded ($RecoveryMode, v$($selectedBuild.version)): $($life.total) setup steps ran in-game in $($life.setupMs) ms. Recovery is incomplete; see SPECTRE-MERGED.md for verified behavior and remaining issues." }
+         $session.state='range'
+         Write-PracticeSession $session $runtime
+         # Nothing is sent to the game while the player is in the range.

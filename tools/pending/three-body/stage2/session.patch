@@ -1,0 +1,112 @@
+diff --git a/tools/run-hands-off-session.ps1 b/tools/run-hands-off-session.ps1
+index 6bff106..9435542 100644
+--- a/tools/run-hands-off-session.ps1
++++ b/tools/run-hands-off-session.ps1
+@@ -107,7 +107,7 @@ param([string]$Tag = 'auto',
+       [string[]]$Stages = @('idle','frames','aim','recoil','reload','move','dummy','leave','reenter'),
+       [int]$IdleSeconds = 20, [int]$BuildVersion = 0, [switch]$KeepOpen, [switch]$Visible, [switch]$DirectRange,
+       [switch]$Audible, [switch]$Force, [switch]$HoldHandoff, [switch]$AimOriginalFirst,
+-      [string]$Kits = '', [string]$KitPass = 'asis', [string]$MasterVolume = '', [string]$MenuStages = '', [string]$LoadStages = '', [switch]$NoNotice, [switch]$Overwrite,
++      [string]$Kits = '', [string]$KitPass = 'asis', [string]$MasterVolume = '', [string]$MenuStages = '', [string]$LoadStages = '', [switch]$NoNotice, [switch]$Overwrite, [switch]$ThreeBodies,
+       [switch]$MatchExperiment, [string]$MatchTravel = 'travel', [int]$MatchLoadSeconds = 180, [int]$MatchWatchSeconds = 150, [string]$MatchPictures = 'series-6-25000-match')
+ $ErrorActionPreference = 'Stop'
+ # Started with -File, a comma-separated list arrives as one string, not an array.
+@@ -179,6 +179,12 @@ $arguments = @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-
+ if ($DirectRange) { $arguments += '-OpenRange' }
+ if (!$Visible) { $arguments += '-WindowedTest' }
+ if ($BuildVersion) { $arguments += @('-BuildVersion',"$BuildVersion") }
++# Three bodies (tools/pending/three-body/stage1/runner-three-bodies.patch, applied only for one session): the launcher's
++# own -ThreeBodies route. It says 'Three-body Practice ready' instead of 'practice range loaded', and after a failed
++# setup it goes back to the menu by itself and prints 'Main menu ready' a second time.
++if ($ThreeBodies) { $arguments += '-ThreeBodies' }
++$rangeReady = if ($ThreeBodies) { 'practice range loaded|Three-body Practice ready' } else { 'practice range loaded' }
++$threeBodyStatus = '(function(){if(typeof GWorld===''undefined'')return ''Aux'';const out={};const bad=e=>''ERROR: ''+String(e).slice(0,150);try{const p=global.localThreeBodyPresentation;out.presentation=p===undefined?''absent'':(p===null?null:(typeof p.report===''function''?p.report():''ERROR: no report function''));}catch(e){out.presentation=bad(e);}try{const q=global.localSwapQueue;out[''swap-queue'']=q===undefined?''absent'':(q===null?null:{active:q.active,bodies:Array.isArray(q.bindings)?q.bindings.length:''ERROR: no bindings'',resumed:q.resumed,cancelled:q.cancelled,errors:Array.isArray(q.errors)?q.errors.slice(0,5):q.errors});}catch(e){out[''swap-queue'']=bad(e);}try{out[''max-avatars'']=LibGameplay.GetGameState(GWorld).GetMaxAvatarsPerPlayer();}catch(e){out[''max-avatars'']=bad(e);}return JSON.stringify(out);})();'
+ if (!$Visible) { [SpectreMerged.TestWindowGuard]::Start($gameExe, '') }
+ # Which aim presentation the bridge runs is chosen by this file, for unattended sessions only. The owner's own
+ # sessions must never find it: it is removed before the second range entry, whenever this runner ends, by the
+@@ -1491,7 +1497,8 @@ try {
+     # script cannot be answered while the level is loading; those tries just time out).
+     $script:loadPending = @($LoadStageList)
+     $script:loadTries = 0
+-    Wait-Log 'practice range loaded' 240 {
++    Wait-Log $rangeReady 240 {
++        if ($ThreeBodies -and (Get-LogCount 'Main menu ready') -ge 2) { throw 'three bodies: the launcher went back to the menu without a ready range (its reason: the last lines of its log below)' }
+         foreach ($loadStage in @($script:loadPending)) {
+             $parts = $loadStage.Split(':'); $script:loadTries++
+             try {
+@@ -1502,7 +1509,7 @@ try {
+         }
+     }
+     foreach ($loadStage in @($script:loadPending)) { Say "load stage $loadStage never started ($($script:loadTries) tries)" }
+-    Say (((Read-Log) -split "`r?`n" | Where-Object { $_ -match 'practice range loaded' } | Select-Object -Last 1))
++    Say (((Read-Log) -split "`r?`n" | Where-Object { $_ -match $rangeReady } | Select-Object -Last 1))
+     Start-Sleep -Seconds 3
+     Set-Silence 'range'
+     Save 'info' (Invoke-GameFile 'mod/probe/shot-pipeline-info.js')
+@@ -2046,6 +2053,15 @@ try {
+                     foreach ($named in @(Get-BridgeLines $censusMark 'Overlap instance in the range world still on an image table' 8)) { Say "overlap census ${n}: bridge: $named" }
+                 }
+             }
++            'threebody' {
++                # Three bodies (the stage 1 patch): what the candidate's presentation and swap queue hold now, read
++                # through the presentation's own report() and the queue's own record. Calls nothing else of theirs.
++                $script:threeBodyReads = [int]$script:threeBodyReads + 1
++                $reply = ''
++                try { $reply = Invoke-GameScript $threeBodyStatus 10 } catch { $reply = "script error: $_" }
++                if ("$reply" -match '^[\{\[]') { Save "three-body-status-$($script:threeBodyReads)" $reply }
++                Say "three-body status $($script:threeBodyReads): $reply"
++            }
+             'deathon' { try { Invoke-DeathPresentationStage 'on' } catch { Say "deathon: $_" } }
+             'deathoff' { try { Invoke-DeathPresentationStage 'off' } catch { Say "deathoff: $_" } }
+             'deathstatus' { try { Invoke-DeathPresentationStage 'status' } catch { Say "deathstatus: $_" } }
+@@ -2096,7 +2112,7 @@ try {
+                 Remove-AimChoice 'before the second range entry'
+                 if ((Get-LogCount 'Main menu ready') -lt 2) { Say 'reenter skipped: the menu did not come back'; break }
+                 if (!(Start-Practice 2)) { Say 'reenter: Practice could not be started again'; break }
+-                $again = Wait-LogCount 'practice range loaded' 2 120
++                $again = Wait-LogCount $rangeReady 2 120
+                 Say ("reenter: " + $(if ($again) { 'second range entry completed its in-game setup' } else { 'second range entry did NOT complete' }))
+                 if ($again) {
+                     Start-Sleep -Seconds 4
+diff --git a/tools/start-merged.ps1 b/tools/start-merged.ps1
+index 72e2bd4..5374838 100644
+--- a/tools/start-merged.ps1
++++ b/tools/start-merged.ps1
+@@ -26,6 +26,11 @@ if ($ThreeBodies) {
+     . (Join-Path $PSScriptRoot 'three-body-practice.ps1')
+     Write-Output 'Three-body Practice selected. Alpha is yellow, Beta is blue, and Omega is red.'
+ }
++# Three bodies on the in-game setup route (tools/pending/three-body/stage2, applied only for one session): a
++# bridge from v81 on knows the travel word 'threebodies'. The range's own game mode then makes three bodies, and
++# the same setup steps as for two run inside the game in one pass. Earlier builds keep the route above.
++$threeBodyBatch = [bool]($ThreeBodies -and $lifecycle -and $selectedBuild.version -ge 81)
++if ($threeBodyBatch) { Write-Output "Three bodies through the in-game setup (build v$($selectedBuild.version), travel word threebodies)." }
+ if ($CandidateReadiness -and $RecoveryMode -ne 'NativeLocal') { throw 'Candidate readiness requires NativeLocal recovery.' }
+ if (($CandidateWeaponEffects -or $CandidateWeaponPresentation) -and $RecoveryMode -ne 'NativeLocal') { throw 'Candidate weapon presentation requires NativeLocal recovery.' }
+ if ($CandidateWeaponEffects -and $CandidateWeaponPresentation) { throw 'Choose one weapon candidate.' }
+@@ -192,13 +197,13 @@ try {
+     $session.state='loading-range'
+     Write-PracticeSession $session $runtime
+     Write-Output 'Loading the local practice range...'
+-    if ($lifecycle -and !$ThreeBodies) {
++    if ($lifecycle -and (!$ThreeBodies -or $threeBodyBatch)) {
+         if (!$CandidateReadiness -or !$CandidateWeaponPresentation -or $RecoveryMode -ne 'NativeLocal') { throw 'The in-game range setup requires the complete NativeLocal build.' }
+         Write-RangeSetupManifest (Join-Path $runtime 'range-setup-manifest.txt') ([int]$selectedBuild.version)
+         Remove-Item -LiteralPath (Join-Path $runtime 'range-lifecycle.json') -ErrorAction SilentlyContinue
+         # A pending copy left by an earlier replace that failed belongs to an earlier request.
+         Remove-Item -LiteralPath (Join-Path $runtime 'range-lifecycle.json.tmp') -ErrorAction SilentlyContinue
+-        $request = Send-LocalCommand 'rangebatch'
++        $request = Send-LocalCommand $(if ($threeBodyBatch) { 'rangebatch:threebodies' } else { 'rangebatch' })
+         $deadline = [datetime]::UtcNow.AddSeconds(120)
+         do {
+             Start-Sleep -Milliseconds 250
+@@ -213,7 +218,8 @@ try {
+         if ($effectsResult.candidate -ne $presentationStatusVersion) { throw 'The loaded weapon presentation build does not match the selected build.' }
+         $readyLine = Get-Content -LiteralPath (Join-Path $root 'logs/range-setup-result.txt') | Where-Object { $_ -match 'finish-practice-readiness\.js\tok\t' } | Select-Object -Last 1
+         if ($readyLine) { ($readyLine -split "`t")[4] | Set-Content -LiteralPath (Join-Path $root 'logs/practice-readiness-latest.json') }
+-        Write-Output "Original two-body practice range loaded ($RecoveryMode, v$($selectedBuild.version)): $($life.total) setup steps ran in-game in $($life.setupMs) ms. Recovery is incomplete; see SPECTRE-MERGED.md for verified behavior and remaining issues."
++        if ($threeBodyBatch) { Write-Output "Three-body practice range loaded ($RecoveryMode, v$($selectedBuild.version)): $($life.total) setup steps ran in-game in $($life.setupMs) ms. Unverified test route; see tools/pending/three-body." }
++        else { Write-Output "Original two-body practice range loaded ($RecoveryMode, v$($selectedBuild.version)): $($life.total) setup steps ran in-game in $($life.setupMs) ms. Recovery is incomplete; see SPECTRE-MERGED.md for verified behavior and remaining issues." }
+         $session.state='range'
+         Write-PracticeSession $session $runtime
+         # Nothing is sent to the game while the player is in the range.

@@ -1,0 +1,21 @@
+diff --git a/tools/LocalRangeBridge.cpp b/tools/LocalRangeBridge.cpp
+index ebfbb9e..69f3b5d 100644
+--- a/tools/LocalRangeBridge.cpp
++++ b/tools/LocalRangeBridge.cpp
+@@ -828,10 +828,15 @@ static void command(const char* text){
+         if(strstr(text,":menu"))wcscpy(path,L"/Game/Maps/FrontEnd/MainMenu");
+         if(strstr(text,":listen"))wcscat(path,L"?listen");
+         if(strstr(text,":explore"))wcscat(path,L"?game=/Script/Engine.GameModeBase");
++        // Three bodies, only on the word: the range's own game mode makes them when the travel asks
++        // through its two options (measured in session threebody1, tools/pending/three-body/stage1/results.md).
++        // Without the word the travel is v68's. Nothing else in the bridge knows the number of bodies.
++        const bool threeBodies=strstr(text,":threebodies")&&!strstr(text,":menu")&&!strstr(text,":explore");
++        if(threeBodies)wcscat(path,L"?MaxAvatarsPerPlayer=3?InitialAvatarsPerPlayer=3");
+         alignas(8) unsigned char params[40]={};
+         FString url={path,(int)wcslen(path)+1,(int)wcslen(path)+1};
+         memcpy(params,&url,sizeof(url));params[16]=0; // TRAVEL_Absolute, non-seamless.
+-        log("Requesting direct local %s travel",strstr(text,":menu")?"menu":"range");
++        log("Requesting direct local %s travel%s",strstr(text,":menu")?"menu":"range",threeBodies?" with three bodies (MaxAvatarsPerPlayer=3?InitialAvatarsPerPlayer=3)":"");
+         bool ok=invoke(f.pc,f.travel,params,36);log("Travel call returned=%d",ok);
+     }
+ }
