@@ -3,15 +3,16 @@ rem Three bodies, stage 3: ONE unattended session, tag threebody3, on the staged
 rem (the launcher's in-game setup with the travel word; the launch target stays v68). On it one experiment:
 rem mod\probe\three-body-choice.js asks the game's own routine for the OTHER teammate as the next body, then the
 rem session presses the swap action and throws the puck through the gate to see where they go. Terms: terms.md here.
-rem Stage 2's session.patch is put into tools\run-hands-off-session.ps1 and tools\start-merged.ps1 for this one
-rem session and taken out again afterwards; both steps are checked by the two files' hashes.
+rem The launcher and the readiness step are the ones kept in the live folder; only the runner is patched for this
+rem one session (session-runner.patch here) and the patch is taken out again afterwards; both steps are checked by
+rem the hashes of the runner, the launcher and the readiness step.
 rem It is started only on the owner's go-ahead; one go-ahead covers this one launch.
 rem DO NOT CLOSE THE WINDOW THIS RUNS IN: the runner puts the saved settings back only when it ends by itself,
 rem and this command takes the patch out only when the runner has returned.
 setlocal DisableDelayedExpansion
 cd /d "%~dp0..\..\..\.."
 set TAG=threebody3
-set PATCH=tools\pending\three-body\stage2\session.patch
+set PATCH=tools\pending\three-body\stage3\session-runner.patch
 set SERIES=logs\series-%TAG%.txt
 if exist logs\hands-off-%TAG%.txt (echo %date% %time% a second start was refused: logs\hands-off-%TAG%.txt exists already; nothing is changed and nothing is started>> %SERIES% & echo A run tagged %TAG% exists already: logs\hands-off-%TAG%.txt. Nothing is started. & exit /b 1)
 rem Appended to, never overwritten: an earlier try's record stays above this try's separator line.
@@ -19,7 +20,7 @@ if not exist logs mkdir logs
 echo ===== series started %date% %time% =====>> %SERIES%
 rem Windows' own tasklist, find and fc by their full paths (other tools of the same names may be in front).
 "%SystemRoot%\System32\tasklist.exe" | "%SystemRoot%\System32\find.exe" /i "Spectre" > nul && (echo %time% a game process is running before %TAG%; the series stops >> %SERIES% & goto done)
-for %%F in (%PATCH% tools\run-hands-off-session.ps1 tools\start-merged.ps1 tools\three-body-practice.ps1 runtime\native\build-v81.json runtime\native\LocalRangeBridge-v81-candidate.dll mod\probe\three-body-facts.js mod\probe\three-body-look.js mod\probe\screen-shot.js mod\probe\item-switch.js mod\probe\first-aim-2.js mod\probe\through-gate.js tools\read-three-body-stage2.py tools\read-three-body-stage1.py tools\read-three-body-stage3.py mod\probe\three-body-choice.js) do if not exist %%F (echo %time% %%F is missing; the series stops >> %SERIES% & goto done)
+for %%F in (%PATCH% tools\run-hands-off-session.ps1 tools\start-merged.ps1 mod\candidate\finish-practice-readiness.js tools\three-body-practice.ps1 runtime\native\build-v81.json runtime\native\LocalRangeBridge-v81-candidate.dll mod\probe\three-body-facts.js mod\probe\three-body-look.js mod\probe\screen-shot.js mod\probe\item-switch.js mod\probe\first-aim-2.js mod\probe\through-gate.js tools\read-three-body-stage2.py tools\read-three-body-stage1.py tools\read-three-body-stage3.py mod\probe\three-body-choice.js) do if not exist %%F (echo %time% %%F is missing; the series stops >> %SERIES% & goto done)
 rem git, for the patch only: from PATH, else the usual install.
 set "GIT=git"
 where git > nul 2> nul || set "GIT=%ProgramFiles%\Git\cmd\git.exe"
@@ -28,7 +29,7 @@ rem The patch must not be in already, and must fit the runner and the launcher a
 rem core.autocrlf=false on every apply: this machine's git sets it true for the whole system, and then git apply
 rem writes the files back with CRLF line ends, so that they are no longer byte for byte the files they were (seen offline).
 "%GIT%" -c core.autocrlf=false apply -R --check %PATCH% > nul 2> nul && (echo %time% !!!!! THE SESSION PATCH IS ALREADY IN the runner and the launcher, left by an earlier try. Take it out by hand: git -c core.autocrlf=false apply -R %PATCH%. Nothing is started >> %SERIES% & echo !!!!! The session patch is already in; see %SERIES% & goto done)
-"%GIT%" -c core.autocrlf=false apply --check %PATCH% 2>> %SERIES% || (echo %time% the session patch does not fit tools\run-hands-off-session.ps1 and tools\start-merged.ps1 as they are now; nothing is started >> %SERIES% & goto done)
+"%GIT%" -c core.autocrlf=false apply --check %PATCH% 2>> %SERIES% || (echo %time% the session patch does not fit tools\run-hands-off-session.ps1, tools\start-merged.ps1 and mod\candidate\finish-practice-readiness.js as they are now; nothing is started >> %SERIES% & goto done)
 rem Copies of an earlier try under this tag would be taken for this session's: they go first.
 for %%F in (logs\range-setup-result-%TAG%.txt logs\practice-readiness-%TAG%.json logs\range-bridge-%TAG%.txt) do if exist %%F del %%F
 rem The runner's output of an earlier try is kept under another name, not overwritten.
@@ -39,35 +40,35 @@ if errorlevel 1 (echo %time% the fresh copy of the saved settings could not be m
 rem The same files: names, sizes and hashes before the run. This list is also the time mark of the start.
 call :settings logs\%TAG%-settings-before.txt
 call :shots before
-rem The two files' hashes before the patch, and where the bridge's log ends now (it is appended to by every session).
+rem The three files' hashes before the patch, and where the bridge's log ends now (it is appended to by every session).
 call :hash logs\%TAG%-runner-before.txt
-if errorlevel 1 (echo %time% the hashes of the runner and the launcher could not be taken before the patch; nothing is changed and nothing is started >> %SERIES% & goto done)
+if errorlevel 1 (echo %time% the hashes of the runner, the launcher and the readiness step could not be taken before the patch; nothing is changed and nothing is started >> %SERIES% & goto done)
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$p='logs\range-bridge.log'; if(Test-Path -LiteralPath $p){(Get-Item -LiteralPath $p).Length}else{0}" > logs\%TAG%-bridge-offset.txt
 "%GIT%" -c core.autocrlf=false apply %PATCH% 2>> %SERIES% || (echo %time% the session patch could not be applied; nothing is started >> %SERIES% & goto restore)
-echo %time% session patch applied to tools\run-hands-off-session.ps1 and tools\start-merged.ps1 >> %SERIES%
+echo %time% session patch applied to tools\run-hands-off-session.ps1, tools\start-merged.ps1 and mod\candidate\finish-practice-readiness.js >> %SERIES%
 echo %time% starting %TAG% >> %SERIES%
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hands-off-session.ps1 -Tag %TAG% -ThreeBodies -BuildVersion 81 -IdleSeconds 5 -Stages threebody,script:mod/probe/three-body-facts.js:read:2,script:mod/probe/three-body-facts.js:read,script:mod/probe/three-body-choice.js:engine,script:mod/probe/three-body-choice.js:read,script:mod/probe/three-body-choice.js:choose,script:mod/probe/three-body-facts.js:read,script:mod/probe/screen-shot.js:shot-chosen-first,script:mod/probe/first-aim-2.js:swap:4,script:mod/probe/three-body-facts.js:read,script:mod/probe/three-body-choice.js:choose,script:mod/probe/three-body-facts.js:read,script:mod/probe/first-aim-2.js:swap:4,script:mod/probe/three-body-facts.js:read,script:mod/probe/three-body-choice.js:choose,script:mod/probe/three-body-choice.js:choose,script:mod/probe/three-body-choice.js:ring,script:mod/probe/three-body-facts.js:read,script:mod/probe/first-aim-2.js:state,threebody,script:mod/probe/screen-shot.js:state,leave,reenter,script:mod/probe/three-body-facts.js:read,threebody,script:mod/probe/three-body-choice.js:choose,script:mod/probe/three-body-facts.js:read,script:mod/probe/screen-shot.js:shot-before-gate,gate,idle,script:mod/probe/three-body-facts.js:read,script:mod/probe/three-body-choice.js:read,script:mod/probe/screen-shot.js:shot-after-gate,script:mod/probe/screen-shot.js:state,threebody,leave > logs\runner-%TAG%.out 2> logs\runner-%TAG%.err
 echo %time% finished %TAG% (runner exit %errorlevel%) >> %SERIES%
 
 :restore
-rem The patch comes out on every path after it may have gone in. The runner and the launcher count as restored only
-rem when their two hashes (64 hex characters each, checked) equal the ones taken before the patch.
+rem The patch comes out on every path after it may have gone in. The runner, the launcher and the readiness step count as restored only
+rem when their three hashes (64 hex characters each, checked) equal the ones taken before the patch.
 call :hash logs\%TAG%-runner-now.txt
 if errorlevel 1 goto nohashnow
-"%SystemRoot%\System32\fc.exe" logs\%TAG%-runner-before.txt logs\%TAG%-runner-now.txt > nul && (echo %time% runner and launcher: tools\run-hands-off-session.ps1 and tools\start-merged.ps1 are byte for byte as before the session, the patch is not in >> %SERIES% & goto restored)
+"%SystemRoot%\System32\fc.exe" logs\%TAG%-runner-before.txt logs\%TAG%-runner-now.txt > nul && (echo %time% runner and launcher: tools\run-hands-off-session.ps1, tools\start-merged.ps1 and mod\candidate\finish-practice-readiness.js are byte for byte as before the session, the patch is not in >> %SERIES% & goto restored)
 goto takeout
 :nohashnow
-echo %time% the two files' hashes could not be taken after the session; git is asked whether the patch is in >> %SERIES%
+echo %time% the three files' hashes could not be taken after the session; git is asked whether the patch is in >> %SERIES%
 "%GIT%" -c core.autocrlf=false apply -R --check %PATCH% > nul 2> nul && goto takeout
-echo %time% !!!!! the two files' hashes could not be taken and git does not find the patch in them: the runner and the launcher are NOT proven unchanged >> %SERIES%
-echo !!!!! THE RUNNER AND THE LAUNCHER ARE NOT PROVEN UNCHANGED; see %SERIES%
+echo %time% !!!!! the three files' hashes could not be taken and git does not find the patch in them: the runner, the launcher and the readiness step are NOT proven unchanged >> %SERIES%
+echo !!!!! THE RUNNER, THE LAUNCHER AND THE READINESS STEP ARE NOT PROVEN UNCHANGED; see %SERIES%
 goto restored
 :takeout
-"%GIT%" -c core.autocrlf=false apply -R --check %PATCH% 2>> %SERIES% || (echo %time% !!!!! THE SESSION PATCH COULD NOT BE TAKEN OUT: git apply -R --check refused. The runner and the launcher are NOT as before; restore them by hand before any other session >> %SERIES% & echo !!!!! THE SESSION PATCH COULD NOT BE TAKEN OUT; see %SERIES% & goto restored)
-"%GIT%" -c core.autocrlf=false apply -R %PATCH% 2>> %SERIES% || (echo %time% !!!!! THE SESSION PATCH COULD NOT BE TAKEN OUT: git apply -R failed. The runner and the launcher are NOT as before >> %SERIES% & echo !!!!! THE SESSION PATCH COULD NOT BE TAKEN OUT; see %SERIES% & goto restored)
+"%GIT%" -c core.autocrlf=false apply -R --check %PATCH% 2>> %SERIES% || (echo %time% !!!!! THE SESSION PATCH COULD NOT BE TAKEN OUT: git apply -R --check refused. The runner, the launcher and the readiness step are NOT as before; restore them by hand before any other session >> %SERIES% & echo !!!!! THE SESSION PATCH COULD NOT BE TAKEN OUT; see %SERIES% & goto restored)
+"%GIT%" -c core.autocrlf=false apply -R %PATCH% 2>> %SERIES% || (echo %time% !!!!! THE SESSION PATCH COULD NOT BE TAKEN OUT: git apply -R failed. The runner, the launcher and the readiness step are NOT as before >> %SERIES% & echo !!!!! THE SESSION PATCH COULD NOT BE TAKEN OUT; see %SERIES% & goto restored)
 call :hash logs\%TAG%-runner-now.txt
-if errorlevel 1 (echo %time% !!!!! the patch was reversed but the two files' hashes could not be taken: the runner and the launcher are NOT proven unchanged >> %SERIES% & echo !!!!! THE RUNNER AND THE LAUNCHER ARE NOT PROVEN UNCHANGED; see %SERIES% & goto restored)
-"%SystemRoot%\System32\fc.exe" logs\%TAG%-runner-before.txt logs\%TAG%-runner-now.txt > nul && (echo %time% session patch taken out; tools\run-hands-off-session.ps1 and tools\start-merged.ps1 are byte for byte as before the session >> %SERIES%) || (echo %time% !!!!! the session patch was reversed but the runner or the launcher DIFFERS from before the session: compare logs\%TAG%-runner-before.txt and -now.txt >> %SERIES% & echo !!!!! THE RUNNER OR THE LAUNCHER DIFFERS FROM BEFORE THE SESSION; see %SERIES%)
+if errorlevel 1 (echo %time% !!!!! the patch was reversed but the three files' hashes could not be taken: the runner, the launcher and the readiness step are NOT proven unchanged >> %SERIES% & echo !!!!! THE RUNNER, THE LAUNCHER AND THE READINESS STEP ARE NOT PROVEN UNCHANGED; see %SERIES% & goto restored)
+"%SystemRoot%\System32\fc.exe" logs\%TAG%-runner-before.txt logs\%TAG%-runner-now.txt > nul && (echo %time% session patch taken out; tools\run-hands-off-session.ps1, tools\start-merged.ps1 and mod\candidate\finish-practice-readiness.js are byte for byte as before the session >> %SERIES%) || (echo %time% !!!!! the session patch was reversed but the runner, the launcher or the readiness step DIFFERS from before the session: compare logs\%TAG%-runner-before.txt and -now.txt >> %SERIES% & echo !!!!! THE RUNNER OR THE LAUNCHER DIFFERS FROM BEFORE THE SESSION; see %SERIES%)
 :restored
 if not exist logs\hands-off-%TAG%.txt (echo %time% %TAG% did not start >> %SERIES% & goto done)
 powershell -NoProfile -Command "Start-Sleep -Seconds 8"
@@ -122,10 +123,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$p=Join-Path $env:LOCALA
 exit /b 0
 
 :hash
-rem The SHA-256 of the runner and of the launcher into %1, one line each. Exit 0 only if the file then holds two
+rem The SHA-256 of the runner, the launcher and the readiness step into %1, one line each. Exit 0 only if the file then holds three
 rem lines of 64 hex characters each followed by the file's name; otherwise there is no proof.
 if exist %1 del %1
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$o=@(); foreach($f in 'tools\run-hands-off-session.ps1','tools\start-merged.ps1'){ $h=(Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash; if($h -cnotmatch '^[0-9A-F]{64}$'){ exit 1 }; $o+=($h+'  '+$f) }; [IO.File]::WriteAllText((Join-Path (Get-Location) '%1'), (($o -join [Environment]::NewLine) + [Environment]::NewLine), [Text.Encoding]::ASCII); $r=@(Get-Content -LiteralPath '%1'); if($r.Count -ne 2){ exit 1 }; foreach($l in $r){ if($l -cnotmatch '^[0-9A-F]{64}  tools.'){ exit 1 } }; exit 0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$o=@(); foreach($f in 'tools\run-hands-off-session.ps1','tools\start-merged.ps1','mod\candidate\finish-practice-readiness.js'){ $h=(Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash; if($h -cnotmatch '^[0-9A-F]{64}$'){ exit 1 }; $o+=($h+'  '+$f) }; [IO.File]::WriteAllText((Join-Path (Get-Location) '%1'), (($o -join [Environment]::NewLine) + [Environment]::NewLine), [Text.Encoding]::ASCII); $r=@(Get-Content -LiteralPath '%1'); if($r.Count -ne 3){ exit 1 }; foreach($l in $r){ if($l -cnotmatch '^[0-9A-F]{64}  [a-z]+.'){ exit 1 } }; exit 0"
 exit /b %errorlevel%
 
 :newer

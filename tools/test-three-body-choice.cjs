@@ -30,12 +30,20 @@ function makeGame(opt = {}) {
     IsRedeployInProgress: () => !!opt.redeploying
   };
   const pc = { PlayerState: ps, K2_GetPawn: () => controlPawn, toString: () => (opt.controller || '[BP_SpectreShootingRangeController_C_1]') };
+  // The HUD's player stores as the game makes them reachable (global.debug.MobXStore.players, a Map of rows with
+  // owner, isSwapInProgress and isSwapPending; bundle 183290-183291). opt.noStoreRow leaves out the local row.
+  const row = { owner: ps, isSwapInProgress: !!opt.swapping, isSwapPending: !!opt.swapPending };
+  const players = new Map([[1, { owner: {}, isSwapInProgress: false, isSwapPending: false }]]);
+  if (!opt.noStoreRow) players.set(2, row);
+  g.row = row;
   update(); g.calls = 0; g.seen = [];
+  if (opt.nextIsControl) slot = listed[0];
   g.possess = i => { controlPawn = listed[i].getPawn(); update(); g.calls = 0; g.seen = []; };
   g.kill = i => { listed[i].getPawn().alive = false; };
   g.order = () => listed.map(st => st.id);
   g.nextId = () => (slot ? slot.id : null);
-  const ctx = { GWorld: {}, LocalRangeController: pc, LibJavascript: { GetNetMode: () => opt.netMode || 0 }, JSON, String, Array, Error };
+  const ctx = { GWorld: {}, LocalRangeController: pc, LibJavascript: { GetNetMode: () => opt.netMode || 0 }, JSON, String, Array, Error,
+    debug: { MobXStore: { players } } };
   ctx.global = ctx;
   vm.createContext(ctx);
   g.run = word => { ctx.scriptStageWord = word; return JSON.parse(vm.runInContext(SRC, ctx)); };
@@ -88,6 +96,27 @@ for (const [name, opt, text] of [['two bodies', { ids: [1, 2] }, 'not three bodi
   const g = makeGame(opt);
   const r = g.run('choose');
   check('choose refused with ' + name, typeof r.refused === 'string' && r.refused.includes(text) && r.write === undefined && g.writes === 0 && g.calls === 0, JSON.stringify(r));
+}
+// 5b. a swap under way, the swap's state not readable, the stored next body being the body in control: refused
+for (const [name, opt, text] of [['a swap in progress', { swapping: true }, 'a swap is in progress'], ['a swap pending', { swapPending: true }, 'a swap is pending'],
+  ['no player store row for the local player', { noStoreRow: true }, 'not readable'], ['the next body the body in control', { nextIsControl: true }, 'the next body is the body in control']]) {
+  const g = makeGame(opt);
+  const r = g.run('choose');
+  check('choose refused with ' + name, typeof r.refused === 'string' && r.refused.includes(text) && r.write === undefined && g.writes === 0 && g.calls === 0, JSON.stringify(r));
+}
+{
+  const g = makeGame({ swapping: true });
+  const r = g.run('ring');
+  check('ring refused with a swap in progress, nothing called', typeof r.refused === 'string' && r.refused.includes('a swap is in progress') && r.call === undefined && g.calls === 0, JSON.stringify(r));
+  const h = makeGame({ redeploying: true });
+  const s = h.run('ring');
+  check('ring refused with a redeploy in progress, nothing called', typeof s.refused === 'string' && s.refused.includes('a redeploy is in progress') && h.calls === 0, JSON.stringify(s));
+  const k = makeGame();
+  k.row.isSwapInProgress = undefined;
+  check('a swap state that reads as undefined refuses', /not readable/.test(String(k.run('choose').refused)) && k.writes === 0 && k.calls === 0);
+  const ok = makeGame();
+  const t = ok.run('choose');
+  check('the swap state is in the reply, false and false, when choose goes ahead', t.before['swap-in-progress'] === false && t.before['swap-pending'] === false && t.chosen === true, JSON.stringify(t.before));
 }
 {
   const g = makeGame({ netMode: 1 });

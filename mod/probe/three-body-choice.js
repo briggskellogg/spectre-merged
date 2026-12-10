@@ -17,11 +17,15 @@
 //            inside this one call. Nothing but the game's own routine writes
 //            the stored next body. Used twice it goes there and back. Refused unless
 //            there are exactly three bodies, the body in control and the next
-//            body are both in the list, no redeploy actor is registered and no
-//            redeploy is in progress. Replies what was read before, what the
+//            body are both in the list and are not the same body, no redeploy
+//            actor is registered, no redeploy is in progress, and the player's
+//            HUD store says false for both swap in progress and swap pending (a
+//            value that cannot be read refuses too). A puck in hand that is not
+//            yet thrown is not refused. Replies what was read before, what the
 //            list read back as after each of the two writes, and what the game
 //            names as next afterwards.
 //   ring     calls UpdateNextAvatarState() alone: the game's own rule again.
+//            Refused on the same redeploy and swap conditions as choose.
 //   read     (default) reads only: the list's order by avatar id, which body is
 //            in control, which is next, the redeploy state.
 //   engine   reads only: the kind (typeof) of the engine's texture and render
@@ -49,20 +53,43 @@
   const ps=pc.PlayerState;
   const idsOf=states=>states.map(st=>st?st.getAvatarId():null);
   // One reading of the player's bodies. The engine objects stay in 'states' and never go into the reply.
+  // The swap is not a redeploy: IsRedeployInProgress() (bundle 77787) does not cover it. The swap takes its target
+  // at activation (19709) and possesses through the game's possession routine, which reads the stored next body again
+  // (design.md F3, F5), so a choice in between would split the two. The game keeps the swap's state in the
+  // player's HUD store (setSwapInProgress 19461/19295, setSwapPending 77822; fields 183290-183291), reached as
+  // the facts probe reaches it (global.debug.MobXStore.players, row.owner). Anything but false there is a swap.
+  const swapState=()=>{
+   const row=Array.from(global.debug.MobXStore.players.values()).find(x=>x&&x.owner===ps);
+   if(!row)return {'swap-in-progress':'ERROR: no player store whose owner is the local player state','swap-pending':null};
+   return {'swap-in-progress':q(()=>row.isSwapInProgress),'swap-pending':q(()=>row.isSwapPending)};
+  };
   const look=()=>{
    const states=Array.from(ps.AvatarStates);
    const pawn=pc.K2_GetPawn(),next=ps.GetNextUncontrolledAvatar();
    const pawns=states.map(st=>st?st.getPawn():null);
-   const r={count:states.length,ids:idsOf(states),alive:pawns.map(p=>p?!!p.IsAlive():null),
+   const r={count:states.length,ids:idsOf(states).slice(0,8),alive:pawns.slice(0,8).map(p=>p?!!p.IsAlive():null),
     'in-control-index':pawns.findIndex(p=>!!p&&p===pawn),'next-index':pawns.findIndex(p=>!!p&&p===next),
     next:text(next),'redeploy-actor':text(ps.GetActiveRedeployActor()),'redeploy-in-progress':!!ps.IsRedeployInProgress()};
+   let sw;try{sw=swapState();}catch(e){sw={'swap-in-progress':bad(e),'swap-pending':null};}
+   r['swap-in-progress']=sw['swap-in-progress'];r['swap-pending']=sw['swap-pending'];
    r['in-control-id']=r['in-control-index']>=0?r.ids[r['in-control-index']]:null;
    r['next-id']=r['next-index']>=0?r.ids[r['next-index']]:null;
    return {r:r,states:states};
   };
+  // What forbids a write of the stored next body now (choose and ring both make the game's routine write it).
+  const busy=B=>{
+   const why=[];
+   if(B['redeploy-actor']!==null)why.push('a redeploy actor is registered');
+   if(B['redeploy-in-progress'])why.push('a redeploy is in progress');
+   if(B['swap-in-progress']!==false)why.push('a swap is in progress or its state is not readable');
+   if(B['swap-pending']!==false)why.push('a swap is pending or its state is not readable');
+   return why;
+  };
   if(word==='read'){out.now=look().r;}
   else if(word==='ring'){
    out.before=look().r;
+   const why=busy(out.before);
+   if(why.length){out.refused=why.join('; ');return finish();}
    out.call=q(()=>{ps.UpdateNextAvatarState();return 'called';});
    out.after=look().r;
   }
@@ -73,8 +100,8 @@
    if(B.count!==3)why.push('not three bodies');
    if(B['in-control-index']<0)why.push('the body in control is not in the list');
    if(B['next-index']<0)why.push('the next body is not in the list');
-   if(B['redeploy-actor']!==null)why.push('a redeploy actor is registered');
-   if(B['redeploy-in-progress'])why.push('a redeploy is in progress');
+   if(B['next-index']>=0&&B['next-index']===B['in-control-index'])why.push('the next body is the body in control');
+   why.push(...busy(B));
    if(why.length){out.refused=why.join('; ');return finish();}
    const c=B['in-control-index'],n=B['next-index'],o=[0,1,2].find(i=>i!==c&&i!==n);
    out.asked={'in-control-index':c,'next-index':n,'other-index':o,'other-id':B.ids[o],'other-alive':B.alive[o]};
