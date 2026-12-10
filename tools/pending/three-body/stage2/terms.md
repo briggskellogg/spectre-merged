@@ -70,3 +70,9 @@ The terms above hold unchanged, read with "the runner, the launcher and the read
 
 - If step 40 stops again, the answer is B again, and the step's own reason, now in the result file, is the finding.
 - An answer A here shows three bodies on the in-game setup route with the session's change to the readiness step. It does not show that the step as it stands in the live folder passes. What that step should demand with three bodies is decided after this run, and nothing in the owner's build changes by this session.
+
+## Third run: `threebody2c` (written December 10 before its run)
+
+`threebody2b` gave outcome A with no line marked. On the owner's word the launcher part of the session patch and a narrower demand in the readiness step were then kept in the live folder (`../kept/three-bodies-in-the-launcher.patch`). `threebody2c` is the same session and the same reader through those kept files: `run-stage2c.cmd` is `run-stage2b.cmd` with the tag and with `../stage3/session-runner.patch` (the runner part of `session.patch`, unchanged) as the only patch. MEASURED in scratch copies with the stand-in before the run: runner exit 0 leaves the three files byte for byte as before; a change to the launcher or the runner during the session, and a patch left in before the start, each give the marked line.
+
+The terms above hold unchanged. An answer A here shows three bodies on the in-game setup route as `Start Spectre Merged - Three Bodies.cmd` asks for it, driven by the test and not by a person's hands. Any other answer means that start command is not proven and is reported so.
