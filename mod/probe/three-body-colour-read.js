@@ -7,7 +7,9 @@
 // Words (global.scriptStageWord, from the runner's 'script:' stage):
 //   state      the step's own report (global.localThreeBodyColours.report()), or 'absent'
 //   markers    per body of the player state's list: is there a PlayerIndicator, IsVisible(), its Label as text,
-//              IndicatorIcon.Color, the path of IndicatorIcon.IconTexture; whether the body is in control or next
+//              IndicatorIcon.Color, the path of IndicatorIcon.IconTexture, the draw flags bDrawLabelOnTopOfIcon,
+//              bDrawDistance and bShowHealth (as draw-label-on-top, draw-distance, show-health); whether the body
+//              is in control or next
 //   originals  (default) the colour values the parts hold now, read straight from the game's objects: per body the
 //              puck item of its inventory (slot 32) and the Color of its NS_Duality_Recall_Puck component; and,
 //              if one is out now, the projectile's trail and the disc's path, ring and Emissive Color per slot
@@ -108,6 +110,11 @@
     row.label=q(()=>String(ind.Label).slice(0,60));
     row.colour=q(()=>four(ind.IndicatorIcon.Color));
     row.texture=q(()=>pathOf(ind.IndicatorIcon.IconTexture));
+    // Three draw flags of the same component class, read only: the game writes the first two on map pings
+    // (bundle 27700-27701) and the third from the sponsor (78205). Not written by the step.
+    row['draw-label-on-top']=q(()=>ind.bDrawLabelOnTopOfIcon);
+    row['draw-distance']=q(()=>ind.bDrawDistance);
+    row['show-health']=q(()=>ind.bShowHealth);
     return row;
    });
   }else if(word==='originals'){

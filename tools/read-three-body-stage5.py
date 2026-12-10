@@ -11,8 +11,8 @@ Terms: tools/pending/three-body/stage5/terms.md.
 Prints the OUTCOME of the route first and last (A to D, the stage 2 reader's own decision), then one line per
 reading: mark | reading | value | file: field. A line marked !! is a reading the terms need that is missing or
 wrong. Before the last OUTCOME line it prints the ANSWER: C (all parts coloured and the labels set) or one letter
-per failing group, in this order: T trail, H hand arcs, D disc path or ring or emissive, L labels, R something kept
-writing over ours, U originals not restored, X anything else; '-' when the outcome is not A. Exit code 0 only for
+per failing group, in this order: T trail, H hand arcs, D disc path or ring or emissive, F first moments (step version 2
+on), L labels, R something kept writing over ours, U originals not restored, X anything else; '-' when the outcome is not A. Exit code 0 only for
 the answer C with no line marked !!, else 1.
 
 Replies are matched by their script stage number in PLAN below (the same list make_stage5_cmd.py writes into
@@ -317,6 +317,9 @@ def labels(run, files, e, role, originals):
         judge('L', '%s: body %d waiting: icon colour (RGB)' % (role, i), r.get('colour'), wh(f, ['markers', i, 'colour'], role),
               lambda v, w=marker_colour(i): close(v, w, rgb_only=True), m.show(marker_colour(i)))
         m.line('%s: body %d visible, texture' % (role, i), [r.get('visible'), r.get('texture')], wh(f, ['markers', i], role), counted=False)
+        if 'draw-label-on-top' in r:
+            m.line('%s: body %d draw flags: label on top, distance, health' % (role, i), [r.get('draw-label-on-top'), r.get('draw-distance'), r.get('show-health')],
+                   wh(f, ['markers', i], role), counted=False)
 
 
 # ---------------------------------------------------------------- 4. one throw
@@ -362,17 +365,21 @@ def throw(run, files, k, entry, planned, planned_target, prior_state, gate_name)
     judge('X', 'throw %s: the puck placed (and the swap took) the target' % k, placed, wh(fa, ['player', 'in-control-index'], 'facts-after-' + k),
           lambda v, w=t: m.is_int(w) and v == w, 'index %s' % m.show(t))
     if not m.is_int(t):
-        for g in 'THD':
+        for g in 'THDF':
             FAILS.add(g)
         return {'control': control}
+    d, w = at(files, 'disc-' + k), at(files, 'watched-' + k)
+    # Each look reading is judged as settled only when its own "settled" field is true (terms: "Settled or not").
+    # Otherwise the part's lifetime is said and the part is judged by the colour-read watch's last sample instead.
+    lives = part_lives(w)
     # hand arcs (look probe, the settled reading 600 ms after the puck came into the hand)
     h = at(files, 'hand-' + k)
-    judge('H', 'throw %s: hand arcs Color (look, settled)' % k, niagara_colour(h, ['subject', 'niagara'], 'NS_Duality_Recall_Puck'), wh(h, ['subject', 'niagara'], 'hand-' + k),
-          lambda v, w=wanted('hand-arcs', t): close(v, w), m.show(wanted('hand-arcs', t)))
+    look_or_watch('H', k, 'hand arcs', h, 'hand-' + k, niagara_colour(h, ['subject', 'niagara'], 'NS_Duality_Recall_Puck'), ['subject', 'niagara'],
+                  w, 'hand-arcs', lives['hand'], wanted('hand-arcs', t))
     # trail (look probe: settled reading 150 ms after first sight, and every change in flight)
     fl, co = at(files, 'flight-' + k), at(files, 'collect-' + k)
-    judge('T', 'throw %s: trail Color (look, settled)' % k, get(fl, ['subject', 'trail-colour']), wh(fl, ['subject', 'trail-colour'], 'flight-' + k),
-          lambda v, w=wanted('trail', t): close(v, w), m.show(wanted('trail', t)))
+    look_or_watch('T', k, 'trail', fl, 'flight-' + k, get(fl, ['subject', 'trail-colour']), ['subject', 'trail-colour'],
+                  w, 'trail', lives['flight'], wanted('trail', t))
     samples = get(co, ['state', 'trail-samples'])
     ours = wanted('trail', t)
 
@@ -383,16 +390,15 @@ def throw(run, files, k, entry, planned, planned_target, prior_state, gate_name)
     judge('T', 'throw %s: trail samples end in ours, no change back' % k, samples, wh(co, ['state', 'trail-samples'], 'collect-' + k),
           lambda v: isinstance(v, list) and held(v), 'from the first sample in our colour on, only our colour')
     # disc: path and ring (look probe, settled 600 ms after first sight), emissive (colour-read watch)
-    d, w = at(files, 'disc-' + k), at(files, 'watched-' + k)
     m.line('throw %s: disc pawn-to-redeploy' % k, get(d, ['subject', 'pawn-to-redeploy']), wh(d, ['subject', 'pawn-to-redeploy'], 'disc-' + k), counted=False)
     m.line('throw %s: disc targets seen by the watch [ms, index]' % k, get(w, ['watch', 'disc-targets']), wh(w, ['watch', 'disc-targets'], 'watched-' + k), counted=False)
-    judge('D', 'throw %s: disc path Color (look, settled)' % k, niagara_colour(d, ['subject', 'niagara'], 'NS_Duality_Recall_Path'), wh(d, ['subject', 'niagara'], 'disc-' + k),
-          lambda v, x=wanted('path', t): close(v, x), m.show(wanted('path', t)))
-    judge('D', 'throw %s: disc ring Color (look, settled)' % k, niagara_colour(d, ['subject', 'niagara'], 'NS_Duality_Recall_Spawn'), wh(d, ['subject', 'niagara'], 'disc-' + k),
-          lambda v, x=wanted('ring', t): close(v, x), m.show(wanted('ring', t)))
+    look_or_watch('D', k, 'disc path', d, 'disc-' + k, niagara_colour(d, ['subject', 'niagara'], 'NS_Duality_Recall_Path'), ['subject', 'niagara'],
+                  w, 'path', lives['disc'], wanted('path', t))
+    look_or_watch('D', k, 'disc ring', d, 'disc-' + k, niagara_colour(d, ['subject', 'niagara'], 'NS_Duality_Recall_Spawn'), ['subject', 'niagara'],
+                  w, 'ring', lives['disc'], wanted('ring', t))
     for slot in (0, 1):
         rows = get(w, ['watch', 'samples', 'disc-emissive-%d' % slot])
-        judge('D', 'throw %s: disc Emissive Color slot %d (watch, last)' % (k, slot), last_sample(rows) if isinstance(rows, list) else rows,
+        judge('D' if w is not None else 'X', 'throw %s: disc Emissive Color slot %d (watch, last)' % (k, slot), last_sample(rows) if isinstance(rows, list) else rows,
               wh(w, ['watch', 'samples', 'disc-emissive-%d' % slot], 'watched-' + k),
               lambda v, x=wanted('disc-emissive', t): isinstance(v, list) and len(v) == 3 and close(v[2], x), '[ms, object, %s]' % m.show(wanted('disc-emissive', t)))
     for kind in ('hand-arcs', 'trail', 'path', 'ring'):
@@ -412,7 +418,80 @@ def throw(run, files, k, entry, planned, planned_target, prior_state, gate_name)
                [p.get('applied'), p.get('reapplied'), p.get('not-taken'), last.get('target') if isinstance(last, dict) else None,
                 last.get('read-back') if isinstance(last, dict) else None] if isinstance(p, dict) else MISSING, wh(st, ['state', 'parts', kind], 'state-' + k), counted=False)
     m.line('throw %s: step errors' % k, get(st, ['state', 'errors']), wh(st, ['state', 'errors'], 'state-' + k), counted=False)
+    first_moments(k, st, prior_state, 'state-' + k)
     return {'control': control, 'target': t, 'state': st}
+
+
+# ---------------------------------------------------------------- settled or not (terms: "Settled or not")
+def part_lives(w):
+    """How long each part lived in the watch's view (ms): hand until flight, flight until the disc, disc until gone."""
+    def ms(name):
+        v = get(w, ['watch', name])
+        return v if m.is_int(v) else None
+
+    def span(a, b):
+        return [a, b, b - a] if a is not None and b is not None else [a, b, None]
+    return {'hand': span(ms('hand-first-ms'), ms('flight-first-ms')), 'flight': span(ms('flight-first-ms'), ms('disc-first-ms')),
+            'disc': span(ms('disc-first-ms'), ms('disc-gone-ms'))}
+
+
+def look_or_watch(group, k, part, f, role, value, path, w, kind, life, want):
+    settled = get(f, ['subject', 'settled'])
+    if settled is True:
+        judge(group, 'throw %s: %s Color (look, settled)' % (k, part), value, wh(f, path, role), lambda v, x=want: close(v, x), m.show(want))
+        return
+    m.line('throw %s: %s look reading NOT settled: settled, ms after first sight, the part [first ms, last ms, lived ms] (watch)' % (k, part),
+           [settled, get(f, ['subject', 'ms-since-first-sight']), life], wh(f, ['subject', 'settled'], role), counted=False)
+    m.note('throw %s: the look probe\'s %s reading is not a settled one (settled %s); the part is judged by the watch\'s last sample instead' % (k, part, m.show(settled)))
+    rows = get(w, ['watch', 'samples', kind])
+    # No watch reply: the colour is not known, which is X (a stage without a reply), not a part in the wrong colour.
+    judge(group if w is not None else 'X', 'throw %s: %s Color (watch, last; look not settled)' % (k, part), last_sample(rows) if isinstance(rows, list) else rows,
+          wh(w, ['watch', 'samples', kind], 'watched-' + k),
+          lambda v, x=want: isinstance(v, list) and len(v) == 3 and close(v[2], x), '[ms, object, %s]' % m.show(want))
+
+
+# ---------------------------------------------------------------- first moments (step version 2 on; terms: "First moments")
+FIRST_FRAMES = 2
+
+
+def first_moments(k, st, prior, role):
+    version = get(st, ['state', 'version'])
+    if not (m.is_int(version) and version >= 2):
+        m.note('throw %s: step version %s: no first-look records and no came-into-hand counts (the step as run in threebody5); F and the puck\'s colour on coming out are not judged' % (k, m.show(version)))
+        return
+    parts, before = get(st, ['state', 'parts']), get(prior, ['state', 'parts'])
+    since = get(prior, ['state', 'ms-running'])
+    m.line('throw %s: the step\'s looks (runs, looks, full ticks, on change, without frame number, last frame)' % k, get(st, ['state', 'looks']),
+           wh(st, ['state', 'looks'], role), counted=False)
+    # The puck out of the pocket in the next body's colour: across the throw, every coming into the hand found it ours.
+    h = parts.get('hand-arcs') if isinstance(parts, dict) else None
+    hb = before.get('hand-arcs') if isinstance(before, dict) else None
+
+    def delta(key):
+        a = h.get(key) if isinstance(h, dict) else None
+        b = (hb.get(key) if isinstance(hb, dict) else 0) or 0
+        return a - b if m.is_int(a) and m.is_int(b) else MISSING
+    came = [delta('came-into-hand-ours'), delta('came-into-hand-not-ours')]
+    judge('H', 'throw %s: puck came into the hand already ours [ours, not ours] during the throw' % k, came if MISSING not in came else MISSING,
+          wh(st, ['state', 'parts', 'hand-arcs'], role), lambda v: v[0] >= 1 and v[1] == 0, 'at least one coming into the hand, none not ours')
+    # Each new part of this throw: written in the frame of its first look, at most FIRST_FRAMES engine frames unseen.
+    for kind, n in (('trail', 1), ('path', 1), ('ring', 1), ('disc-emissive', 2)):
+        p = parts.get(kind) if isinstance(parts, dict) else None
+        rows = [e for e in (p.get('entries') or []) if isinstance(e, dict) and m.is_int(e.get('first-ms')) and (not m.is_int(since) or e['first-ms'] > since)] if isinstance(p, dict) else []
+        rows = [e for e in rows if not e.get('skipped')][-n:]
+        if len(rows) < n:
+            judge('F', 'throw %s: first look of %s (records of this throw)' % (k, kind), MISSING, wh(st, ['state', 'parts', kind, 'entries'], role), lambda v: False,
+                  '%d record(s) first seen after the state before the throw' % n)
+            continue
+        for e in rows:
+            L, W = e.get('first-look') or {}, e.get('first-write') or {}
+            got = [L.get('unseen-frames'), L.get('frame'), W.get('frame')]
+            judge('F', 'throw %s: %s slot %s: [unseen frames, first-look frame, first-write frame]' % (k, kind, e.get('slot')), got,
+                  wh(st, ['state', 'parts', kind, 'entries'], role),
+                  lambda v: m.is_int(v[0]) and 1 <= v[0] <= FIRST_FRAMES and m.is_int(v[1]) and v[1] == v[2],
+                  'unseen frames 1 to %d, written in the frame of the first look' % FIRST_FRAMES)
+            m.line('throw %s: %s slot %s: ms since the bound, bound (look before or full tick before), actor age ms, cause' % (k, kind, e.get('slot')),
+                   [L.get('ms-since-previous-look'), L.get('bound'), L.get('actor-age-ms'), L.get('cause')], wh(st, ['state', 'parts', kind, 'entries'], role), counted=False)
 
 
 # ---------------------------------------------------------------- 5. dispose: originals back
@@ -451,7 +530,7 @@ def restored(run, files, e, before):
 
 
 # ---------------------------------------------------------------- the answer
-ORDER = 'THDLRUX'
+ORDER = 'THDFLRUX'
 
 
 def answer(letter):
@@ -460,7 +539,7 @@ def answer(letter):
     if not FAILS:
         return 'C', 'every part of the three throws in the target body\'s colour, the waiting bodies labelled, the originals back'
     said = ''.join(x for x in ORDER if x in FAILS)
-    names = {'T': 'trail', 'H': 'hand arcs', 'D': 'disc path, ring or emissive', 'L': 'labels', 'R': 'something kept writing over ours',
+    names = {'T': 'trail', 'H': 'hand arcs', 'D': 'disc path, ring or emissive', 'F': 'first moments (a new part not written within %d engine frames)' % FIRST_FRAMES, 'L': 'labels', 'R': 'something kept writing over ours',
              'U': 'originals not restored', 'X': 'anything else (install, gate, placed body, stage list, palette)'}
     return said, 'failing: ' + '; '.join(names[x] for x in said)
 

@@ -3,8 +3,16 @@
 // Terms: tools/pending/three-body/stage5/terms.md. Reading: tools/pending/three-body/colours-and-labels.md.
 //
 // What it writes, and nothing else (every value it overwrites is read first and put back by dispose()):
-//   hand-arcs      the puck item in hand (pawn.GetPrimaryEquippedItem(), GetSlot() 32): its Niagara component
-//                  whose asset is NS_Duality_Recall_Puck, parameter Color          (target: the next body)
+//   hand-arcs      the puck item (slot 32) of the BODY IN CONTROL, in the hand or not: found in its inventory as
+//                  mod/three-body-puck-key.js 257 and mod/probe/three-body-colour-read.js 119 find it
+//                  (pawn.AvatarState.GetAllInventoryItems().OutItems), or the item in hand (GetPrimaryEquippedItem());
+//                  its Niagara component whose asset is NS_Duality_Recall_Puck, parameter Color (target: the next
+//                  body, followed while it changes, in the hand or not). So the puck comes out of the pocket already
+//                  in the next body's colour. The two WAITING bodies' puck items are not written: neither is in a
+//                  hand (MEASURED threebody5 replies 3, 40, 43: in-hand false for all three before a throw) and a
+//                  waiting body cannot take its puck out before it is in control, when its item is coloured at the
+//                  step's first look of that frame. A body that leaves control gets its arcs original back
+//                  ('given-back'), as its marker does; dispose puts back whatever is still ours.
 //   trail          the flying projectile (playerState.GetActiveRedeployActor() while LibDuality.GetRedeployDisc
 //                  is null): NiagaraTrail, parameter Color                        (target: fixed at first sight)
 //   path, ring     the landed disc (LibDuality.GetRedeployDisc): its Niagara components NS_Duality_Recall_Path
@@ -14,15 +22,35 @@
 //                  instance, no new instance is made                                (target: disc.PawnToRedeploy)
 //   markers        each WAITING body's own PlayerIndicator: Label and IndicatorIcon.Color, the two fields the
 //                  game itself writes (bundle 78312-78313). The body in control keeps (or gets back) the game's.
+//                  Nothing else of the marker is written (tools/pending/three-body/labels-reading.md: the label
+//                  is drawn near the crosshair, MEASURED shot-threebody5-014 and -023; no field is shown to change
+//                  that rule, so none is written).
 // The shell's paint is in textures and stays the game's green.
 //
-// When: a 50 ms timer (setInterval), the mechanism of the kept steps mod/restore-local-hull-mine.js (228) and
-// mod/restore-local-actor-state-machines.js (271). The bundle has no event for the moments needed here (the puck
-// taken in hand, the next body changing, the projectile registering, the disc appearing); the swap queue's
-// OnFixedTickBP is the tick of the swap state machine and runs only while a swap runs. A part is written when it
-// first appears or its target changes; afterwards each tick only reads it back, and writes again only when the
-// read differs (counted as a re-apply, with the value found). A write that does not read back as written is
-// counted as not taken and not repeated on that object.
+// When: one timer (setInterval) with a period of 1 ms, as mod/probe/frame-rate-start.js 25-29 runs one; MEASURED
+// with that probe in the range (logs/feel-codexfollowup1205n-frames-range.json): 249.6 timer runs and 144.1 engine
+// frames a second, no gap between runs above 6 ms, so the timer runs at least once in every engine frame. The kept
+// steps mod/restore-local-hull-mine.js (228) and mod/restore-local-actor-state-machines.js (271) use the same
+// mechanism at 50 ms. Each run first reads the engine frame number (LibSystem.GetFrameCount(), as
+// mod/probe/frame-rate-start.js 22) and does nothing more if this frame was already looked at: ONE LOOK PER ENGINE
+// FRAME. A look reads six things only (the body in control, the next body, the item in hand, the redeploy actor,
+// the disc, the projectile's trail) and compares them by identity with the look before; when one differs (a part appeared, the target
+// changed, a swap) the full tick runs at once, in that frame; otherwise the full tick runs every 50 ms as before.
+// Not used, and why: the OnFixedTickBP of the game's state machines (mod/restore-local-swap-queue.js 59,
+// mod/three-body-puck-key.js 269) ticks once per fixed frame (62.6 a second in the same measurement, fewer than the
+// engine frames) and only machines a step has found before (the swap and throw machines; the disc's machine exists
+// only once the disc does), and whether it ticks while its machine is not running is not established.
+// The bundle has no event for the moments needed here (the puck taken in hand, the next body changing, the
+// projectile registering, the disc appearing).
+// A part is written when it first appears or its target changes; afterwards each tick only reads it back, and
+// writes again only when the read differs (counted as a re-apply, with the value found). A write that does not read
+// back as written is counted as not taken and not repeated on that object.
+// First moments: each part's record keeps, from the look that first saw it, 'first-look': the engine frame of that
+// look, the frame of the last look that saw it absent ('bound': the look before, when the part's carrier is in the
+// signature and new in this look; else the full tick before, up to 50 ms back), their difference ('unseen-frames':
+// the most engine frames the part can have existed unseen), the ms between the two, what started the full tick
+// ('change' or 'period'), and for the trail the projectile's age (actor.GetGameTimeSinceCreation(), as the bundle
+// reads it on projectiles, 22163 and 26235; not read on the disc, a class on which no kept file calls it).
 //
 // Words (global.scriptStageWord; none = install): install, report, dispose.
 // Labels in replies are lower-case and hyphenated: the engine rewrites reflected names in script text.
@@ -30,7 +58,7 @@
  if(typeof GWorld==='undefined')return 'Aux';
  const word=String(global.scriptStageWord||'install');
  global.scriptStageWord='';
- const VERSION=1,TICK_MS=50,PUCK_SLOT=32,KEEP=6,HAND_MEMORY_MS=1000;
+ const VERSION=2,TICK_MS=50,LOOK_MS=1,PUCK_SLOT=32,KEEP=6,HAND_MEMORY_MS=1000;
  const NAMES=['alpha','beta','omega'];
  // Hue: the glowing core of the owner's pictures, sRGB median turned linear, largest channel 1 (terms).
  const HUE=[[1,0.9911,0.0018],[0,0.557,1],[1,0.0018,0]];
@@ -39,7 +67,8 @@
  const KINDS=['hand-arcs','trail','path','ring','disc-emissive'];
  const ASSET={'hand-arcs':'ns_duality_recall_puck',path:'ns_duality_recall_path',ring:'ns_duality_recall_spawn'};
  const EMISSIVE='Emissive Color';
- const ATTACHED='timer: setInterval '+TICK_MS+' ms (as mod/restore-local-hull-mine.js and mod/restore-local-actor-state-machines.js)';
+ const ATTACHED='timer: setInterval '+LOOK_MS+' ms, one look per engine frame (LibSystem.GetFrameCount, as mod/probe/frame-rate-start.js), '+
+  'the full tick at once on a change and every '+TICK_MS+' ms (as mod/restore-local-hull-mine.js and mod/restore-local-actor-state-machines.js)';
  const read=(f,d=null)=>{try{const v=f();return v===undefined?d:v;}catch(e){return d;}};
  const valid=o=>!!o&&(typeof IsValidUObject!=='function'||read(()=>IsValidUObject(o),false)===true);
  const r4=v=>typeof v==='number'?Math.round(v*10000)/10000:v;
@@ -48,7 +77,6 @@
  const copy=c=>c&&[c.R,c.G,c.B,c.A].every(Number.isFinite)?colour(c.R,c.G,c.B,c.A):null;
  const near=(x,y)=>Math.abs(x-y)<=1e-4+1e-5*Math.abs(y);
  const same=(a,b)=>!!a&&!!b&&near(a.R,b.R)&&near(a.G,b.G)&&near(a.B,b.B)&&near(a.A,b.A);
- const sameRGB=(a,b)=>!!a&&!!b&&near(a.R,b.R)&&near(a.G,b.G)&&near(a.B,b.B);
  const finish=o=>{try{return JSON.stringify(o);}catch(e){return JSON.stringify({step:'three-body-colours',error:'ERROR: '+String(e).slice(0,150)});}};
  const reportOf=api=>{try{return api.report();}catch(e){return {step:'three-body-colours',error:'ERROR: report threw: '+String(e).slice(0,150)};}};
 
@@ -91,11 +119,30 @@
  const began=Date.now(),now=()=>Date.now()-began;
  const entries=[],markers=[],counts={},errors={count:0,last:null};
  for(const k of KINDS)counts[k]={applied:0,reapplied:0,'found-changed-on-appearance':0,skipped:0,'not-taken':0,errors:0};
+ Object.assign(counts['hand-arcs'],{'given-back':0,'came-into-hand-ours':0,'came-into-hand-not-ours':0});
  let timer=null,disposed=false,endedWhy=null,ticks=0,active=null,next=null,activeIndex=null,nextIndex=null;
  const inControl=()=>disposed?activeIndex:idx(active),nextNow=()=>disposed?nextIndex:idx(next);
  let lastHandItem=null,lastHandTarget=null,lastHandAt=-1e9,flight=null,disc=null;
- const handArcs=new Map();
+ const arcsOf=new Map();
+ // The looks: one per engine frame. 'look' is the one under way, 'prior' the one before it.
+ let looks=0,runs=0,fullTicks=0,changeTicks=0,lastFullAt=-1e9,lastSig=null,noFrame=0;
+ let look={frame:null,at:0,cause:'install'},prior={frame:null,at:null},fullPrior={frame:null,at:null};
  function fail(where,e){errors.count++;errors.last=where+': '+String(e).slice(0,150);}
+ // The age of the projectile only (AAbilityProjectile, MEASURED in threebody5's replies; the bundle calls
+ // GetGameTimeSinceCreation on JS_BaseProjectile, which extends AAbilityProjectile: 22163, 26235, 67774). The disc is an
+ // ASpectreStatefulActor (42687), on which no kept file calls it: its age is not read (null).
+ const ageMs=actor=>{const s=read(()=>actor.GetGameTimeSinceCreation());return typeof s==='number'&&Number.isFinite(s)?Math.round(s*1000):null;};
+ // 'fresh': the part's carrier is in the look's signature and was not in the look before (the projectile's trail, the
+ // disc and what the disc holds when it first appears); then the look before is the last moment the part was seen
+ // absent. Otherwise (a part found on a carrier already known: a component or instance made later) the last moment it
+ // was seen absent is the full tick before, which may lie up to 50 ms back: 'bound' says which.
+ function firstLook(projectile,fresh){
+  const base=fresh?prior:fullPrior;
+  const n=typeof look.frame==='number'&&typeof base.frame==='number';
+  return {frame:look.frame,'previous-look-frame':base.frame,'unseen-frames':n?look.frame-base.frame:null,
+   'ms-since-previous-look':base.at===null?null:look.at-base.at,bound:fresh?'previous-look':'previous-full-tick',cause:look.cause,
+   'actor-age-ms':projectile?ageMs(projectile):null};
+ }
 
  // ---- one colour parameter of one object
  function niagaraIo(c){
@@ -119,12 +166,12 @@
   // An entry dropped from the records is given its original back first: dispose could not reach it afterwards.
   while(mine.length>KEEP*2){const old=mine.shift();if(!old.live||!valid(old.obj)){try{restoreEntry(old);}catch(err){}const i=entries.indexOf(old);if(i>=0)entries.splice(i,1);}else break;}
  }
- function handle(kind,obj,slot,target,io,appearing,source){
+ function handle(kind,obj,slot,target,io,appearing,source,projectile,fresh){
   let e=find(kind,obj,slot);
   if(!e){
-   e={kind,obj,slot,io,label:read(()=>String(obj).slice(0,90),'?'),'first-ms':now(),original:null,target:null,source:source||null,
-    set:null,'read-back':null,applied:0,reapplied:0,'found-changed-on-appearance':0,'overwritten-with':null,
-    skipped:null,'not-taken':false,live:true,restored:null};
+   e={kind,obj,slot,io,label:read(()=>String(obj).slice(0,90),'?'),'first-ms':now(),'first-look':firstLook(projectile||null,!!fresh),
+    original:null,target:null,source:source||null,set:null,'read-back':null,applied:0,reapplied:0,'found-changed-on-appearance':0,
+    'overwritten-with':null,skipped:null,'not-taken':false,live:true,restored:null,'given-back':0,'applied-in-hand':null};
    entries.push(e);prune(kind);
    let original=null,problem=null;
    try{original=io.get();}catch(err){problem=err;}
@@ -145,6 +192,7 @@
    else{e.reapplied++;counts[kind].reapplied++;e['overwritten-with']=arr(current);}
   }
   if(write){
+   if(e['first-write']===undefined)e['first-write']={frame:look.frame,'ms-after-first-sight':now()-e['first-ms']};
    try{io.put(w);}catch(err){fail(kind+' write',err);counts[kind].errors++;return e;}
    e.set=w;
    let back=null;
@@ -154,11 +202,23 @@
   }else e['read-back']=current;
   return e;
  }
+ // An entry of the hand arcs whose item is no longer the body in control's: its original back, nothing else.
+ function giveBackArcs(e){
+  if(e.skipped||!e.original||e.target===null||e['not-taken'])return;
+  if(!valid(e.obj)){e.target=null;return;}
+  try{e.io.put(e.original);e['read-back']=read(()=>e.io.get());e['given-back']++;counts['hand-arcs']['given-back']++;}
+  catch(err){fail('hand-arcs give back',err);}
+  e.target=null;
+ }
  function niagaraOf(actor){return read(()=>Array.from(actor.K2_GetComponentsByClass(UNiagaraComponent)),[]);}
  function assetName(c){
   const a=read(()=>c.GetAsset());
   const p=a?read(()=>LibSystem.GetPathName(a),''):'';
   return String(p||'').toLowerCase().split('.').pop();
+ }
+ function puckItemOf(pawn){
+  const items=read(()=>Array.from(pawn.AvatarState.GetAllInventoryItems().OutItems),[]);
+  return items.find(x=>!!x&&read(()=>x.GetSlot())===PUCK_SLOT)||null;
  }
 
  // ---- markers: the waiting bodies' own PlayerIndicator
@@ -229,19 +289,32 @@
   active=bodyOf(pawn);
   const n=bodyOf(read(()=>ps.GetNextUncontrolledAvatar()));
   next=n&&n!==active?n:null;
-  // in hand
-  const item=pawn?read(()=>pawn.GetPrimaryEquippedItem()):null;
-  const inHand=item&&read(()=>item.GetSlot())===PUCK_SLOT?item:null;
-  if(inHand){
-   const appearing=inHand!==lastHandItem;
-   // The components are listed when the puck comes into the hand, and again every tenth tick while none is found.
-   if(appearing||!handArcs.has(inHand)||(!handArcs.get(inHand).length&&ticks%10===0)){
-    handArcs.clear();
-    handArcs.set(inHand,niagaraOf(inHand).filter(c=>assetName(c)===ASSET['hand-arcs']));
+  // the puck item of the body in control, in the hand or not
+  const held=pawn?read(()=>pawn.GetPrimaryEquippedItem()):null;
+  const inHand=held&&read(()=>held.GetSlot())===PUCK_SLOT?held:null;
+  const item=inHand||(active?puckItemOf(pawn):null);
+  const cameIntoHand=!!inHand&&inHand!==lastHandItem;
+  if(item){
+   // The components are listed when the item is first met, again when it comes into the hand (a component made
+   // anew then is a new record), and every tenth tick while none is found.
+   if(!arcsOf.has(item)||cameIntoHand||(!arcsOf.get(item).length&&ticks%10===0))arcsOf.set(item,niagaraOf(item).filter(c=>assetName(c)===ASSET['hand-arcs']));
+   if(arcsOf.size>6)for(const k of Array.from(arcsOf.keys()))if(k!==item&&arcsOf.size>6)arcsOf.delete(k);
+   const comps=arcsOf.get(item);
+   if(cameIntoHand&&next)for(const c of comps){
+    // Was it already in the next body's colour when it came into the hand?
+    const e=find('hand-arcs',c,0),cur=read(()=>niagaraIo(c).get());
+    const ours=!!e&&!!e.original&&!e.skipped&&same(cur,want('hand-arcs',next,e.original.A));
+    counts['hand-arcs'][ours?'came-into-hand-ours':'came-into-hand-not-ours']++;
    }
-   for(const c of handArcs.get(inHand))handle('hand-arcs',c,0,next,niagaraIo(c),appearing,'next-body');
-   lastHandTarget=next;lastHandAt=now();
+   for(const c of comps){
+    const e=handle('hand-arcs',c,0,next,niagaraIo(c),cameIntoHand,inHand?'next-body-in-hand':'next-body-not-in-hand',null);
+    if(e&&e.target!==null&&e['applied-in-hand']===null)e['applied-in-hand']=!!inHand;
+   }
   }
+  // Arcs of any other item (a body that left control): their original back.
+  const mine=item?arcsOf.get(item)||[]:[];
+  for(const e of entries)if(e.kind==='hand-arcs'&&e.target!==null&&!mine.includes(e.obj))giveBackArcs(e);
+  if(inHand){lastHandTarget=next;lastHandAt=now();}
   lastHandItem=inHand;
   // in flight, landed
   const actor=read(()=>ps.GetActiveRedeployActor());
@@ -252,14 +325,18 @@
     flight={actor,target:recent?lastHandTarget:next,source:recent?'next-body-when-last-in-hand':'next-body-at-first-sight'};
    }
    const trail=read(()=>actor.NiagaraTrail);
-   if(trail)handle('trail',trail,0,flight.target,niagaraIo(trail),false,flight.source);
+   // The trail is in the signature (index 5): fresh when the look before did not see it.
+   if(trail)handle('trail',trail,0,flight.target,niagaraIo(trail),false,flight.source,actor,!!lastSig&&lastSig[5]!==trail);
   }else flight=null;
   if(d&&valid(d)){
+   // The disc is in the signature (index 4): what it holds at the look that first sees it is fresh; anything found on it
+   // later is bounded by the full tick before.
+   const discFresh=!!lastSig&&lastSig[4]!==d;
    if(!disc||disc.actor!==d)disc={actor:d,comps:niagaraOf(d).map(c=>({c,name:assetName(c)}))};
    const to=bodyOf(read(()=>d.PawnToRedeploy));
    for(const x of disc.comps){
-    if(x.name===ASSET.path)handle('path',x.c,0,to,niagaraIo(x.c),false,'pawn-to-redeploy');
-    else if(x.name===ASSET.ring)handle('ring',x.c,0,to,niagaraIo(x.c),false,'pawn-to-redeploy');
+    if(x.name===ASSET.path)handle('path',x.c,0,to,niagaraIo(x.c),false,'pawn-to-redeploy',null,discFresh);
+    else if(x.name===ASSET.ring)handle('ring',x.c,0,to,niagaraIo(x.c),false,'pawn-to-redeploy',null,discFresh);
    }
    const mesh=read(()=>d.PuckStaticMesh);
    const slots=mesh?read(()=>mesh.GetNumMaterials(),0):0;
@@ -270,14 +347,47 @@
      // A constant instance is shared by every puck: it is never written.
      const known=find('disc-emissive',mi,i);
      if(known)known.live=true;
-     else{entries.push({kind:'disc-emissive',obj:mi,slot:i,label:read(()=>String(mi).slice(0,90),'?'),'first-ms':now(),
+     else{entries.push({kind:'disc-emissive',obj:mi,slot:i,label:read(()=>String(mi).slice(0,90),'?'),'first-ms':now(),'first-look':firstLook(null,discFresh),
       skipped:'not-a-dynamic-instance',live:true,applied:0,reapplied:0,restored:null});counts['disc-emissive'].skipped++;}
      continue;
     }
-    handle('disc-emissive',mi,i,to,materialIo(mi),false,'pawn-to-redeploy');
+    handle('disc-emissive',mi,i,to,materialIo(mi),false,'pawn-to-redeploy',null,discFresh);
    }
   }else disc=null;
   tickMarkers();
+ }
+
+ // ---- the look: once per engine frame; the full tick at once when one of five things differs, else every 50 ms
+ // Six things: the five above and the projectile's trail (actor.NiagaraTrail, the read the tick makes), so a trail that
+ // registers on a projectile already seen is written in the frame it is first seen, not at the next 50 ms.
+ function signature(){
+  const p=read(()=>pc.K2_GetPawn());
+  const a=read(()=>ps.GetActiveRedeployActor());
+  const dd=a?read(()=>LibDuality.GetRedeployDisc(ps)):null;
+  return [p,read(()=>ps.GetNextUncontrolledAvatar()),p?read(()=>p.GetPrimaryEquippedItem()):null,a,dd,a&&!dd?read(()=>a.NiagaraTrail):null];
+ }
+ function pulse(){
+  if(disposed)return;
+  runs++;
+  const f=read(()=>Number(LibSystem.GetFrameCount()));
+  const frame=typeof f==='number'&&Number.isFinite(f)?f:null;
+  if(frame===null)noFrame++;
+  else if(frame===look.frame)return;
+  looks++;
+  look={frame,at:now(),cause:null};
+  // Another world, or the controller or player state no longer valid: no engine call on them here; the full tick
+  // (which checks the scope first) ends the step.
+  const sig=GWorld===world&&valid(pc)&&valid(ps)?signature():null;
+  const changed=!sig||!lastSig||sig.some((x,i)=>x!==lastSig[i]);
+  if(changed||Date.now()-lastFullAt>=TICK_MS){
+   look.cause=changed?'change':'period';
+   fullTicks++;if(changed)changeTicks++;
+   lastFullAt=Date.now();
+   tick();
+   fullPrior={frame:look.frame,at:look.at};
+  }
+  lastSig=disposed?null:sig;
+  prior={frame:look.frame,at:look.at};
  }
 
  // ---- dispose: every original back
@@ -306,7 +416,7 @@
      'ERROR: read back '+JSON.stringify([mk['label-read'],arr(mk['colour-read'])]);
    }catch(err){mk.restored='ERROR: '+String(err).slice(0,100);}
   }
-  flight=disc=null;lastHandItem=null;lastHandTarget=null;handArcs.clear();
+  flight=disc=null;lastHandItem=null;lastHandTarget=null;arcsOf.clear();lastSig=null;
   // No engine object is held after dispose (the records keep text and numbers only), so nothing of an ended range is
   // kept alive by this step's report.
   activeIndex=idx(active);nextIndex=idx(next);active=next=null;
@@ -318,9 +428,11 @@
 
  // ---- report: reads only this step's own records; never an engine call, never a throw
  function entryRow(e){
-  return {object:e.label,slot:e.slot,live:!!e.live,'first-ms':e['first-ms'],target:e.target,'target-name':e.target===null||e.target===undefined?null:NAMES[e.target],
+  return {object:e.label,slot:e.slot,live:!!e.live,'first-ms':e['first-ms'],'first-look':e['first-look']||null,'first-write':e['first-write']||null,
+   target:e.target,'target-name':e.target===null||e.target===undefined?null:NAMES[e.target],
    source:e.source||null,set:arr(e.set),'read-back':arr(e['read-back']),original:arr(e.original),applied:e.applied||0,reapplied:e.reapplied||0,
    'found-changed-on-appearance':e['found-changed-on-appearance']||0,'overwritten-with':e['overwritten-with']||null,
+   'given-back':e['given-back']||0,'applied-in-hand':e['applied-in-hand']===undefined?null:e['applied-in-hand'],
    skipped:e.skipped||null,'not-taken':!!e['not-taken'],restored:e.restored};
  }
  function report(){
@@ -338,7 +450,8 @@
     palette[b.name]=p;
    }
    return {step:'three-body-colours',version:VERSION,installed:true,active:!disposed,'ended-why':endedWhy,bodies:3,'attached-to':ATTACHED,
-    ticks,'ms-running':now(),names:NAMES,'avatar-ids':bodies.map(b=>b.id),'in-control':inControl(),next:nextNow(),palette,parts,
+    ticks,looks:{runs,looks,'full-ticks':fullTicks,'on-change':changeTicks,'without-frame-number':noFrame,'last-frame':look.frame},
+    'ms-running':now(),names:NAMES,'avatar-ids':bodies.map(b=>b.id),'in-control':inControl(),next:nextNow(),palette,parts,
     markers:bodies.map(b=>{const mk=markers[b.index];if(!mk)return {body:b.index,name:b.name,seen:false};
      return {body:b.index,name:b.name,seen:true,waiting:b.index!==inControl(),ours:mk.ours,'label-set':mk['label-set'],'colour-set':arr(mk['colour-set']),
       'label-read':mk['label-read'],'colour-read':arr(mk['colour-read']),
@@ -352,9 +465,9 @@
  const api={version:VERSION,report,dispose:why=>{try{dispose(why);}catch(e){fail('dispose',e);}},isActive:()=>!disposed,
   stale:()=>{try{if(!disposed&&!scoped())dispose('out-of-scope');else if(!disposed&&!intact())dispose('roster-changed');}catch(e){fail('stale',e);}return disposed;}};
  try{
-  tick();
+  pulse();
   if(disposed)return finish({step:'three-body-colours',installed:false,error:'ERROR: ended at the first tick: '+endedWhy,report:report()});
-  timer=setInterval(()=>{try{tick();}catch(e){fail('tick',e);}},TICK_MS);
+  timer=setInterval(()=>{try{pulse();}catch(e){fail('look',e);}},LOOK_MS);
   global.localThreeBodyColours=api;
   return finish({step:'three-body-colours',installed:true,bodies:3,'attached-to':ATTACHED,'in-control':idx(active),next:idx(next),report:report()});
  }catch(e){
