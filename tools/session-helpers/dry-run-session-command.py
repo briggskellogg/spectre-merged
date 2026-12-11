@@ -66,6 +66,22 @@ for spec in modes:
     for name in os.listdir(os.path.join(live, 'mod')):
         if name.startswith('three-body-') and name.endswith('.js'):
             shutil.copyfile(os.path.join(live, 'mod', name), os.path.join(work, 'mod', name))
+    # A candidate step that a session sends by the runner's script stage (stage 8: the paint step), as it is live.
+    paint = os.path.join('mod', 'candidate', 'three-body-puck-paint.js')
+    if os.path.exists(os.path.join(live, paint)):
+        os.makedirs(os.path.dirname(os.path.join(work, paint)), exist_ok=True)
+        shutil.copyfile(os.path.join(live, paint), os.path.join(work, paint))
+    # The ready pictures a command asks for: placeholders under the same names (a line of text, not a picture). The
+    # puck's pictures themselves are never copied out of runtime/puck-textures.
+    with open(os.path.join(live, command_rel), 'r', encoding='ascii', newline='') as handle:
+        asks_ready = ('runtime' + BS + 'puck-textures' + BS + 'ready') in handle.read()
+    if asks_ready:
+        for body_name in ('alpha', 'beta', 'omega'):
+            for texture in ('T_DualityPuck_BCL', 'T_DualityPuck_BCL_02'):
+                target = os.path.join(work, 'runtime', 'puck-textures', 'ready', body_name, texture + '.png')
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(target, 'w', encoding='ascii', newline='') as handle:
+                    handle.write('placeholder for a dry run: not a picture\n')
     for name in os.listdir(os.path.join(work, 'logs')):
         if tag in name:
             os.remove(os.path.join(work, 'logs', name))

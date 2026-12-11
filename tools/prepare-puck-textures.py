@@ -11,17 +11,29 @@ see-through pixels. So:
           a grey picture). Only pictures whose see-through layer varies are split; the masks are
           plain pictures already. Refuses pictures that are enlargements of a smaller copy unless
           --even-if-soft is given. Also writes "READ ME.txt" beside the folders.
+  tint    an automatic first pass until the owner paints: for alpha, beta, omega, each colour
+          picture of original/ recoloured by numbers  ->  runtime/puck-textures/auto/<body>/<name>.png
+          (RGB, no see-through layer). Only the shell's paint changes: the pixels of the picture's
+          dominant hue band (see tint_plan below for how it is found and with what numbers); every
+          other pixel is left byte for byte as it is. Each changed pixel keeps its shading (its
+          brightness relative to the band's brightest) and takes the body's colour at full
+          saturation. Existing auto/ files are kept unless --again is given. Never writes into
+          alpha/, beta/ or omega/ (the owner's folders).
   merge   for alpha, beta, omega: <body>/<name>.png (the painted colour; its own see-through layer,
           if it has one, is ignored) plus the line layer (<body>/<name>-lines.png if there is one,
           else the original's)  ->  runtime/puck-textures/ready/<body>/<name>.png, the file the
-          game loads. A picture with no painted copy is left out (the game's own stays).
+          game loads. Where the owner's folder has no painted copy, auto/<body>/<name>.png is taken
+          if tint made one (said in its line: "automatic first pass"); the owner's file always
+          wins. A picture with neither is left out (the game's own stays).
 
 Everything is read and written under runtime/puck-textures/ only (git-ignored); nothing of the
 pictures goes anywhere else, and the replies here are numbers and names. An existing file is not
-overwritten by split unless --again is given; merge always rebuilds its own ready/ files.
+overwritten by split or tint unless --again is given; merge always rebuilds its own ready/ files.
+Nothing here ever writes into the owner's folders alpha/, beta/, omega/ (split only makes them).
 
 Usage:
   python tools/prepare-puck-textures.py <project folder> split [--again] [--even-if-soft]
+  python tools/prepare-puck-textures.py <project folder> tint [alpha] [beta] [omega] [--again]
   python tools/prepare-puck-textures.py <project folder> merge [alpha] [beta] [omega]
   python tools/prepare-puck-textures.py --self-test
 Exit code 0: done with nothing marked "!!".  1: something marked.  2: wrong call.
@@ -51,6 +63,8 @@ to-paint\\   plain copies to start from:
 alpha\\      your painted copies for Alpha (yellow), with the SAME file names as in to-paint
 beta\\       the same for Beta (blue)
 omega\\      the same for Omega (red)
+auto\\       an automatic first pass (made by the tint word), used for a body only where your
+             folder has no painted copy of that picture. Your copy always wins.
 ready\\      made by tools\\prepare-puck-textures.py from your copies; the game loads these.
              Do not edit them: they are rebuilt.
 
@@ -179,6 +193,211 @@ def split(root, again=False, even_if_soft=False):
     return 0 if not bad else 1
 
 
+# ---- tint: the automatic first pass
+# The shell's colour for each body in linear 0..1, MEASURED on the owner's three reference pictures
+# (tools/pending/three-body/reference/puck-yellow, -blue, -red; 2026-12-10): of the pixels with a largest channel of
+# 100 or more and a chroma of at least half of it, the most common hue (yellow 51, blue 209, red 359 degrees; 90,
+# 84 and 100 percent of those pixels lie within 6 degrees of it) and the median sRGB colour of that band:
+# (254, 216, 3), (0, 131, 254), (250, 26, 29). The first version used the light colours of
+# mod/three-body-colours.js instead (hues 60, 194 and 0), which are the glow's, not the shell's: the blue came out
+# nearer to cyan than the owner's picture.
+TARGETS = {'alpha': (0.9911, 0.6867, 0.0009), 'beta': (0.0, 0.227, 0.9911), 'omega': (0.956, 0.0103, 0.0123)}
+AUTO = 'auto'
+# How the shell's paint is found (8-bit sRGB units; hue in degrees of the ordinary HSV hue):
+MIN_VALUE = 16        # a pixel whose largest channel is below this is too dark to have a hue: never changed
+MIN_CHROMA = 4        # chroma = largest channel - smallest; at or below this a pixel counts as grey: never changed
+FULL_CHROMA = 12      # from this chroma up a pixel of the band is changed fully; between 4 and 12 in proportion
+BAND_FLOOR = 0.01     # the band: from the peak 1-degree hue bin outwards on each side, as far as bins holding at
+                      # least this share of the peak bin go, stepping over at most BAND_GAP bins below it in a row
+                      # (hues computed from 8-bit values leave some 1-degree bins empty); counted over pixels with
+                      # chroma >= FULL_CHROMA and value >= MIN_VALUE
+BAND_GAP = 4
+HUE_MARGIN = 6.0      # outside the band the change fades to nothing over this many degrees
+TOP_SHARE = 0.995     # shading: the band pixel at this point of the brightness order maps to the full body colour
+
+
+def _lin(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def _enc(x):
+    x = min(max(x, 0.0), 1.0)
+    return x * 12.92 if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055
+
+
+LIN = [_lin(i / 255.0) for i in range(256)]
+ENC_STEPS = 4096
+ENC = bytes(int(round(255 * _enc(i / (ENC_STEPS - 1)))) for i in range(ENC_STEPS))
+
+
+def _byte(x):
+    return ENC[int(round(min(max(x, 0.0), 1.0) * (ENC_STEPS - 1)))]
+
+
+def _hue(r, g, b):
+    """The HSV hue in degrees, or None for a grey."""
+    mx, mn = max(r, g, b), min(r, g, b)
+    d = mx - mn
+    if d == 0:
+        return None
+    if mx == r:
+        h = ((g - b) / d) % 6
+    elif mx == g:
+        h = (b - r) / d + 2
+    else:
+        h = (r - g) / d + 4
+    return 60.0 * h
+
+
+def _sat(r, g, b):
+    mx = max(r, g, b)
+    return (mx - min(r, g, b)) / mx if mx else 0.0
+
+
+def _hue_distance(h, lo, hi):
+    """Degrees from the hue h (0..360) to the band [lo, hi] (0 inside), round the circle; lo may be below 0 and hi
+    above 360 when the band crosses 0 degrees."""
+    best = 360.0
+    for x in (h - 360.0, h, h + 360.0):
+        best = min(best, 0.0 if lo <= x <= hi else (lo - x if x < lo else x - hi))
+    return best
+
+
+def tint_plan(counts):
+    """From {(r, g, b): count}: the band, the brightness that maps to full colour, and per colour its weight.
+    Returns (plan, weights) where weights maps a colour to (w, level) for the colours that change (w > 0)."""
+    hist = [0] * 360
+    for (r, g, b), c in counts.items():
+        if max(r, g, b) >= MIN_VALUE and max(r, g, b) - min(r, g, b) >= FULL_CHROMA:
+            hist[int(_hue(r, g, b)) % 360] += c
+    peak = max(range(360), key=lambda k: hist[k])
+    if hist[peak] == 0:
+        return {'band': None}, {}
+    floor = hist[peak] * BAND_FLOOR
+    lo = hi = peak
+    while peak - lo < 179:
+        step = next((d for d in range(1, BAND_GAP + 2) if hist[(lo - d) % 360] >= floor), None)
+        if step is None or peak - (lo - step) >= 179:
+            break
+        lo -= step
+    while hi - peak < 179:
+        step = next((d for d in range(1, BAND_GAP + 2) if hist[(hi + d) % 360] >= floor), None)
+        if step is None or (hi + step) - peak >= 179:
+            break
+        hi += step
+    band = (lo, hi + 1)   # the bins lo..hi cover the hues [lo, hi + 1) degrees (lo below 0 when it crosses 0)
+    blo, bhi = float(lo), float(hi + 1)
+
+    def weight(r, g, b):
+        mx, mn = max(r, g, b), min(r, g, b)
+        if mx < MIN_VALUE or mx - mn <= MIN_CHROMA:
+            return 0.0
+        cw = min(1.0, (mx - mn - MIN_CHROMA) / float(FULL_CHROMA - MIN_CHROMA))
+        hw = max(0.0, 1.0 - _hue_distance(_hue(r, g, b), blo, bhi) / HUE_MARGIN)
+        return cw * hw
+    weights, full = {}, []
+    for col, c in counts.items():
+        w = weight(*col)
+        if w > 0:
+            level = LIN[max(col)]
+            weights[col] = (w, level)
+            if w >= 1.0:
+                full.append((level, c))
+    full.sort()
+    total = sum(c for _, c in full)
+    top, seen = None, 0
+    for level, c in full:
+        seen += c
+        if seen >= TOP_SHARE * total:
+            top = level
+            break
+    if not top:
+        top = max((lv for lv, _ in full), default=1.0) or 1.0
+    in_band = sum(c for _, c in full)
+    return {'band': band, 'peak': peak, 'top-level': top, 'band-pixels-full': in_band}, weights
+
+
+def tint_colours(weights, top, target):
+    """{colour: new colour} for the colours that change: the body's colour, scaled by the pixel's own brightness
+    (its largest channel, linear) over the band's 'top' brightness, mixed by the weight with the colour it had."""
+    out = {}
+    for col, (w, level) in weights.items():
+        k = min(1.0, level / top)
+        new = []
+        for ch in range(3):
+            was = LIN[col[ch]]
+            new.append(_byte((1.0 - w) * was + w * target[ch] * k))
+        out[col] = tuple(new)
+    return out
+
+
+def _stats(counts, mapping=None):
+    """Mean colour (sRGB bytes) and mean HSV saturation over every pixel, after the mapping if given."""
+    n = s = 0
+    acc = [0, 0, 0]
+    for col, c in counts.items():
+        x = mapping.get(col, col) if mapping is not None else col
+        n += c
+        for ch in range(3):
+            acc[ch] += x[ch] * c
+        s += _sat(*x) * c
+    return [round(a / n, 1) for a in acc], round(s / n, 3)
+
+
+def tint(root, bodies, again=False):
+    base = base_of(root)
+    found, lines, bad = colour_originals(base)
+    for line in lines:
+        if line.startswith('!!'):
+            print(line)
+    made = 0
+    for name, info in found.items():
+        rgb = colour_of(info)
+        w, h = info['width'], info['height']
+        n = w * h
+        planes = (rgb[0::3], rgb[1::3], rgb[2::3])
+        counts = {}
+        for key in zip(*planes):
+            counts[key] = counts.get(key, 0) + 1
+        plan, weights = tint_plan(counts)
+        if plan['band'] is None:
+            print('!! original/%s: no coloured pixels: nothing to tint' % name)
+            bad += 1
+            continue
+        changed_colours = {c: counts[c] for c in weights}
+        changed = sum(changed_colours.values())
+        full = plan['band-pixels-full']
+        print('%s: band of the shell\'s paint hue %d to %d degrees (peak %d), margin %.0f; %d pixels fully in it (%.1f%%), '
+              '%d changed in part or whole (%.1f%%); full colour at brightness %.4f (linear, the %.1f%% point of the band)'
+              % (name, plan['band'][0], plan['band'][1], plan['peak'], HUE_MARGIN, full, 100.0 * full / n,
+                 changed, 100.0 * changed / n, plan['top-level'], 100 * TOP_SHARE))
+        before_all, sat_all = _stats(counts)
+        before_ch, sat_ch = _stats(changed_colours) if changed_colours else ([0, 0, 0], 0.0)
+        for body in bodies:
+            dst = os.path.join(base, AUTO, body)
+            path = os.path.join(dst, name)
+            if os.path.exists(path) and not again:
+                print('   auto/%s/%s is there already: left as it is (--again writes it anew)' % (body, name))
+                continue
+            mapping = tint_colours(weights, plan['top-level'], TARGETS[body])
+            table = {}
+            for col in counts:
+                table[col] = bytes(mapping.get(col, col))
+            out = b''.join(table[k] for k in zip(*planes))
+            os.makedirs(dst, exist_ok=True)
+            size = write_png(path, w, h, 2, out)
+            made += 1
+            after_all, sat_all_after = _stats(counts, mapping)
+            moved = sum(c for col, c in changed_colours.items() if mapping[col] != col)
+            after_ch, sat_ch_after = _stats(changed_colours, mapping) if changed_colours else ([0, 0, 0], 0.0)
+            print('   auto/%s/%s  %d x %d  %s bytes  RGB; pixels changed %.1f%%; mean colour all %s -> %s, saturation all %.3f -> %.3f; '
+                  'changed pixels: mean colour %s -> %s, saturation %.3f -> %.3f'
+                  % (body, name, w, h, format(size, ','), 100.0 * moved / n, before_all, after_all, sat_all, sat_all_after,
+                     before_ch, after_ch, sat_ch, sat_ch_after))
+    print('RESULT: %d file(s) written into runtime/puck-textures/auto%s' % (made, '' if not bad else '; %d line(s) marked !!' % bad))
+    return 0 if not bad else 1
+
+
 def merge(root, bodies):
     base = base_of(root)
     found, lines, bad = colour_originals(base)
@@ -193,25 +412,32 @@ def merge(root, bodies):
             for old in os.listdir(dst):
                 if old.lower().endswith('.png'):
                     os.remove(os.path.join(dst, old))
-        if not os.path.isdir(src):
+        auto = os.path.join(base, AUTO, body)
+        if not os.path.isdir(src) and not os.path.isdir(auto):
             print('%s: no such folder' % body)
             continue
         print('%s:' % body)
         for name, orig in found.items():
             stem = name[:-4]
             painted_path = os.path.join(src, name)
+            automatic = False
             if not os.path.exists(painted_path):
-                print('   %s: no painted copy; the game\'s own stays for this body' % name)
-                continue
+                # The owner's copy always wins; only where there is none, the automatic first pass of tint.
+                if os.path.exists(os.path.join(auto, name)):
+                    painted_path, automatic = os.path.join(auto, name), True
+                else:
+                    print('   %s: no painted copy and no automatic first pass; the game\'s own stays for this body' % name)
+                    continue
+            shown = ((AUTO + '/') if automatic else '') + body
             painted, why = load(painted_path)
             if painted is None:
-                print('!! %s/%s %s' % (body, name, why))
+                print('!! %s/%s %s' % (shown, name, why))
                 bad += 1
                 continue
             w, h = orig['width'], orig['height']
             if (painted['width'], painted['height']) != (w, h):
                 print('!! %s/%s is %d x %d where the original is %d x %d: keep the size; not used'
-                      % (body, name, painted['width'], painted['height'], w, h))
+                      % (shown, name, painted['width'], painted['height'], w, h))
                 bad += 1
                 continue
             own = see_through_of(painted)
@@ -239,10 +465,180 @@ def merge(root, bodies):
             made += 1
             was = colour_of(orig)
             same = rgb == was
-            print('   ready/%s/%s  %d x %d  %s bytes  colour from %s/%s (%s), lines from %s'
-                  % (body, name, w, h, format(size, ','), body, name, 'the same as the game\'s: not painted yet' if same else 'painted', source))
+            what = ('automatic first pass' if automatic else 'painted')
+            if same:
+                what = 'the same as the game\'s: not painted yet'
+            print('   ready/%s/%s  %d x %d  %s bytes  colour from %s%s/%s (%s), lines from %s'
+                  % (body, name, w, h, format(size, ','), (AUTO + '/') if automatic else '', body, name, what, source))
     print('RESULT: %d file(s) written into runtime/puck-textures/ready%s' % (made, '' if not bad else '; %d line(s) marked !!' % bad))
     return 0 if not bad else 1
+
+
+def tint_checks(root, check):
+    """The self-test of tint and of merge's use of its files (temporary pictures only)."""
+    import colorsys
+    import contextlib
+    import io
+    base = base_of(root)
+    os.makedirs(os.path.join(base, 'original'))
+    w, h = 32, 32
+    px = bytearray(w * h * 4)
+    rows = {}
+
+    def put(x, y, rgb, kind):
+        i = (y * w + x) * 4
+        px[i:i + 3] = bytes(int(round(c)) for c in rgb)
+        px[i + 3] = (x * 8 + y) & 255
+        rows.setdefault(kind, []).append((x, y))
+
+    def hsv(hue, s, v):
+        return [255 * c for c in colorsys.hsv_to_rgb(hue / 360.0, s, v)]
+    for y in range(32):
+        for x in range(32):
+            k = 60 + 5 * x                                   # 60 .. 215: the shading along a row
+            if y < 12:
+                put(x, y, (0.6 * k, k, 0.6 * k), 'shell')    # hue 120, the dominant band
+            elif y < 17:
+                put(x, y, (k, 0.82 * k, 0.52 * k), 'orange')
+            elif y < 20:
+                put(x, y, (k, k, k) if x % 2 else (k, k + 3, k), 'grey')
+            elif y < 22:
+                put(x, y, (5, 12, 5), 'dark')
+            elif y < 24:
+                put(x, y, (100, 108, 100), 'weak')            # chroma 8: changed by half
+            elif y < 25:
+                put(x, y, (120, 204, 125), 'near')            # hue 123.6: two empty bins away, joined to the band
+            elif y < 26:
+                put(x, y, (120, 204, 133), 'edge')            # hue 129.3: outside the band, inside the margin
+            elif y < 28:
+                put(x, y, hsv(140, 0.4, 0.8), 'far')          # beyond the margin: left
+            else:
+                put(x, y, hsv(210, 0.5, 0.7), 'sky')
+    write_png(os.path.join(base, 'original', 'T_Shell.png'), w, h, 6, px)
+    orig_rgb = colour_of(chk.read_png(open(os.path.join(base, 'original', 'T_Shell.png'), 'rb').read()))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = tint(root, list(BODIES))
+    text = out.getvalue()
+    check('tint is clean (%s)' % text.strip()[-200:], code == 0)
+    check('tint names the band it found, with its numbers (120 to 124: the bins 121 and 122 are empty and stepped over)',
+          'band of the shell\'s paint hue 120 to 124 degrees' in text)
+    pics = {}
+    for body in BODIES:
+        info, why = load(os.path.join(base, AUTO, body, 'T_Shell.png'))
+        check('auto/%s/T_Shell.png is an RGB picture of the same size' % body,
+              info is not None and info['ctype'] == 2 and (info['width'], info['height']) == (w, h))
+        pics[body] = colour_of(info) if info else bytearray(3 * w * h)
+    at = lambda rgb, x, y: tuple(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3])
+    for body in BODIES:
+        rgb = pics[body]
+        same = all(at(rgb, x, y) == at(orig_rgb, x, y) for kind in ('orange', 'grey', 'dark', 'far', 'sky') for x, y in rows[kind])
+        check('%s: every pixel outside the band (orange, grey, dark, 20 degrees off, sky) is byte for byte as it was' % body, same)
+        # Judged in linear light: a darker pixel of the same colour keeps its hue and its saturation there, while the
+        # sRGB numbers of both move with the brightness once the body colour is not a pure one (the colours measured
+        # on the owner's reference pictures are not).
+        want_hue = _hue(*TARGETS[body])
+        want_sat = _sat(*TARGETS[body]) - 0.03
+        lin_of = lambda c: (LIN[c[0]], LIN[c[1]], LIN[c[2]])
+        hues_ok = sats_ok = True
+        for x, y in rows['shell']:
+            r, g, b = at(rgb, x, y)
+            if max(r, g, b) < 40:
+                continue
+            lr, lg, lb = lin_of((r, g, b))
+            hue = _hue(lr, lg, lb)
+            dh = abs(((hue if hue is not None else 999) - want_hue + 180) % 360 - 180)
+            hues_ok = hues_ok and dh <= 3
+            sats_ok = sats_ok and _sat(lr, lg, lb) >= want_sat
+        check('%s: the shell takes the body\'s hue (in linear light, within 3 degrees)' % body, hues_ok)
+        check('%s: the shell is as saturated as the body\'s colour (in linear light, at most 0.03 less)' % body, sats_ok)
+        line = [max(at(rgb, x, 0)) for x in range(32)]
+        check('%s: the shading is kept (brighter before, brighter or equal after, along a row)' % body,
+              all(line[i] <= line[i + 1] for i in range(31)) and line[0] < line[-1])
+        check('%s: the brightest of the band is at the full body colour' % body, max(line) >= 250)
+        weak = [at(rgb, x, y) for x, y in rows['weak']]
+        check('%s: a pixel of low chroma in the band is changed in part' % body,
+              all(c != (100, 108, 100) for c in weak))
+        near = [at(rgb, x, y) for x, y in rows['near']]
+        check('%s: a pixel of a hue joined to the band over a gap is changed fully' % body, all(_sat(*lin_of(c)) >= want_sat for c in near))
+        edge = [at(rgb, x, y) for x, y in rows['edge']]
+        check('%s: a pixel outside the band but inside the margin is changed in part' % body,
+              all(c != (120, 204, 133) and _sat(*c) < 0.9 for c in edge))
+    # The owner's wish: yellow for alpha, blue for beta, red for omega, clearly apart (added by the checker: a body given
+    # another body's colour passed every check above).
+    shell_hue = {}
+    for body in BODIES:
+        x, y = rows['shell'][-1]
+        shell_hue[body] = _hue(*at(pics[body], x, y))
+    named = {'alpha': (45.0, 75.0), 'beta': (180.0, 250.0), 'omega': (-15.0, 15.0)}
+    check('the shell\'s hue names the body\'s colour (alpha yellow 45 to 75, beta blue 180 to 250, omega red -15 to 15): %s' % shell_hue,
+          all(shell_hue[b] is not None and named[b][0] <= ((shell_hue[b] + 180) % 360 - 180 if b == 'omega' else shell_hue[b]) <= named[b][1]
+              for b in BODIES))
+    gaps = [abs((shell_hue[a] - shell_hue[b] + 180) % 360 - 180) for a, b in (('alpha', 'beta'), ('beta', 'omega'), ('alpha', 'omega'))
+            if shell_hue[a] is not None and shell_hue[b] is not None]
+    check('the three bodies\' shells are 45 degrees of hue or more apart: %s' % gaps, len(gaps) == 3 and min(gaps) >= 45)
+    # not overwritten without --again
+    marker = bytearray(pics['alpha'])
+    marker[0:3] = b'\x01\x02\x03'
+    write_png(os.path.join(base, AUTO, 'alpha', 'T_Shell.png'), w, h, 2, marker)
+    with contextlib.redirect_stdout(io.StringIO()):
+        tint(root, ['alpha'])
+    kept, _ = load(os.path.join(base, AUTO, 'alpha', 'T_Shell.png'))
+    check('tint does not overwrite an automatic file that is there', kept['pixels'] == marker)
+    with contextlib.redirect_stdout(io.StringIO()):
+        tint(root, ['alpha'], again=True)
+    anew, _ = load(os.path.join(base, AUTO, 'alpha', 'T_Shell.png'))
+    check('tint --again does', anew['pixels'] == pics['alpha'])
+    # the owner's copy wins; nothing of the owner's is written
+    os.makedirs(os.path.join(base, 'alpha'))
+    os.makedirs(os.path.join(base, 'beta'))
+    painted = bytearray(orig_rgb)
+    for i in range(0, len(painted), 3):
+        painted[i + 2] = 7
+    write_png(os.path.join(base, 'alpha', 'T_Shell.png'), w, h, 2, painted)
+
+    def owner_files():
+        found = {}
+        for body in BODIES:
+            folder = os.path.join(base, body)
+            if os.path.isdir(folder):
+                for name in os.listdir(folder):
+                    found[body + '/' + name] = open(os.path.join(folder, name), 'rb').read()
+        return found
+    before = owner_files()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        tint(root, list(BODIES), again=True)
+        code = merge(root, list(BODIES))
+    text = out.getvalue()
+    check('merge with automatic files is clean', code == 0)
+    check('the owner\'s files are untouched by tint and merge', owner_files() == before)
+    ready = {b: load(os.path.join(base, 'ready', b, 'T_Shell.png'))[0] for b in BODIES}
+    check('alpha: the owner\'s painted copy wins over the automatic one', ready['alpha'] is not None and colour_of(ready['alpha']) == painted)
+    check('beta (an empty folder of the owner) and omega (no folder): the automatic first pass is taken',
+          all(ready[b] is not None and colour_of(ready[b]) == pics[b] for b in ('beta', 'omega')))
+    check('every ready file carries the game\'s line layer', all(ready[b] is not None and see_through_of(ready[b]) == bytes(px[3::4]) for b in BODIES))
+    lines_ = [l for l in text.splitlines() if 'ready/' in l]
+    check('merge says which ready file is the automatic first pass',
+          any('ready/beta/' in l and 'automatic first pass' in l for l in lines_)
+          and any('ready/omega/' in l and 'automatic first pass' in l for l in lines_)
+          and any('ready/alpha/' in l and '(painted)' in l and 'automatic' not in l for l in lines_))
+    check('tint wrote nothing into the owner\'s folders', sorted(owner_files()) == ['alpha/T_Shell.png'])
+    # a band that crosses 0 degrees (a red shell): both sides of 0 are found and changed
+    wrap_root = os.path.join(root, 'wrap')
+    wbase = base_of(wrap_root)
+    os.makedirs(os.path.join(wbase, 'original'))
+    red = bytearray(16 * 16 * 4)
+    for i in range(256):
+        hue = (356 + (i % 9)) % 360                          # 356 .. 4 degrees
+        r, g, b = hsv(hue, 0.5, 0.4 + 0.002 * i)
+        red[4 * i:4 * i + 4] = bytes((int(round(r)), int(round(g)), int(round(b)), i & 255))
+    write_png(os.path.join(wbase, 'original', 'T_Red.png'), 16, 16, 6, red)
+    with contextlib.redirect_stdout(io.StringIO()):
+        tint(wrap_root, ['beta'])
+    got = colour_of(load(os.path.join(wbase, AUTO, 'beta', 'T_Red.png'))[0])
+    check('a band that crosses 0 degrees: the pixels on both sides of it are changed',
+          all(got[3 * i:3 * i + 3] != bytes(red[4 * i:4 * i + 3]) for i in range(256)))
 
 
 def self_test():
@@ -365,6 +761,13 @@ def self_test():
         finally:
             shutil.rmtree(soft_root, ignore_errors=True)
 
+        # tint: the automatic first pass, in a root of its own
+        tint_root = tempfile.mkdtemp(prefix='puck-prepare-tint-')
+        try:
+            tint_checks(tint_root, check)
+        finally:
+            shutil.rmtree(tint_root, ignore_errors=True)
+
         # nothing outside runtime/puck-textures
         outside = []
         for folder, _, files in os.walk(root):
@@ -384,10 +787,15 @@ def self_test():
 def main(argv):
     if len(argv) == 2 and argv[1] == '--self-test':
         return self_test()
-    if len(argv) < 3 or argv[2] not in ('split', 'merge'):
+    if len(argv) < 3 or argv[2] not in ('split', 'tint', 'merge'):
         print(__doc__.strip())
         return 2
     rest = argv[3:]
+    if argv[2] == 'tint':
+        if any(a not in BODIES + ('--again',) for a in rest):
+            print(__doc__.strip())
+            return 2
+        return tint(argv[1], [b for b in BODIES if b in rest] or list(BODIES), again='--again' in rest)
     if argv[2] == 'split':
         if any(a not in ('--again', '--even-if-soft') for a in rest):
             print(__doc__.strip())
