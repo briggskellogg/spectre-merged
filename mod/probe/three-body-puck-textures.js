@@ -219,12 +219,30 @@
    out.written=rows.filter(x=>x.steps&&x.steps.export===true).length;
    out.folder=[RUNTIME,FOLDER,ORIGINAL].join('/');
   }
+  // MEASURED in threebody7 (reply 9): a member of the script's enum object handed to CreateRenderTarget2D as the
+  // Format was refused ("Unable to assign value to property Format: Not a number"), and nothing was written. READ:
+  // the game's own script and the project's steps hand enums to native calls as plain numbers (bundle 4358
+  // SetCollisionEnabled(0), 2066 SetVisibility(2); mod/restore-local-offline-ui.js 12 SetVisibility(1)). So a NUMBER
+  // is handed over: the member itself when it is a whole number; else the index under which the enum object itself
+  // lists that name (its keys in threebody7 reply 4: "0".."11", then the names); else the 4.27 number.
+  function enumNumber(e,name,fallback){
+   const v=read(()=>e[name]);
+   const member=v===null?'not there':typeof v;
+   if(typeof v==='number'&&Number.isInteger(v))return {n:v,source:'script enum member',member};
+   const keys=read(()=>Object.keys(e),[])||[];
+   for(const k of keys){
+    if(!/^[0-9]+$/.test(k))continue;
+    const x=read(()=>e[k]);
+    if(x===name||(v!==null&&x===v))return {n:Number(k),source:'script enum index of the name',member};
+   }
+   return {n:fallback,source:'4.27 number (INFERRED)',member};
+  }
   function enumValues(){
    const f=read(()=>ETextureRenderTargetFormat),b=read(()=>EBlendMode);
-   const has=(e,k)=>!!e&&(typeof e==='object'||typeof e==='function')&&read(()=>e[k])!==null&&read(()=>e[k])!==undefined;
-   const fromEnum=has(f,'RTF_RGBA8')&&has(f,'RTF_RGBA8_SRGB'),blendEnum=has(b,'BLEND_Opaque');
-   return {linear:fromEnum?f.RTF_RGBA8:RTF_RGBA8,srgb:fromEnum?f.RTF_RGBA8_SRGB:RTF_RGBA8_SRGB,opaque:blendEnum?b.BLEND_Opaque:BLEND_OPAQUE,
-    source:{format:fromEnum?'script enum':'4.27 numbers (INFERRED)',blend:blendEnum?'script enum':'4.27 number (INFERRED)'}};
+   const lin=enumNumber(f,'RTF_RGBA8',RTF_RGBA8),srgb=enumNumber(f,'RTF_RGBA8_SRGB',RTF_RGBA8_SRGB),op=enumNumber(b,'BLEND_Opaque',BLEND_OPAQUE);
+   return {linear:lin.n,srgb:srgb.n,opaque:op.n,
+    source:{format:lin.source===srgb.source?lin.source:lin.source+' / '+srgb.source,blend:op.source,
+     numbers:{'rgba8':lin.n,'rgba8-srgb':srgb.n,'blend-opaque':op.n},members:{'rgba8':lin.member,'rgba8-srgb':srgb.member,'blend-opaque':op.member}}};
   }
   function exportOne(R,t,folder,formats){
    const row={texture:t.name,parameters:Array.from(t.params).slice(0,4),steps:{}};
@@ -247,8 +265,16 @@
     row.steps.create=valid(rt)?true:'ERROR: no render target returned: '+text(rt,60);
     if(row.steps.create!==true)return row;
     const begun=R.BeginDrawCanvasToRenderTarget(GWorld,rt);
-    const canvas=read(()=>begun.Canvas);ctx=read(()=>begun.Context);
+    let canvas=read(()=>begun.Canvas);ctx=read(()=>begun.Context);
     opened=true;
+    // The reply's own shape decides, not a name assumed for it: where no Canvas / Context field is there, the canvas
+    // is the reply's field that carries the draw routine, the context the field that carries a RenderTarget.
+    const bkeys=read(()=>Object.keys(begun),[])||[];
+    row['begin-keys']=bkeys.slice(0,8).map(k=>String(k).slice(0,24));
+    if(!valid(canvas))for(const k of bkeys){const x=read(()=>begun[k]);
+     if(x&&typeof x==='object'&&typeof read(()=>x.K2_DrawTexture)==='function'&&valid(x)){canvas=x;row['canvas-from']=String(k).slice(0,24);break;}}
+    if(ctx===null)for(const k of bkeys){const x=read(()=>begun[k]);
+     if(x&&typeof x==='object'&&read(()=>'RenderTarget' in x,false)===true){ctx=x;row['context-from']=String(k).slice(0,24);break;}}
     row.steps.begin=valid(canvas)?true:'ERROR: no canvas in the reply (keys: '+read(()=>Object.keys(begun).join(' '),'?')+')';
     if(row.steps.begin===true){
      const V=(x,y)=>FVector2D.makeVector(x,y);

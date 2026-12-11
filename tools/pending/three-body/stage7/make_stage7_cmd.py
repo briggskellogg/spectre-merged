@@ -17,6 +17,11 @@ import os
 import sys
 
 root = sys.argv[1]
+# A repeat of the session with a corrected probe needs a tag of its own (a tag that has a transcript cannot be used
+# again): an optional second argument, lower-case letters or digits, is added to the tag and to the command's file name.
+suffix = sys.argv[2] if len(sys.argv) > 2 else ''
+assert len(suffix) <= 4 and all(ch in 'abcdefghijklmnopqrstuvwxyz0123456789' for ch in suffix), suffix
+TAG = 'threebody7' + suffix
 here = os.path.join(root, 'tools', 'pending', 'three-body', 'stage7')
 src = os.path.join(root, 'tools', 'pending', 'three-body', 'stage6', 'run-stage6-baseline.cmd')
 spec = importlib.util.spec_from_file_location('stage7_reader', os.path.join(root, 'tools', 'read-three-body-stage7.py'))
@@ -75,7 +80,7 @@ REQUIRED = ('tools\\run-hands-off-session.ps1 tools\\start-merged.ps1 mod\\candi
             'tools\\read-three-body-stage4.py tools\\read-three-body-stage5.py tools\\read-three-body-stage6.py tools\\read-three-body-stage7.py')
 
 HEADER = ['@echo off',
-          'rem Three bodies, stage 7: ONE unattended session, tag threebody7, on the staged test build v81, by stage 2\'s route',
+          'rem Three bodies, stage 7: ONE unattended session, tag ' + TAG + ', on the staged test build v81, by stage 2\'s route',
           'rem (the launcher\'s in-game setup with the travel word; the launch target stays v68) with stage 3\'s session-runner.patch',
           'rem (the runner only). The live launcher puts mod\\three-body-puck-key.js and mod\\three-body-colours.js into the setup\'s',
           'rem step list itself (checked read-only below; else nothing starts); this session sends no step and copies none.',
@@ -99,8 +104,8 @@ def swap(old, new, times=1):
 
 
 swap(text[:text.index('setlocal DisableDelayedExpansion')], '\n'.join(HEADER) + '\n')
-swap('set TAG=threebody6base\n', 'set TAG=threebody7\n')
-swap('-before-threebody6base and', '-before-threebody7 and')
+swap('set TAG=threebody6base\n', 'set TAG=' + TAG + '\n')
+swap('-before-threebody6base and', '-before-' + TAG + ' and')
 a = text.index('for %%F in (%PATCH% ') + len('for %%F in (%PATCH% ')
 b = text.index(') do if not exist %%F (echo %time% %%F is missing', a)
 text = text[:a] + REQUIRED + text[b:]
@@ -145,6 +150,6 @@ for kept in ('if exist logs\\hands-off-%TAG%.txt (echo', 'tasklist.exe', 'apply 
 assert all(ord(ch) < 128 for ch in text) and '\t' not in text
 longest = max(len(l) for l in text.split('\n'))
 assert longest < 8000, longest
-with io.open(os.path.join(here, 'run-stage7.cmd'), 'w', encoding='ascii', newline='') as handle:
+with io.open(os.path.join(here, 'run-stage7%s.cmd' % suffix), 'w', encoding='ascii', newline='') as handle:
     handle.write(text.replace('\n', '\r\n'))
-print('written run-stage7.cmd: %d lines, longest %d characters, %d stages (%d script stages)' % (text.count('\n'), longest, len(stages), len(numbered)))
+print('written run-stage7%s.cmd: %d lines, longest %d characters, %d stages (%d script stages)' % (suffix, text.count('\n'), longest, len(stages), len(numbered)))

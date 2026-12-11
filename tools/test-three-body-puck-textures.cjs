@@ -17,7 +17,7 @@ const ORIGINAL_DIR = 'C:/Fake/Repo/runtime/puck-textures/original';
 const OBFUSCATED_INPUT = '^AAgNh6FqdtXuHkP3IqNE87lBE';
 
 function makeGame(opt = {}) {
-  const g = { clock: 100000, timers: [], nextTimer: 1, calls: [], files: {}, inputs: [], made: 0, imported: 0, netMode: 0 };
+  const g = { clock: 100000, timers: [], nextTimer: 1, calls: [], refused: [], files: {}, inputs: [], made: 0, imported: 0, netMode: 0 };
   function FLinearColor() { this.R = 0; this.G = 0; this.B = 0; this.A = 0; }
   function FKey() { this.KeyName = ''; }
   const obj = (pathName, cls, extra) => Object.assign({ path: pathName, cls, dead: false, toString() { return '[' + pathName.split('.').pop() + ' - <<' + cls + '>>]'; } }, extra || {});
@@ -103,6 +103,8 @@ function makeGame(opt = {}) {
       return obj('/Engine/Transient.Texture2D_' + g.imported, 'UTexture2D', { SRGB: true, Blueprint_GetSizeX: () => f.w, Blueprint_GetSizeY: () => f.h, from: file });
     },
     CreateRenderTarget2D(world, w, h, fmt, clear, mips) {
+      // MEASURED in threebody7 (reply 9): the game refuses a Format that is not a number, with these very words.
+      if (typeof fmt !== 'number') { g.refused.push(['create-rt', typeof fmt]); throw new TypeError('Unable to assign value to property Format: Not a number'); }
       g.calls.push(['create-rt', w, h, fmt, [clear.R, clear.G, clear.B, clear.A], mips]);
       return obj('/Engine/Transient.TextureRenderTarget2D_' + g.calls.length, 'UTextureRenderTarget2D', { w, h, fmt, drawn: null, ended: false });
     },
@@ -111,9 +113,12 @@ function makeGame(opt = {}) {
       if (opt.beginWithoutCanvas) return { Size: { X: rt.w, Y: rt.h } };
       const canvas = obj('/Engine/Transient.Canvas_1', 'UCanvas', {
         K2_DrawTexture(t, pos, size, cpos, csize, colour, blend, rot, pivot) {
+          // The same refusal for the blend mode (INFERRED from the Format's: an enum argument wants a number).
+          if (typeof blend !== 'number') { g.refused.push(['draw', typeof blend]); throw new TypeError('Unable to assign value to property BlendMode: Not a number'); }
           g.calls.push(['draw', t.path, [pos.X, pos.Y], [size.X, size.Y], [cpos.X, cpos.Y], [csize.X, csize.Y], [colour.R, colour.G, colour.B, colour.A], blend, rot, [pivot.X, pivot.Y]]);
           rt.drawn = t;
         } });
+      if (opt.beginOtherNames) return { OutCanvas: canvas, ScreenSize: { X: rt.w, Y: rt.h }, OutContext: { RenderTarget: rt, rt } };
       return { Canvas: canvas, Size: { X: rt.w, Y: rt.h }, Context: { rt } };
     },
     EndDrawCanvasToRenderTarget(world, ctx) { g.calls.push(['end', ctx && ctx.rt ? ctx.rt.path : null]); if (ctx && ctx.rt) ctx.rt.ended = true; },
@@ -152,10 +157,24 @@ function makeGame(opt = {}) {
     clearInterval: id => { g.timers = g.timers.filter(t => t.id !== id); },
     JSON, Math, Object, Array, String, Number, Set, Map, Error, RegExp
   };
-  if (opt.enums) {
+  // The script's enum objects. Their KEYS are MEASURED (threebody7 reply 4: "0".."11" then the names; "0".."7" then the
+  // names); that a member is not a number is MEASURED too (the refusal in reply 9). What a member IS was not read, so
+  // the stand-ins cover the forms: index -> name with name -> name (enums), the same with the names in another order
+  // (enumsShifted: shows the index is read from the object, not assumed), names only (enumsNamesOnly), and members that
+  // are numbers (enumsAsNumbers).
+  const tableOf = names => { const e = {}; names.forEach((n, i) => { e[i] = n; }); names.forEach(n => { e[n] = n; }); return e; };
+  const FORMATS = ['RTF_R8', 'RTF_RG8', 'RTF_RGBA8', 'RTF_RGBA8_SRGB', 'RTF_R16f', 'RTF_RG16f', 'RTF_RGBA16f', 'RTF_R32f', 'RTF_RG32f', 'RTF_RGBA32f', 'RTF_RGB10A2', 'RTF_MAX'];
+  const BLENDS = ['BLEND_Opaque', 'BLEND_Masked', 'BLEND_Translucent', 'BLEND_Additive', 'BLEND_Modulate', 'BLEND_AlphaComposite', 'BLEND_AlphaHoldout', 'BLEND_MAX'];
+  if (opt.enums) { ctx.ETextureRenderTargetFormat = tableOf(FORMATS); ctx.EBlendMode = tableOf(BLENDS); }
+  if (opt.enumsShifted) {
+    ctx.ETextureRenderTargetFormat = tableOf(['RTF_R8', 'RTF_RG8', 'RTF_R16f', 'RTF_RG16f', 'RTF_RGBA8', 'RTF_RGBA8_SRGB']);
+    ctx.EBlendMode = tableOf(['BLEND_Masked', 'BLEND_Opaque']);
+  }
+  if (opt.enumsNamesOnly) {
     ctx.ETextureRenderTargetFormat = { RTF_R8: 'RTF_R8', RTF_RGBA8: 'RTF_RGBA8', RTF_RGBA8_SRGB: 'RTF_RGBA8_SRGB' };
     ctx.EBlendMode = { BLEND_Opaque: 'BLEND_Opaque', BLEND_Translucent: 'BLEND_Translucent' };
   }
+  if (opt.enumsAsNumbers) { ctx.ETextureRenderTargetFormat = { RTF_RGBA8: 2, RTF_RGBA8_SRGB: 3 }; ctx.EBlendMode = { BLEND_Opaque: 0 }; }
   ctx.global = ctx;
   ctx.global.scriptStageLogs = opt.noLogs ? undefined : LOGS;
   g.ctx = vm.createContext(ctx);
@@ -248,7 +267,7 @@ check('1 source is ASCII', /^[\x00-\x7f]*$/.test(SRC));
   check('5e export: begin, draw, end, export in that order per file', (() => { const k = g.calls.filter(c => ['create-rt', 'begin', 'draw', 'end', 'export'].includes(c[0])).map(c => c[0]).join(); return k === Array(4).fill('create-rt,begin,draw,end,export').join(); })());
   check('5e export: the routine\'s return value given', r.files.every(f => f['export-return'] === 'undefined' && f.steps.export === true), JSON.stringify(r.files));
   check('5e export: no absolute path in the reply', !JSON.stringify(r).includes('Fake') && r.folder === 'runtime/puck-textures/original');
-  check('5e export: format source said', r['format-source'].format === '4.27 numbers (INFERRED)', JSON.stringify(r['format-source']));
+  check('5e export: format source said', r['format-source'].format === '4.27 number (INFERRED)' && r['format-source'].blend === '4.27 number (INFERRED)' && r['format-source'].members['rgba8'] === 'not there', JSON.stringify(r['format-source']));
   const before = g.calls.length;
   r = g.run('export');
   check('5f export again in the same world: skipped', r.written === 0 && r.files.every(f => f.skipped) && g.calls.length === before, JSON.stringify(r.files));
@@ -375,7 +394,38 @@ check('1 source is ASCII', /^[\x00-\x7f]*$/.test(SRC));
   const g = makeGame({ enums: true });
   g.run('take-out'); g.advance(200); g.run('read');
   const r = g.run('export');
-  check('10 enums used', r['format-source'].format === 'script enum' && g.files[ORIGINAL_DIR + '/T_DualityPuck_BCL.png'].fmt === 'RTF_RGBA8_SRGB' && g.calls.find(c => c[0] === 'draw')[7] === 'BLEND_Opaque', JSON.stringify(r['format-source']));
+  // The enum objects as the game shows them (threebody7): a member is not a number, and the game refuses it. The
+  // probe hands over the index under which the object itself lists the name.
+  check('10 enums as in the game: the index of the name is handed over, nothing refused', r.written === 4 && g.refused.length === 0 && r['format-source'].format === 'script enum index of the name' && r['format-source'].blend === 'script enum index of the name'
+    && g.files[ORIGINAL_DIR + '/T_DualityPuck_BCL.png'].fmt === 3 && g.files[ORIGINAL_DIR + '/T_DualityPuck_LightMasks.png'].fmt === 2 && g.calls.find(c => c[0] === 'draw')[7] === 0
+    && r['format-source'].members['rgba8-srgb'] === 'string' && r['format-source'].numbers['rgba8-srgb'] === 3, JSON.stringify([r['format-source'], g.refused, r.files[0]]));
+}
+// 22. (after threebody7) the enum forms, and a begin reply whose fields carry other names
+{
+  let g = makeGame({ enumsShifted: true });
+  g.run('take-out'); g.advance(200); g.run('read');
+  let r = g.run('export');
+  check('22 names in another order: the index is read from the object, not assumed', r.written === 4 && g.refused.length === 0 && g.files[ORIGINAL_DIR + '/T_DualityPuck_BCL.png'].fmt === 5
+    && g.files[ORIGINAL_DIR + '/T_DualityPuck_LightMasks.png'].fmt === 4 && g.calls.find(c => c[0] === 'draw')[7] === 1, JSON.stringify([r['format-source'], g.refused]));
+  g = makeGame({ enumsNamesOnly: true });
+  g.run('take-out'); g.advance(200); g.run('read');
+  r = g.run('export');
+  check('22 names only (no index): the 4.27 numbers, said as INFERRED, nothing refused', r.written === 4 && g.refused.length === 0 && r['format-source'].format === '4.27 number (INFERRED)'
+    && g.files[ORIGINAL_DIR + '/T_DualityPuck_BCL.png'].fmt === 3 && g.calls.find(c => c[0] === 'draw')[7] === 0 && r['format-source'].members['blend-opaque'] === 'string', JSON.stringify([r['format-source'], g.refused]));
+  g = makeGame({ enumsAsNumbers: true });
+  g.run('take-out'); g.advance(200); g.run('read');
+  r = g.run('export');
+  check('22 members that are numbers: the member itself', r.written === 4 && r['format-source'].format === 'script enum member' && g.files[ORIGINAL_DIR + '/T_DualityPuck_BCL.png'].fmt === 3 && g.calls.find(c => c[0] === 'draw')[7] === 0, JSON.stringify(r['format-source']));
+  g = makeGame({ enums: true, beginOtherNames: true });
+  g.run('take-out'); g.advance(200); g.run('read');
+  r = g.run('export');
+  check('22 a begin reply with other field names: canvas found by its draw routine, context by its RenderTarget', r.written === 4 && r.files.every(f => f['canvas-from'] === 'OutCanvas' && f['context-from'] === 'OutContext' && f.steps.end === true)
+    && g.calls.filter(c => c[0] === 'end').every(c => c[1] !== null), JSON.stringify(r.files[0]));
+  check('22 the begin reply\'s field names are given', r.files.every(f => Array.isArray(f['begin-keys']) && f['begin-keys'].join() === 'OutCanvas,ScreenSize,OutContext'), JSON.stringify(r.files[0]['begin-keys']));
+  g = makeGame({ enums: true });
+  g.run('take-out'); g.advance(200); g.run('read');
+  r = g.run('export');
+  check('22 the usual begin reply: its field names given, no other source named', r.files.every(f => Array.isArray(f['begin-keys']) && f['begin-keys'].join() === 'Canvas,Size,Context' && f['canvas-from'] === undefined && f['context-from'] === undefined), JSON.stringify(r.files[0]));
 }
 // 11. paging: a material with many parameters
 {
