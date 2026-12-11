@@ -375,6 +375,9 @@ def export_section(files, logs, tag, pictures, known):
         name = r.get('texture')
         line('export of %s: steps, return' % name, [r.get('steps'), r.get('export-return'), r.get('format'), r.get('skipped')], where('export', 'files'),
              (r.get('steps') or {}).get('export') is True, 'E', 'every step true')
+        if r.get('seen') is not None:
+            # version 3 of the probe: what the texture's read-only fields read at the moment of the draw (no letter)
+            line('export of %s: at the draw: cached bias, loading pending, cinematic in use, held until' % name, r.get('seen'), where('export', 'files'))
         if not r.get('file'):
             continue
         p = os.path.join(pictures, r['file'])
@@ -504,6 +507,8 @@ def full_size_section(files):
         line('the full-size field', 'MISSING', where('full-size', 'full-size'), False, 'X')
         return
     line('on, already, prestream seconds', [f.get('on'), f.get('already'), f.get('prestream-seconds')], where('full-size', 'full-size'))
+    if 'cinematic-groups' in f:
+        line('cinematic groups handed to the prestream (0: none, -1: every group)', f.get('cinematic-groups'), where('full-size', 'full-size.cinematic-groups'))
     line('kinds (read-int, read-float, command)', f.get('kinds'), where('full-size', 'full-size.kinds'))
     for label, v in sorted((f.get('variables-before') or {}).items()):
         line('variable %s before (int, float)' % label, v, where('full-size', 'full-size.variables-before'))
@@ -525,6 +530,15 @@ def full_size_section(files):
         line('texture %s: fields before' % t.get('texture'), t.get('before'), where('full-size', 'full-size.textures'))
         line('texture %s: fields after' % t.get('texture'), t.get('after'), where('full-size', 'full-size.textures'))
         line('texture %s: facts' % t.get('texture'), t.get('facts'), where('full-size', 'full-size.textures'))
+        seen = t.get('seen')
+        if isinstance(seen, dict):
+            line('texture %s: read-only fields before (cached bias, loading pending, cinematic in use, held until)' % t.get('texture'), seen.get('before'), where('full-size', 'full-size.textures'))
+            line('texture %s: read-only fields after' % t.get('texture'), seen.get('after'), where('full-size', 'full-size.textures'))
+            b, a = (seen.get('before') or {}).get('cached-lod-bias'), (seen.get('after') or {}).get('cached-lod-bias')
+            if isinstance(b, (int, float)) and not isinstance(b, bool) and b > 0:
+                line('texture %s: cached bias %s asked 0: TOOK' % (t.get('texture'), b), a == 0, where('full-size', 'full-size.textures'))
+        for k in sorted(k for k in t if k.startswith('write-error-')):
+            line('texture %s: %s' % (t.get('texture'), k), t.get(k), where('full-size', 'full-size.textures'))
     line('textures told to stay', f.get('textures-told-to-stay'), where('full-size', 'full-size.textures-told-to-stay'))
 
 
@@ -541,6 +555,8 @@ def early_section(files, pictures):
     line('folder, written, full size on', [d.get('folder'), d.get('written'), d.get('full-size-on')], where('export-early'))
     for r in d.get('files') or []:
         line('early export of %s: steps, return' % r.get('texture'), [r.get('steps'), r.get('export-return'), r.get('skipped')], where('export-early', 'files'))
+        if r.get('seen') is not None:
+            line('early export of %s: at the draw: cached bias, loading pending, cinematic in use, held until' % r.get('texture'), r.get('seen'), where('export-early', 'files'))
         if not r.get('file'):
             continue
         p = os.path.join(folder, r['file'])
@@ -591,6 +607,8 @@ def full_off_section(files):
         line('component %s: flag off' % c.get('component'), c.get('off'), where('full-size-off', 'full-size.undone.components'))
     for t in undone.get('textures') or []:
         line('texture %s: put back, fields now' % t.get('texture'), [t.get('back'), t.get('now')], where('full-size-off', 'full-size.undone.textures'))
+        if t.get('seen-now') is not None:
+            line('texture %s: read-only fields now' % t.get('texture'), t.get('seen-now'), where('full-size-off', 'full-size.undone.textures'))
     line('variables after', f.get('variables-after'), where('full-size-off', 'full-size.variables-after'))
     line('all back', undone.get('all-back'), where('full-size-off', 'full-size.undone.all-back'), undone.get('all-back') is True, 'X',
          'true (else something full-size set was not put back)')

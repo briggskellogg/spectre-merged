@@ -5,7 +5,8 @@
 // threebody7b (version 1: read, export, swap and restore all as the terms ask; the four files it wrote are whole but
 // are 8 times enlargements of 256 x 256 copies, MEASURED by tools/check-puck-textures.py: the engine drew from the part
 // of each texture that was loaded at that moment). Version 2 adds the words full-size, full-size-off, export-early and
-// apply-same; none of the four has run.
+// apply-same; version 3 adds to full-size the cached size bias (d), the cinematic groups, and four fields that are only
+// read. None of this has run.
 //
 // What it is for: the owner recolours the puck's shell by hand. The shell's paint is the texture parameter
 // 'Base Color + Linework' of the puck's two material instances (MEASURED logs/feel-threebody1-script-26-three-body-look-
@@ -30,20 +31,27 @@
 //                 runtime/puck-textures/original/<texture name>.png. A texture written in this world already is not
 //                 written again ('export-again' writes all again). Replies the routine's own return value per file;
 //                 the file sizes are read by the reader (a script cannot stat a file).
-//   full-size     asks the engine to hold the textures the read knows at their full size, by three ordinary means, each
+//   full-size     asks the engine to hold the textures the read knows at their full size, by ordinary means, each
 //                 reported: (a) on every mesh component of the puck item SetTextureForceResidentFlag(true) and
-//                 PrestreamTextures(120, false, 0); (b) on every texture the fields bForceMiplevelsToBeResident,
-//                 bIgnoreStreamingMipBias and bGlobalForceMipLevelsToBeResident set true where they read as a boolean;
-//                 (c) the console variables r.Streaming.UseAllMips 1, and r.Streaming.MipBias 0 and r.MipMapLODBias 0
-//                 where they read other than zero, through UKismetSystemLibrary.ExecuteConsoleCommand (the call
-//                 mod/probe/frame-cap.js made in sprintfps1, where the measured frame rates followed). Only where neither
-//                 (a) nor (b) took: r.Streaming.FullyLoadUsedTextures 1 as well. Thirteen console variables are read
-//                 before and after (LibSystem.GetConsoleVariableIntValue as the game's own script reads one, bundle
-//                 130391, and the float form beside it). Every routine, field and variable name of (a) to (c) is
-//                 INFERRED from UE 4.27 and unproven in this build: what is not there is reported and left alone. The
-//                 engine loads over the following frames; the session waits before it exports. Nothing is saved.
+//                 PrestreamTextures(120, false, groups), groups being 0, or -1 (every texture group's cinematic levels)
+//                 where a texture's NumCinematicMipLevels does not read 0; (b) on every texture the fields
+//                 bForceMiplevelsToBeResident, bIgnoreStreamingMipBias and bGlobalForceMipLevelsToBeResident set true
+//                 where they read as a boolean; (c) the console variables r.Streaming.UseAllMips 1, and
+//                 r.Streaming.MipBias 0 and r.MipMapLODBias 0 where they read other than zero, through
+//                 UKismetSystemLibrary.ExecuteConsoleCommand (the call mod/probe/frame-cap.js made in sprintfps1, where
+//                 the measured frame rates followed). Only where neither (a) nor (b) took:
+//                 r.Streaming.FullyLoadUsedTextures 1 as well; (d) on every texture the field CachedCombinedLODBias set
+//                 to 0 where it reads as a number above 0 (the engine holds no more of a texture than its size halved
+//                 that many times, whatever asks for all of it). Thirteen console variables are read before and after
+//                 (LibSystem.GetConsoleVariableIntValue as the game's own script reads one, bundle 130391, and the
+//                 float form beside it). Per texture, read only, before and after and again at every export: the
+//                 cached bias, bHasStreamingUpdatePending, bUseCinematicMipLevels, ForceMipLevelsToBeResidentTimestamp.
+//                 Every routine, field and variable name of (a) to (d) is INFERRED from UE 4.27 and unproven in this
+//                 build: what is not there is reported and left alone. The engine loads over the following frames; the
+//                 session waits before it exports. Nothing is saved.
 //   full-size-off first what still holds, then everything full-size set is put back: the console variables to what
-//                 they read before, the component flag off, each texture field to what it read before.
+//                 they read before, the component flag off, each texture field (the cached bias too) to what it read
+//                 before.
 //   export-early  like export-again, but into runtime/puck-textures/original-early/ and without marking a texture as
 //                 written: a first copy some seconds before the real export, to see whether loading was still under way.
 //   apply-swap    loads, through the engine's ImportFileAsTexture2D, the EXPORTED pictures of the two colour textures
@@ -73,7 +81,7 @@
  let word=String(global.scriptStageWord||'state');
  global.scriptStageWord='';
  if(word.indexOf('apply:')===0)word='apply-'+word.slice(6);
- const VERSION=2,PAGE=7000,MAX_REPLY=8191,PUCK_SLOT=32,COLOUR='Base Color + Linework',MAX_TEXTURES=12,MAX_SLOTS=8;
+ const VERSION=3,PAGE=7000,MAX_REPLY=8191,PUCK_SLOT=32,COLOUR='Base Color + Linework',MAX_TEXTURES=12,MAX_SLOTS=8;
  const WATCH_MS=10,WATCH_CAP=60000,SETTLE_MS=300,AFTER_DISC_MS=2000,PRESTREAM_S=120;
  const PUCK='DualityEquipment',CANCEL='AbilityCancel';
  const C=a=>String.fromCharCode.apply(null,a);
@@ -103,6 +111,15 @@
   ['force-resident',t=>t.bForceMiplevelsToBeResident,(t,v)=>{t.bForceMiplevelsToBeResident=v;}],
   ['ignore-mip-bias',t=>t.bIgnoreStreamingMipBias,(t,v)=>{t.bIgnoreStreamingMipBias=v;}],
   ['global-force-resident',t=>t.bGlobalForceMipLevelsToBeResident,(t,v)=>{t.bGlobalForceMipLevelsToBeResident=v;}]];
+ // The cached sum of a texture's size biases (INFERRED from UE 4.27: UStreamableRenderAsset::CachedCombinedLODBias,
+ // which the streamer reads through GetCachedLODBias; in a cooked build it is the texture's cinematic levels plus what
+ // the device profile's group limits cut). The engine holds no more of a texture than its size halved that many times,
+ // whatever asks for all of it. Same shape as a FLAGS entry; set to 0 by full-size where it reads above 0.
+ const BIAS=['cached-lod-bias',t=>t.CachedCombinedLODBias,(t,v)=>{t.CachedCombinedLODBias=v;}];
+ // Fields that are only read (INFERRED from UE 4.27): the cached bias, whether loading is still under way, whether
+ // the cinematic levels are in use, and the engine's time (seconds) until which a prestream holds the texture.
+ const SEEN=[['cached-lod-bias',t=>t.CachedCombinedLODBias],['streaming-pending',t=>t.bHasStreamingUpdatePending],
+  ['cinematic-in-use',t=>t.bUseCinematicMipLevels],['held-until',t=>t.ForceMipLevelsToBeResidentTimestamp]];
  const BODIES=[C([97,108,112,104,97]),C([98,101,116,97]),C([111,109,101,103,97])];
  // ETextureRenderTargetFormat and EBlendMode as UE 4.27 numbers them (INFERRED from the engine's public headers, not
  // READ in any file here): used only when the script exposes no enum object of that name.
@@ -303,6 +320,7 @@
    if(!valid(t.tex)){row.skipped='ERROR: the texture object is no longer valid';return row;}
    const w=read(()=>t.tex.Blueprint_GetSizeX()),h=read(()=>t.tex.Blueprint_GetSizeY());
    row.width=w;row.height=h;
+   row.seen=seenNow(t.tex);
    if(!(Number.isInteger(w)&&Number.isInteger(h)&&w>0&&h>0&&w<=8192&&h<=8192)){row.skipped='ERROR: size not readable as two whole numbers up to 8192';return row;}
    let srgb=read(()=>t.tex.SRGB);
    row['srgb-source']=typeof srgb==='boolean'?'texture':'parameter name (INFERRED: the colour parameter is sRGB, the masks are not)';
@@ -423,6 +441,8 @@
   }
   function cvarsNow(exact){const o={};for(const c of CVARS)o[c[0]]=cvarRead(c[1],exact,c[0]);return o;}
   function flagsNow(tex){const o={};for(const f of FLAGS){const v=read(()=>f[1](tex));o[f[0]]=typeof v==='boolean'?v:(v===null?'not there':typeof v);}return o;}
+  function seenNow(tex){const o={};for(const s of SEEN){const v=read(()=>s[1](tex));
+   o[s[0]]=typeof v==='boolean'?v:(typeof v==='number'?r4(v):(v===null?'not there':typeof v));}return o;}
   function prim(f){const v=read(f);return v===null?null:(typeof v==='object'?String(v).slice(0,40):v);}
   function fullSize(){
    const missing=[];
@@ -440,15 +460,19 @@
    for(const t of rec.textures.values()){
     if(n++>=MAX_TEXTURES)break;
     if(!valid(t.tex))continue;
-    tex.push({t,before:flagsNow(t.tex)});
+    tex.push({t,before:flagsNow(t.tex),seen:seenNow(t.tex)});
    }
+   // The cinematic levels of a texture are held only for the texture groups a prestream names (INFERRED from UE 4.27):
+   // every group is named (-1, all bits) unless every texture's count of such levels reads 0.
+   const groups=tex.some(x=>read(()=>x.t.tex.NumCinematicMipLevels)!==0)?-1:0;
+   reply['cinematic-groups']=groups;
    // (a) the puck item's mesh components
    const hand=handItem();
    reply.components=[];
    for(const c of (hand.item?meshComps(hand.item):[]).slice(0,4)){
     const row={component:text(c,60),'flag-kind':kind(()=>c.SetTextureForceResidentFlag),'prestream-kind':kind(()=>c.PrestreamTextures)};
     if(row['flag-kind']==='function'){try{c.SetTextureForceResidentFlag(true);row.flag=true;}catch(e){row.flag=bad(e);}}
-    if(row['prestream-kind']==='function'){try{c.PrestreamTextures(PRESTREAM_S,false,0);row.prestream=true;}catch(e){row.prestream=bad(e);}}
+    if(row['prestream-kind']==='function'){try{c.PrestreamTextures(PRESTREAM_S,false,groups);row.prestream=true;}catch(e){row.prestream=bad(e);}}
     f.comps.push({comp:c,flag:row.flag===true});
     reply.components.push(row);
    }
@@ -466,7 +490,13 @@
      if(typeof x.before[fl[0]]!=='boolean')continue;
      try{fl[2](x.t.tex,true);kept.wrote.push([fl[0],x.before[fl[0]]]);}catch(e){row['write-error-'+fl[0]]=bad(e);}
     }
+    // (d) the cached size bias: to 0 only where it read as a number above 0; what it read is kept and put back
+    const lb=read(()=>BIAS[1](x.t.tex));
+    if(typeof lb==='number'&&lb>0){
+     try{BIAS[2](x.t.tex,0);kept.wrote.push([BIAS[0],lb]);}catch(e){row['write-error-'+BIAS[0]]=bad(e);}
+    }
     row.after=flagsNow(x.t.tex);
+    row.seen={before:x.seen,after:seenNow(x.t.tex)};
     if(row.after['force-resident']===true||row.after['global-force-resident']===true)held++;
     f.textures.push(kept);
     reply.textures.push(row);
@@ -502,7 +532,7 @@
   }
   function fullNow(f){
    return {variables:f.cvars.map(c=>[c.label,c.asked,cvarRead(c.name)]),
-    textures:f.textures.map(x=>[x.name,valid(x.tex)?flagsNow(x.tex):'gone']),components:f.comps.length};
+    textures:f.textures.map(x=>valid(x.tex)?[x.name,flagsNow(x.tex),seenNow(x.tex)]:[x.name,'gone']),components:f.comps.length};
   }
   function fullOff(){
    if(!rec.full||!rec.full.on){out['full-size']={on:false,note:'nothing to put back'};return;}
@@ -527,11 +557,12 @@
     if(!valid(x.tex)){o.textures.push({texture:x.name,back:'gone'});continue;}
     const row={texture:x.name,back:{}};
     for(const w of x.wrote){
-     const fl=FLAGS.find(q=>q[0]===w[0]);
+     const fl=FLAGS.concat([BIAS]).find(q=>q[0]===w[0]);
      try{fl[2](x.tex,w[1]);row.back[w[0]]=read(()=>fl[1](x.tex))===w[1]?true:'ERROR: reads '+String(read(()=>fl[1](x.tex)));}
      catch(e){row.back[w[0]]=bad(e);}
     }
     row.now=flagsNow(x.tex);
+    row['seen-now']=seenNow(x.tex);
     o.textures.push(row);
    }
    f.on=false;f.comps=[];f.textures=[];f.cvars=[];

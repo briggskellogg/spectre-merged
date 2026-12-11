@@ -1839,6 +1839,15 @@ The run: `tools/pending/block-1201/enemysetup2-run.json`, committed with this pa
 - New `tools/prepare-puck-textures.py` (self-test 23 passed): from each colour picture the colour alone and the line layer as two plain pictures for painting (`runtime/puck-textures/to-paint`), and painted copies put back together for the game (`ready/<body>`). It refuses originals that are enlargements; run on today's files it wrote nothing.
 - The run needs the owner's go-ahead.
 
+**December 10, 21:49: before the third try, version 3 of the probe: a texture's cached size cap, the cinematic levels, and what is read at each draw. Checked offline by me alone; nothing launched.**
+
+- Why: every means of version 2 asks the engine to hold all of a texture, and "all" ends at the texture's size halved once for each step of its cached bias (`CachedCombinedLODBias`) unless `r.Streaming.UseAllMips` is on, a variable with the cheat flag that a shipping build refuses from the console (all INFERRED from UE 4.27). A bias of 3 gives the 256 of 2048 that `threebody7b` measured; so does the engine's ordinary choice by the screen. Version 2 could lift only the second.
+- Changed: `full-size` sets the cached bias to 0 where it reads as a number above 0 and `full-size-off` puts it back (inside `all-back`); the prestream names every texture group where a texture's count of cinematic levels does not read 0; four fields are read only (the cached bias, loading pending, cinematic levels in use, held until) before and after, at every export's draw and at the put-back. The reader prints them with no letter; the terms carry an addendum; the stage list and `run-stage7c.cmd` are the same bytes.
+- Checked: offline test 212 passed, 0 failed (sections 36 to 38 and a second pass of 34 new); 17 faults put into a scratch copy of the probe on purpose each fail at least one check; a rehearsal of the reader on the replies the probe gave the stand-in printed every new line and no reader error; the tags `threebody7` and `threebody7b` read as before (`threebody7b` byte for byte the run's readings).
+- Not checked by a second agent: the five-hour usage stood at 91% (resets 22:10). The change is 26 lines of code in the probe.
+- A slip of mine, put right: a `git stash` and pop without the line-end setting rewrote the reader's working copy with 808 carriage returns; found by counting bytes (`grep` here does not see them), removed, the reader checked again.
+- Open: every routine, field and variable name the full-size words use is INFERRED and unproven in this build; the run needs the owner's go-ahead, and the starter will not start while an application on the hold list is open (one was at 21:30).
+
 ## Open decisions
 
 - Whether a build must pass an unattended run (start, aim, fire, move, leave, return, re-enter) before it becomes the shortcut's target. Your standing rule is "newest completed build"; since November 27 builds have been held back until they pass, and v58 is the first promoted on that basis. Say so if you want the old rule back.

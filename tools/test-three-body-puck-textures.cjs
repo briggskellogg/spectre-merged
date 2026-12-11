@@ -8,6 +8,9 @@
 // fields, the mesh component's SetTextureForceResidentFlag and PrestreamTextures, the console variables (a table) and
 // UKismetSystemLibrary.ExecuteConsoleCommand, made to behave as UE 4.27 does as far as known (INFERRED, not shown for
 // this build). Against the probe as committed in 1f8509f (version 1) 26 checks fail.
+// Version 3 (sections 36 to 38, and the second pass of 34) adds to the stand-in textures the cached size bias and three
+// fields that are only read (INFERRED from UE 4.27), and makes the component's two routines write the time until which
+// a texture is held and whether its cinematic levels are in use, as the engine's own routines do.
 // usage: node tools/test-three-body-puck-textures.cjs
 const vm = require('vm'), fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..');
@@ -34,12 +37,25 @@ function makeGame(opt = {}) {
   const tex = (name, srgb, w, h) => {
     const t = obj('/Game/Gameplay/Duality/Base/Textures/' + name + '.' + name, 'UTexture2D', {
       name, SRGB: srgb, Blueprint_GetSizeX: () => w, Blueprint_GetSizeY: () => h,
-      LODBias: 0, LODGroup: 0, NeverStream: false, NumCinematicMipLevels: 0, CompressionSettings: 0 });
-    Object.defineProperty(t, '_res', { value: { force: opt.forceBefore === name, ignore: false, global: false }, enumerable: false });
+      LODBias: 0, LODGroup: 0, NeverStream: false, NumCinematicMipLevels: (opt.cinematic && opt.cinematic[name]) || 0, CompressionSettings: 0 });
+    if (opt.noCinematicFact) delete t.NumCinematicMipLevels;
+    Object.defineProperty(t, '_res', { value: { force: opt.forceBefore === name, ignore: false, global: false,
+      bias: (opt.cachedBias && opt.cachedBias[name]) || 0, pending: false, cine: false, until: 0 }, enumerable: false });
     if (!opt.noTexFields) for (const [field, key] of Object.entries(FIELDS)) {
       Object.defineProperty(t, field, { enumerable: true, get() { return this._res[key]; }, set(v) {
         if (g.lockFields && opt.fieldPutBackFails) throw new Error('field write refused (stand-in)');
         g.seq.push(['field', name, field, v]); this._res[key] = v; } });
+    }
+    // Version 3: the cached size bias (read and written), and three fields the probe may only read: a write to one of
+    // those is logged as 'bad-write'. opt.biasWriteFails: every write of the bias throws; opt.biasPutBackFails with
+    // g.lockBias: a write throws from then on; opt.biasReadOnly: a write is taken without an error and changes nothing.
+    if (!opt.noTexFields) {
+      Object.defineProperty(t, 'CachedCombinedLODBias', { enumerable: true, get() { return this._res.bias; }, set(v) {
+        if (opt.biasWriteFails || (g.lockBias && opt.biasPutBackFails)) throw new Error('bias write refused (stand-in)');
+        g.seq.push(['field', name, 'CachedCombinedLODBias', v]);
+        if (!opt.biasReadOnly) this._res.bias = v; } });
+      for (const [field, key] of [['bHasStreamingUpdatePending', 'pending'], ['bUseCinematicMipLevels', 'cine'], ['ForceMipLevelsToBeResidentTimestamp', 'until']])
+        Object.defineProperty(t, field, { enumerable: true, get() { return this._res[key]; }, set(v) { g.seq.push(['bad-write', name, field, v]); } });
     }
     return t;
   };
@@ -97,11 +113,16 @@ function makeGame(opt = {}) {
       c.SetTextureForceResidentFlag = function (b) {
         if (opt.compThrows) throw new Error('stand-in: the routine threw');
         g.seq.push(['force-flag', name, b]);
-        for (const t of texturesOf(this)) t._res.force = b;
+        // UE 4.27 (INFERRED): the routine first calls SetForceMipLevelsToBeResident(-1, 0) on each texture (the hold
+        // by time ends, the cinematic levels are no longer in use), then writes the field.
+        for (const t of texturesOf(this)) { t._res.until = g.clock / 1000 - 1; t._res.cine = false; t._res.force = b; }
       };
       c.PrestreamTextures = function (seconds, chars, groups) {
         if (typeof seconds !== 'number') { g.refused.push(['prestream', typeof seconds]); throw new TypeError('Unable to assign value to property Seconds: Not a number'); }
         g.seq.push(['prestream', name, seconds, chars, groups]);
+        // UE 4.27 (INFERRED): SetForceMipLevelsToBeResident(seconds, groups) on each texture: held until now + seconds;
+        // the cinematic levels in use where the groups name the texture's own group.
+        for (const t of texturesOf(this)) { t._res.until = g.clock / 1000 + seconds; t._res.cine = ((groups >>> 0) & (1 << t.LODGroup)) !== 0; }
       };
     }
     c[field] = obj(assetPath, field === 'SkeletalMesh' ? 'USkeletalMesh' : 'UStaticMesh');
@@ -838,11 +859,14 @@ guard('33', () => {
     && !m.seq.some(x => x[0] !== 'cvar-read'), JSON.stringify(nf));
 });
 // 34. the whole third-try sequence (PLAN2's probe words, in order): every reply bounded, no error field, no absolute path
-guard('34', () => {
-  const g = makeGame({ enums: true });
+// (version 3: a second pass with a cached size bias of 3 on every texture and cinematic levels on one)
+const ALL3 = { T_DualityPuck_BCL: 3, T_DualityPuck_BCL_02: 3, T_DualityPuck_LightMasks: 3, T_DualityPuck_FXMasks: 3 };
+for (const [pass, extra] of [['', {}], [' (bias 3, cinematic levels)', { cachedBias: ALL3, cinematic: { T_DualityPuck_BCL: 3 } }]]) guard('34' + pass, () => {
+  const g = makeGame(Object.assign({ enums: true }, extra));
   for (const w of ['routines', 'take-out']) g.run(w);
   g.advance(3000);
   for (const w of ['read', 'page-2', 'full-size']) g.run(w);
+  const during = Object.values(g.T).map(t => [t._res.bias, t._res.cine, t._res.force].join()).join(';');
   g.advance(8000);
   for (const w of ['export-early']) g.run(w);
   g.advance(6000);
@@ -851,10 +875,16 @@ guard('34', () => {
   g.run('watch'); g.advance(61000);
   for (const w of ['watched', 'page-2', 'state', 'dispose']) g.run(w);
   const parsed = g.replies.map(s => JSON.parse(s));
-  check('34 PLAN2 words: no reply with an error field', parsed.every(p => p.error === undefined), JSON.stringify(parsed.filter(p => p.error).map(p => [p.word, p.error])));
-  check('34 PLAN2 words: every reply ASCII, at most 8191 bytes, no absolute path', g.replies.every(s => /^[\x00-\x7f]*$/.test(s) && s.length <= 8191 && !s.includes('Fake')), g.replies.map(s => s.length).join());
-  check('34 PLAN2 words: everything back at the end', g.cvars['r.Streaming.UseAllMips'] === 0 && Object.values(g.T).every(t => fields(t) === 'false,false,false')
+  check('34 PLAN2 words' + pass + ': no reply with an error field', parsed.every(p => p.error === undefined), JSON.stringify(parsed.filter(p => p.error).map(p => [p.word, p.error])));
+  check('34 PLAN2 words' + pass + ': every reply ASCII, at most 8191 bytes, no absolute path', g.replies.every(s => /^[\x00-\x7f]*$/.test(s) && s.length <= 8191 && !s.includes('Fake')), g.replies.map(s => s.length).join());
+  check('34 PLAN2 words' + pass + ': every reply but read, watched and their pages fits one page (7000 bytes)',
+    parsed.every((p, i) => ['read', 'watched', 'page-2'].includes(p.word) || Buffer.byteLength(g.replies[i], 'utf8') < 7000), parsed.map((p, i) => p.word + ':' + g.replies[i].length).join());
+  check('34 PLAN2 words' + pass + ': while full-size held, every texture had bias 0' + (extra.cinematic ? ', its cinematic levels in use' : '') + ' and was told to stay',
+    during === Array(4).fill('0,' + (extra.cinematic ? 'true' : 'false') + ',true').join(';'), during);
+  check('34 PLAN2 words' + pass + ': everything back at the end', g.cvars['r.Streaming.UseAllMips'] === 0 && Object.values(g.T).every(t => fields(t) === 'false,false,false')
+    && Object.values(g.T).every(t => t._res.bias === (extra.cachedBias ? 3 : 0) && t._res.cine === false)
     && g.itemMesh.mats[0] === g.handMids[0] && g.itemMesh.mats[1] === g.handMids[1] && g.timers.length === 0);
+  check('34 PLAN2 words' + pass + ': no field that is only read was ever written', !g.seq.some(x => x[0] === 'bad-write'), JSON.stringify(g.seq.filter(x => x[0] === 'bad-write')));
 });
 // 35. (checker, 2026-12-10) a float variable is put back to what it read, not to its 4-place rounding: a mip bias of
 // one third is asked 0 and must read one third again afterwards; the full-size and full-size-off replies stay under
@@ -867,6 +897,116 @@ guard('35', () => {
   const o = g.run('full-size-off')['full-size'];
   check('35 full-size-off reply under 7000 characters', lastReply(g).length < 7000, lastReply(g).length);
   check('35 a third put back exactly, all back', g.cvars['r.Streaming.MipBias'] === 1 / 3 && o.undone['all-back'] === true, JSON.stringify([g.cvars['r.Streaming.MipBias'], o.undone.variables]));
+});
+// 36. (version 3) the cached size bias: where it reads as a number above 0 it is set to 0 after that texture's three
+// fields, what it read is kept, and full-size-off puts it back; where it reads 0, is not there or is not a number it is
+// left alone; a write that throws, a write that does not take and a put-back that fails are each said
+guard('36', () => {
+  const g = ready({ cachedBias: { T_DualityPuck_BCL: 3, T_DualityPuck_BCL_02: 3, T_DualityPuck_LightMasks: 1 } });
+  const f = g.run('full-size')['full-size'];
+  const row = (ff, n) => ff.textures.find(x => x.texture === n);
+  check('36 bias above 0: what it read before, 0 after, on the three textures', row(f, 'T_DualityPuck_BCL').seen.before['cached-lod-bias'] === 3 && row(f, 'T_DualityPuck_BCL').seen.after['cached-lod-bias'] === 0
+    && row(f, 'T_DualityPuck_LightMasks').seen.before['cached-lod-bias'] === 1 && row(f, 'T_DualityPuck_LightMasks').seen.after['cached-lod-bias'] === 0
+    && g.T.BCL._res.bias === 0 && g.T.BCL2._res.bias === 0 && g.T.LM._res.bias === 0, JSON.stringify(f.textures.map(x => x.seen)));
+  const biasWrites = g.seq.filter(x => x[0] === 'field' && x[2] === 'CachedCombinedLODBias');
+  check('36 bias 0: read as 0 and not written', row(f, 'T_DualityPuck_FXMasks').seen.before['cached-lod-bias'] === 0 && biasWrites.length === 3
+    && biasWrites.every(x => x[3] === 0 && x[1] !== 'T_DualityPuck_FXMasks'), JSON.stringify(biasWrites));
+  const perTex = n => g.seq.filter(x => x[0] === 'field' && x[1] === n).map(x => x[2]).join();
+  check('36 the bias is written after that texture\'s three fields', perTex('T_DualityPuck_BCL') === 'bForceMiplevelsToBeResident,bIgnoreStreamingMipBias,bGlobalForceMipLevelsToBeResident,CachedCombinedLODBias'
+    && perTex('T_DualityPuck_FXMasks') === 'bForceMiplevelsToBeResident,bIgnoreStreamingMipBias,bGlobalForceMipLevelsToBeResident', perTex('T_DualityPuck_BCL') + ' | ' + perTex('T_DualityPuck_FXMasks'));
+  const rec = g.ctx.puckTextures.full;
+  const kept = n => rec.textures.find(x => x.name === n).wrote.filter(w => w[0] === 'cached-lod-bias');
+  check('36 what it keeps: the bias as it read, only where it wrote', JSON.stringify(kept('T_DualityPuck_BCL')) === '[["cached-lod-bias",3]]' && JSON.stringify(kept('T_DualityPuck_LightMasks')) === '[["cached-lod-bias",1]]'
+    && kept('T_DualityPuck_FXMasks').length === 0, JSON.stringify(rec.textures.map(x => x.wrote)));
+  check('36 full-size reply under 7000 bytes, ASCII', Buffer.byteLength(lastReply(g), 'utf8') < 7000 && /^[\x00-\x7f]*$/.test(lastReply(g)), lastReply(g).length);
+  const again = g.run('full-size')['full-size'];
+  check('36 full-size twice: what holds now carries the seen fields per texture', again.already === true && again.now.textures.length === 4
+    && again.now.textures.every(x => x.length === 3 && x[2]['cached-lod-bias'] === 0), JSON.stringify(again.now.textures));
+  g.seq.length = 0;
+  const o = g.run('full-size-off')['full-size'];
+  const back = (oo, n) => oo.undone.textures.find(x => x.texture === n);
+  check('36 off: held until now says bias 0', o['held-until-now'].textures.every(x => x.length === 3 && x[2]['cached-lod-bias'] === 0), JSON.stringify(o['held-until-now'].textures));
+  check('36 off: every bias back to what it read, all back', g.T.BCL._res.bias === 3 && g.T.BCL2._res.bias === 3 && g.T.LM._res.bias === 1 && g.T.FX._res.bias === 0 && o.undone['all-back'] === true
+    && back(o, 'T_DualityPuck_BCL').back['cached-lod-bias'] === true && back(o, 'T_DualityPuck_BCL')['seen-now']['cached-lod-bias'] === 3
+    && back(o, 'T_DualityPuck_FXMasks').back['cached-lod-bias'] === undefined, JSON.stringify(o.undone.textures));
+  check('36 off: the three fields back too', Object.values(g.T).every(t => fields(t) === 'false,false,false'), Object.values(g.T).map(fields).join(';'));
+  check('36 off reply under 7000 bytes', Buffer.byteLength(lastReply(g), 'utf8') < 7000, lastReply(g).length);
+  check('36 no field that is only read was written', !g.seq.some(x => x[0] === 'bad-write'));
+  // a put-back that fails
+  const h = ready({ cachedBias: { T_DualityPuck_BCL: 2 }, biasPutBackFails: true });
+  h.run('full-size');
+  h.lockBias = true;
+  const x = h.run('full-size-off')['full-size'];
+  check('36 a bias put-back that fails: all-back false, the error said, the three fields still back', x.undone['all-back'] === false && /^ERROR: /.test(String(back(x, 'T_DualityPuck_BCL').back['cached-lod-bias']))
+    && h.T.BCL._res.bias === 0 && Object.values(h.T).every(t => fields(t) === 'false,false,false'), JSON.stringify(back(x, 'T_DualityPuck_BCL')));
+  // a write that throws at full-size: said, nothing kept for it, nothing to put back
+  const k = ready({ cachedBias: { T_DualityPuck_BCL: 2 }, biasWriteFails: true });
+  const fk = k.run('full-size')['full-size'];
+  check('36 a bias write that throws: the error said, the bias as it was, nothing kept', /^ERROR: /.test(String(row(fk, 'T_DualityPuck_BCL')['write-error-cached-lod-bias'])) && k.T.BCL._res.bias === 2
+    && row(fk, 'T_DualityPuck_BCL').seen.after['cached-lod-bias'] === 2 && k.ctx.puckTextures.full.textures.every(t => t.wrote.every(w => w[0] !== 'cached-lod-bias')), JSON.stringify(row(fk, 'T_DualityPuck_BCL')));
+  check('36 a bias write that throws: off is all back', k.run('full-size-off')['full-size'].undone['all-back'] === true && k.T.BCL._res.bias === 2);
+  // a write that is taken without an error and changes nothing: the reply shows that it did not take
+  const s = ready({ cachedBias: { T_DualityPuck_BCL: 2 }, biasReadOnly: true });
+  const fs2 = s.run('full-size')['full-size'];
+  check('36 a bias write that does not take: after still reads 2', row(fs2, 'T_DualityPuck_BCL').seen.before['cached-lod-bias'] === 2 && row(fs2, 'T_DualityPuck_BCL').seen.after['cached-lod-bias'] === 2, JSON.stringify(row(fs2, 'T_DualityPuck_BCL').seen));
+  check('36 a bias write that does not take: off is all back (it reads what it read)', s.run('full-size-off')['full-size'].undone['all-back'] === true && s.T.BCL._res.bias === 2);
+  // not there, or not a number, or below 0: left alone
+  const n = ready({ noTexFields: true, cachedBias: { T_DualityPuck_BCL: 3 } });
+  const fn = n.run('full-size')['full-size'];
+  check('36 fields absent: the seen fields say not there, the bias is not written', fn.textures.every(t => Object.values(t.seen.before).every(v => v === 'not there') && Object.values(t.seen.after).every(v => v === 'not there'))
+    && n.T.BCL._res.bias === 3 && !n.seq.some(q => q[0] === 'field'), JSON.stringify(fn.textures[0].seen));
+  const m = ready({ cachedBias: { T_DualityPuck_BCL: 'three', T_DualityPuck_BCL_02: -1 } });
+  const fm = m.run('full-size')['full-size'];
+  check('36 a bias that is not a number, or is below 0: said, not written', row(fm, 'T_DualityPuck_BCL').seen.before['cached-lod-bias'] === 'string' && row(fm, 'T_DualityPuck_BCL_02').seen.before['cached-lod-bias'] === -1
+    && m.T.BCL._res.bias === 'three' && m.T.BCL2._res.bias === -1 && !m.seq.some(q => q[0] === 'field' && q[2] === 'CachedCombinedLODBias'), JSON.stringify([row(fm, 'T_DualityPuck_BCL').seen, row(fm, 'T_DualityPuck_BCL_02').seen]));
+});
+// 37. (version 3) the cinematic groups handed to the prestream: 0 where every texture's count of cinematic levels
+// reads 0 (section 23 checks the call); -1, every group, where one reads other than 0 or cannot be read. The
+// component's off call ends the use of the cinematic levels and the hold by time.
+guard('37', () => {
+  const g = ready({ cinematic: { T_DualityPuck_BCL: 3 } });
+  const t0 = g.clock / 1000;
+  const f = g.run('full-size')['full-size'];
+  check('37 a texture with cinematic levels: every group named', f['cinematic-groups'] === -1
+    && JSON.stringify(g.seq.filter(x => x[0] === 'force-flag' || x[0] === 'prestream').map(x => x.slice(2))) === '[[true],[120,false,-1]]', JSON.stringify(g.seq.filter(x => x[0] === 'prestream')));
+  check('37 the facts say the count', f.textures.find(x => x.texture === 'T_DualityPuck_BCL').facts['cinematic-mips'] === 3 && f.textures.find(x => x.texture === 'T_DualityPuck_FXMasks').facts['cinematic-mips'] === 0, JSON.stringify(f.textures.map(x => x.facts)));
+  check('37 seen: the cinematic levels in use after, held for 120 seconds from now', Object.values(g.T).every(t => t._res.cine === true)
+    && f.textures.every(x => x.seen.before['cinematic-in-use'] === false && x.seen.after['cinematic-in-use'] === true && x.seen.before['held-until'] === 0 && Math.abs(x.seen.after['held-until'] - (t0 + 120)) < 0.001), JSON.stringify(f.textures.map(x => x.seen)));
+  const o = g.run('full-size-off')['full-size'];
+  check('37 off: the cinematic levels no longer in use, the hold by time ended, all back', Object.values(g.T).every(t => t._res.cine === false && t._res.until < g.clock / 1000) && o.undone['all-back'] === true
+    && o.undone.textures.every(x => x['seen-now']['cinematic-in-use'] === false), JSON.stringify(o.undone.textures.map(x => x['seen-now'])));
+  const h = ready({ noCinematicFact: true });
+  const fh = h.run('full-size')['full-size'];
+  check('37 the count cannot be read: every group named', fh['cinematic-groups'] === -1 && h.seq.filter(x => x[0] === 'prestream')[0][4] === -1 && fh.textures.every(x => x.facts['cinematic-mips'] === null), JSON.stringify([fh['cinematic-groups'], fh.textures[0].facts]));
+  const z = ready();
+  const fz = z.run('full-size')['full-size'];
+  check('37 every count 0: no group named, the levels not in use, the hold by time set', fz['cinematic-groups'] === 0 && z.seq.filter(x => x[0] === 'prestream')[0][4] === 0 && Object.values(z.T).every(t => t._res.cine === false)
+    && fz.textures.every(x => x.seen.after['cinematic-in-use'] === false && x.seen.after['held-until'] > x.seen.before['held-until']), JSON.stringify(fz.textures[0].seen));
+  const c = ready({ noCompRoutines: true, cinematic: { T_DualityPuck_BCL: 3 } });
+  const fc = c.run('full-size')['full-size'];
+  check('37 no component routines: the groups still said, nothing prestreamed, the hold by time as it was', fc['cinematic-groups'] === -1 && !c.seq.some(x => x[0] === 'prestream')
+    && fc.textures.every(x => x.seen.after['held-until'] === x.seen.before['held-until']), JSON.stringify(fc.textures[0].seen));
+});
+// 38. (version 3) every export row says what the texture's read-only fields read at the moment of the draw
+guard('38', () => {
+  const g = ready({ cachedBias: { T_DualityPuck_BCL: 3 } });
+  g.T.BCL._res.pending = true;
+  const e = g.run('export-early');
+  const early = lastReply(g);
+  const file = (r, n) => r.files.find(x => x.texture === n);
+  check('38 export rows carry the seen fields', e.files.length === 4 && e.files.every(r => r.seen && Object.keys(r.seen).join() === 'cached-lod-bias,streaming-pending,cinematic-in-use,held-until')
+    && file(e, 'T_DualityPuck_BCL').seen['streaming-pending'] === true && file(e, 'T_DualityPuck_BCL').seen['cached-lod-bias'] === 3
+    && file(e, 'T_DualityPuck_FXMasks').seen['streaming-pending'] === false && file(e, 'T_DualityPuck_FXMasks').seen['cached-lod-bias'] === 0, JSON.stringify(e.files.map(r => r.seen)));
+  g.run('full-size');
+  g.T.BCL._res.pending = false;
+  const x = g.run('export');
+  check('38 after full-size the rows read bias 0, loading settled, held ahead of now', x.written === 4 && file(x, 'T_DualityPuck_BCL').seen['cached-lod-bias'] === 0 && file(x, 'T_DualityPuck_BCL').seen['streaming-pending'] === false
+    && x.files.every(r => r.seen['held-until'] > g.clock / 1000), JSON.stringify(x.files.map(r => r.seen)));
+  check('38 both export replies under 7000 bytes', Buffer.byteLength(early, 'utf8') < 7000 && Buffer.byteLength(lastReply(g), 'utf8') < 7000, early.length + ',' + lastReply(g).length);
+  check('38 the fields that are only read were never written', !g.seq.some(q => q[0] === 'bad-write'), JSON.stringify(g.seq.filter(q => q[0] === 'bad-write')));
+  const n = ready({ noTexFields: true });
+  const xn = n.run('export');
+  check('38 fields absent: every row says not there, the export unaffected', xn.written === 4 && xn.files.every(r => Object.values(r.seen).every(v => v === 'not there')), JSON.stringify(xn.files.map(r => r.seen)));
 });
 
 console.log(passed + ' passed, ' + failed + ' failed');
