@@ -9,8 +9,12 @@ read-only check that the live launcher puts both three-body steps into the setup
 the folders runtime\\puck-textures\\original, alpha, beta, omega made if not there; a listing of the files under
 runtime\\puck-textures (names, sizes, times; never contents) before and after the run.
 Every replacement must match exactly the stated number of times.
+With no suffix and with suffix b it makes run-stage7.cmd and run-stage7b.cmd as they were (the reader's PLAN). Any other
+suffix (the third try, c: tag threebody7c) takes the reader's PLAN2 (full-size, export-early, export, full-size-off,
+apply-same and its picture before the swap), makes runtime\\puck-textures\\original-early as well, and says so in the
+header; everything else as for b.
 
-usage: python make_stage7_cmd.py <project folder>"""
+usage: python make_stage7_cmd.py <project folder> [suffix]"""
 import importlib.util
 import io
 import os
@@ -50,12 +54,38 @@ ROLES = {'facts-first': 1, 'key-state-1': 2, 'colours-state-1': 3, 'routines': 4
          'dispose-1': 22, 'facts-after-gate': 23, 'key-after-gate': 24, 'colours-after-gate': 25, 'facts-entry-2': 26, 'key-state-2': 27,
          'colours-state-2': 28, 'read-2': 29, 'read-2-page-2': 30, 'dispose-2': 31}
 
-stages = reader.STAGES
+# The third try and every later suffix (terms.md, "After threebody7b"): the reader's PLAN2. Before the export: full-size
+# (8 s), export-early (6 s); after it: full-size-off, apply-same and its picture; from apply-swap on PLAN's list renumbered.
+SECOND = suffix not in ('', 'b')
+WANT2 = {1: F + ':2', 2: KW + 'state', 3: CR + 'state', 4: P + 'routines', 5: P + 'take-out:3', 6: P + 'read', 7: P + 'page-2',
+         8: S + 'shot-puck-original:1', 9: P + 'full-size:8', 10: P + 'export-early:6', 11: P + 'export:2', 12: P + 'full-size-off:2',
+         13: P + 'apply-same:2', 14: S + 'shot-puck-same:1', 15: P + 'apply-swap:2', 16: S + 'shot-puck-swapped:1', 17: P + 'state',
+         18: P + 'restore:2', 19: S + 'shot-puck-restored:1', 20: P + 'state', 21: S + 'state', 22: P + 'put-away:2', 23: P + 'watch',
+         24: P + 'watched', 25: P + 'page-2', 26: P + 'state', 27: P + 'dispose', 28: F, 29: KW + 'state', 30: CR + 'state',
+         31: F, 32: KW + 'state', 33: CR + 'state', 34: P + 'read', 35: P + 'page-2', 36: P + 'dispose'}
+ROLES2 = {'facts-first': 1, 'key-state-1': 2, 'colours-state-1': 3, 'routines': 4, 'take-out': 5, 'read': 6, 'read-page-2': 7,
+          'shot-original': 8, 'full-size': 9, 'export-early': 10, 'export': 11, 'full-size-off': 12, 'same': 13, 'shot-same': 14,
+          'swap': 15, 'shot-swapped': 16, 'state-swapped': 17, 'restore': 18, 'shot-restored': 19, 'state-restored': 20, 'shots': 21,
+          'put-away': 22, 'watch': 23, 'watched': 24, 'watched-page-2': 25, 'state-after-gate': 26, 'dispose-1': 27,
+          'facts-after-gate': 28, 'key-after-gate': 29, 'colours-after-gate': 30, 'facts-entry-2': 31, 'key-state-2': 32,
+          'colours-state-2': 33, 'read-2': 34, 'read-2-page-2': 35, 'dispose-2': 36}
+if SECOND:
+    WANT, ROLES = WANT2, ROLES2
+stages = reader.STAGES2 if SECOND else reader.STAGES
 numbered = [s for s in stages if s.startswith('script:')]
 assert len(numbered) == len(WANT), (len(numbered), len(WANT))
 for n, s in WANT.items():
     assert numbered[n - 1] == s, (n, numbered[n - 1], s)
-assert reader.NUMBERS == ROLES, sorted(set(reader.NUMBERS.items()) ^ set(ROLES.items()))
+numbers = reader.NUMBERS2 if SECOND else reader.NUMBERS
+assert numbers == ROLES, sorted(set(numbers.items()) ^ set(ROLES.items()))
+if SECOND:
+    # From apply-swap on, PLAN2 is PLAN's list unchanged; before it, PLAN's list with the five new stages put in.
+    first = reader.STAGES
+    i1, i2 = first.index(P + 'apply-swap:2'), stages.index(P + 'apply-swap:2')
+    assert stages[i2:] == first[i1:], 'PLAN2 from apply-swap on is not PLAN'
+    new = [P + 'full-size:8', P + 'export-early:6', P + 'full-size-off:2', P + 'apply-same:2', S + 'shot-puck-same:1']
+    assert [s for s in stages[:i2] if s not in new] == first[:i1], 'PLAN2 before apply-swap is not PLAN with the new stages'
+    assert stages.index(P + 'full-size:8') < stages.index(P + 'export-early:6') < stages.index(P + 'export:2') < stages.index(P + 'full-size-off:2') < stages.index(P + 'apply-same:2')
 assert all(',' not in s and ' ' not in s for s in stages)
 # The runner splits a stage at ':' into file, word and seconds and refuses a word outside [A-Za-z0-9._-]
 # (tools/run-hands-off-session.ps1 332-338): no word may carry a ':' of its own.
@@ -70,6 +100,8 @@ assert stages[0] == 'threebody' and stages[-2:] == ['threebody', 'leave'] and st
 for word, shot in (('read', 'shot-puck-original:1'), ('apply-swap:2', 'shot-puck-swapped:1'), ('restore:2', 'shot-puck-restored:1')):
     i = stages.index(S + shot)
     assert P + word in stages[:i], (word, shot)
+if SECOND:
+    assert stages[stages.index(S + 'shot-puck-same:1') - 1] == P + 'apply-same:2'
 assert stages[stages.index('gate') - 1] == P + 'watch' and stages[stages.index('gate') - 2] == P + 'put-away:2'
 assert stages.index(P + 'restore:2') < stages.index(P + 'put-away:2') < stages.index('gate') < stages.index('reenter')
 
@@ -93,6 +125,16 @@ HEADER = ['@echo off',
           'rem It is started only on the owner\'s go-ahead; one go-ahead covers this one launch.',
           'rem DO NOT CLOSE THE WINDOW THIS RUNS IN: the runner puts the saved settings back only when it ends by itself,',
           'rem and this command takes the patch out only when the runner has returned.']
+if SECOND:
+    # The third try: the same header, with what the probe does before the export said in its place.
+    assert HEADER[8].startswith('rem runner\'s gate throws the puck'), HEADER[8]
+    HEADER[5:8] = ['rem The probe mod\\probe\\three-body-puck-textures.js takes the puck out, reads its materials, asks the engine to',
+                   'rem hold the puck\'s textures at their full size (full-size; every name it uses INFERRED from UE 4.27), writes an',
+                   'rem early copy under runtime\\puck-textures\\original-early, has the engine write the textures out as pictures under',
+                   'rem runtime\\puck-textures\\original (outside the repository), puts back what full-size set, shows each slot its own',
+                   'rem exported picture, then the pictures crosswise, and puts the game\'s materials back, with a picture of the screen',
+                   'rem after each; then the']
+FOLDERS = 'original original-early alpha beta omega' if SECOND else 'original alpha beta omega'
 
 text = original
 
@@ -117,7 +159,7 @@ swap('call :candidates logs\\%TAG%-candidate-before.txt\n',
      'call :candidates logs\\%TAG%-candidate-before.txt\n'
      'rem The puck\'s pictures folders (runtime\\puck-textures, outside the repository), made if not there; the owner\'s recoloured\n'
      'rem pictures go into alpha, beta and omega later. What the folders hold before the run: names, sizes, times, never contents.\n'
-     'for %%D in (original alpha beta omega) do if not exist runtime\\puck-textures\\%%D mkdir runtime\\puck-textures\\%%D\n'
+     'for %%D in (' + FOLDERS + ') do if not exist runtime\\puck-textures\\%%D mkdir runtime\\puck-textures\\%%D\n'
      'call :puckfiles logs\\%TAG%-puck-textures-before.txt\n')
 swap('call :candidates logs\\%TAG%-candidate-after.txt\n',
      'call :candidates logs\\%TAG%-candidate-after.txt\n'

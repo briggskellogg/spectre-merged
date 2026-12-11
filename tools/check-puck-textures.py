@@ -349,7 +349,7 @@ def magnification_lines(mag):
     elif f == 1:
         lines.append('      -> at its own size by this reading')
     else:
-        lines.append('      -> a %d times enlargement of a %s picture' % (f, 'smaller'))
+        lines.append('      -> %s %d times enlargement of a smaller picture' % ('an' if f == 8 else 'a', f))
     return lines
 
 

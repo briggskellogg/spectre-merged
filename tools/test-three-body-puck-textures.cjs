@@ -4,6 +4,10 @@
 // disc, the engine's rendering and material libraries and the test input. The stand-ins are ours: this shows the
 // probe's logic (what it calls, with what, what it keeps, what it puts back, what it replies), not the engine's answers.
 // No picture is made: the stand-in "files" are entries in a table.
+// Version 2 (full-size, full-size-off, export-early, apply-same; sections 23 to 34) adds stand-ins for the texture
+// fields, the mesh component's SetTextureForceResidentFlag and PrestreamTextures, the console variables (a table) and
+// UKismetSystemLibrary.ExecuteConsoleCommand, made to behave as UE 4.27 does as far as known (INFERRED, not shown for
+// this build). Against the probe as committed in 1f8509f (version 1) 26 checks fail.
 // usage: node tools/test-three-body-puck-textures.cjs
 const vm = require('vm'), fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..');
@@ -21,12 +25,34 @@ function makeGame(opt = {}) {
   function FLinearColor() { this.R = 0; this.G = 0; this.B = 0; this.A = 0; }
   function FKey() { this.KeyName = ''; }
   const obj = (pathName, cls, extra) => Object.assign({ path: pathName, cls, dead: false, toString() { return '[' + pathName.split('.').pop() + ' - <<' + cls + '>>]'; } }, extra || {});
-  const tex = (name, srgb, w, h) => obj('/Game/Gameplay/Duality/Base/Textures/' + name + '.' + name, 'UTexture2D', {
-    name, SRGB: srgb, Blueprint_GetSizeX: () => w, Blueprint_GetSizeY: () => h });
+  // Version 2 (full-size): the three texture fields (INFERRED from UE 4.27) live in a state of the texture's own; where
+  // the script exposes them (not opt.noTexFields) they read and write that state, every write logged. The component's
+  // SetTextureForceResidentFlag writes the first of them whether the script exposes it or not, as the engine does.
+  g.seq = [];
+  g.lockFields = false;
+  const FIELDS = { bForceMiplevelsToBeResident: 'force', bIgnoreStreamingMipBias: 'ignore', bGlobalForceMipLevelsToBeResident: 'global' };
+  const tex = (name, srgb, w, h) => {
+    const t = obj('/Game/Gameplay/Duality/Base/Textures/' + name + '.' + name, 'UTexture2D', {
+      name, SRGB: srgb, Blueprint_GetSizeX: () => w, Blueprint_GetSizeY: () => h,
+      LODBias: 0, LODGroup: 0, NeverStream: false, NumCinematicMipLevels: 0, CompressionSettings: 0 });
+    Object.defineProperty(t, '_res', { value: { force: opt.forceBefore === name, ignore: false, global: false }, enumerable: false });
+    if (!opt.noTexFields) for (const [field, key] of Object.entries(FIELDS)) {
+      Object.defineProperty(t, field, { enumerable: true, get() { return this._res[key]; }, set(v) {
+        if (g.lockFields && opt.fieldPutBackFails) throw new Error('field write refused (stand-in)');
+        g.seq.push(['field', name, field, v]); this._res[key] = v; } });
+    }
+    return t;
+  };
   const T = { BCL: tex('T_DualityPuck_BCL', true, 1024, 1024), BCL2: tex('T_DualityPuck_BCL_02', true, 1024, 512),
     LM: tex('T_DualityPuck_LightMasks', false, 512, 512), FX: tex('T_DualityPuck_FXMasks', false, 512, 512) };
   g.T = T;
   const tp = (name, t) => ({ ParameterInfo: { Name: name }, ParameterValue: t });
+  function texturesOf(comp) {
+    const found = new Set();
+    for (const m0 of comp.mats) for (let m = m0, d = 0; m && d < 10; m = m.Parent, d++)
+      for (const p of m.TextureParameterValues || []) if (p.ParameterValue && p.ParameterValue._res) found.add(p.ParameterValue);
+    return found;
+  }
   const sp = (name, v) => ({ ParameterInfo: { Name: name }, ParameterValue: v });
   const lc = (r, gg, b, a) => { const c = new FLinearColor(); c.R = r; c.G = gg; c.B = b; c.A = a; return c; };
   const vp = (name, c) => ({ ParameterInfo: { Name: name }, ParameterValue: c });
@@ -64,6 +90,20 @@ function makeGame(opt = {}) {
       GetNumMaterials() { return this.mats.length; }, GetMaterial(i) { return this.mats[i] || null; },
       SetMaterial(i, m) { g.calls.push(['set-material', name, i, m && m.path]); this.sets++; this.mats[i] = m; },
       GetMaterialSlotNames: () => ['MI_DualityPuck_Body', 'MI_DualityPuck_Body_2'], IsVisible: () => true });
+    if (!opt.noCompRoutines) {
+      // UE 4.27 (INFERRED): SetTextureForceResidentFlag(b) writes bForceMiplevelsToBeResident = b on every texture the
+      // component's materials use; PrestreamTextures only records a time stamp. A non-number seconds is refused by the
+      // script layer in the game's words (MEASURED for Format in threebody7; the same form assumed here).
+      c.SetTextureForceResidentFlag = function (b) {
+        if (opt.compThrows) throw new Error('stand-in: the routine threw');
+        g.seq.push(['force-flag', name, b]);
+        for (const t of texturesOf(this)) t._res.force = b;
+      };
+      c.PrestreamTextures = function (seconds, chars, groups) {
+        if (typeof seconds !== 'number') { g.refused.push(['prestream', typeof seconds]); throw new TypeError('Unable to assign value to property Seconds: Not a number'); }
+        g.seq.push(['prestream', name, seconds, chars, groups]);
+      };
+    }
     c[field] = obj(assetPath, field === 'SkeletalMesh' ? 'USkeletalMesh' : 'UStaticMesh');
     c.toString = () => '[' + name + ' - <<' + cls + '>>]';
     return c;
@@ -140,15 +180,37 @@ function makeGame(opt = {}) {
     }
   };
   if (opt.noMid) delete M.CreateDynamicMaterialInstance;
+  // The console variables (names INFERRED from UE 4.27) in a table: a name not in it reads 0 and a command for it does
+  // nothing, as the engine does with an unknown variable.
+  g.cvars = { 'sg.TextureQuality': 3, 'r.TextureStreaming': 1, 'r.Streaming.MipBias': 0, 'r.Streaming.PoolSize': 1000,
+    'r.Streaming.LimitPoolSizeToVRAM': 0, 'r.Streaming.FullyLoadUsedTextures': 0, 'r.Streaming.UseAllMips': 0,
+    'r.Streaming.UsePerTextureBias': 1, 'r.Streaming.Boost': 1, 'r.Streaming.DropMips': 0, 'r.Streaming.MaxEffectiveScreenSize': 0,
+    'r.MipMapLODBias': 0, 'r.MaxAnisotropy': 8 };
+  if (opt.mipBias) { g.cvars['r.Streaming.MipBias'] = opt.mipBias === true ? 1.5 : opt.mipBias; g.cvars['r.MipMapLODBias'] = 1; }
+  for (const n of opt.cvarsAbsent || []) delete g.cvars[n];
+  g.commandThrows = false;
+  const cvarValue = n => Object.prototype.hasOwnProperty.call(g.cvars, n) ? g.cvars[n] : 0;
+  const LibSystem = { GetPathName: o => o.path,
+    GetConsoleVariableIntValue: n => { g.seq.push(['cvar-read', n]); return Math.trunc(cvarValue(n)); },
+    GetConsoleVariableFloatValue: n => { g.seq.push(['cvar-read', n]); return cvarValue(n); } };
+  if (opt.noCvarRead) { delete LibSystem.GetConsoleVariableIntValue; delete LibSystem.GetConsoleVariableFloatValue; }
+  const SystemLib = {
+    ExecuteConsoleCommand(world, command, controller) {
+      if (g.commandThrows) throw new Error('stand-in: the command routine threw');
+      g.seq.push(['command', command, world === g.ctx.GWorld, controller === g.pc]);
+      const parts = String(command).split(' ');
+      if (parts.length === 2 && Object.prototype.hasOwnProperty.call(g.cvars, parts[0])) g.cvars[parts[0]] = Number(parts[1]);
+    } };
+  if (opt.noCommand) delete SystemLib.ExecuteConsoleCommand;
   function UCanvas() {} UCanvas.prototype.K2_DrawTexture = function () {};
   function UMaterialInstanceDynamic() {} UMaterialInstanceDynamic.prototype.SetTextureParameterValue = function () {};
   const ctx = {
     GWorld: { world: 1 }, LocalRangeController: pc, FLinearColor, FKey, UMeshComponent: {}, UCanvas, UMaterialInstanceDynamic,
     FVector2D: { makeVector: (x, y) => ({ X: x, Y: y }) },
-    UKismetRenderingLibrary: R, UKismetMaterialLibrary: M,
+    UKismetRenderingLibrary: R, UKismetMaterialLibrary: M, UKismetSystemLibrary: SystemLib,
     UMTInputBlueprintFunctionLibrary: { [OBFUSCATED_INPUT]: (c, action, st) => { g.inputs.push([action, st, g.clock]); if (action === 'DualityEquipment' && st === 0) pawn.hand = puck; if (action === 'AbilityCancel' && st === 0) pawn.hand = gun; } },
     LibJavascript: { GetNetMode: () => g.netMode },
-    LibSystem: { GetPathName: o => o.path },
+    LibSystem,
     LibGameplay: { GetPlayerController: () => pc },
     LibDuality: { GetRedeployDisc: () => g.disc || null },
     IsValidUObject: o => !o.dead,
@@ -204,10 +266,17 @@ const rendering = g => g.calls.filter(c => ['import', 'create-rt', 'begin', 'dra
 check('1 source under 60000 characters', SRC.length < 60000, SRC.length);
 check('1 source is ASCII', /^[\x00-\x7f]*$/.test(SRC));
 
-// 2. the folder names spelled in character codes decode to what the owner is told
+// 2. the names spelled in character codes decode to what the owner is told: the folder names, the file ending, and
+// (version 2) the console variable names, in the order the probe's header comment lists them
 {
   const codes = [...SRC.matchAll(/C\(\[([0-9,]+)\]\)/g)].map(h => String.fromCharCode(...h[1].split(',').map(Number)));
-  check('2 folder names', JSON.stringify(codes) === JSON.stringify(['runtime', 'puck-textures', 'original', '.png', 'alpha', 'beta', 'omega']), JSON.stringify(codes));
+  const CVAR_NAMES = ['sg.TextureQuality', 'r.TextureStreaming', 'r.Streaming.MipBias', 'r.Streaming.PoolSize', 'r.Streaming.LimitPoolSizeToVRAM',
+    'r.Streaming.FullyLoadUsedTextures', 'r.Streaming.UseAllMips', 'r.Streaming.UsePerTextureBias', 'r.Streaming.Boost', 'r.Streaming.DropMips',
+    'r.Streaming.MaxEffectiveScreenSize', 'r.MipMapLODBias', 'r.MaxAnisotropy'];
+  check('2 names in character codes', JSON.stringify(codes) === JSON.stringify(['runtime', 'puck-textures', 'original', '.png', 'original-early'].concat(CVAR_NAMES, ['alpha', 'beta', 'omega'])), JSON.stringify(codes));
+  check('2 every decoded name in [A-Za-z0-9._-]', codes.every(s => /^[A-Za-z0-9._-]+$/.test(s)), JSON.stringify(codes));
+  // the stand-in table holds exactly the names the probe reads (so a name spelled wrong in the probe reads 0 here and shows)
+  check('2 the stand-in console variables are the probe\'s', JSON.stringify(Object.keys(makeGame().cvars)) === JSON.stringify(CVAR_NAMES));
 }
 
 // 3. outside the original standalone range: refused, nothing called
@@ -533,17 +602,272 @@ check('1 source is ASCII', /^[\x00-\x7f]*$/.test(SRC));
 }
 // 20. the words are runner-safe: every word the session sends is in [A-Za-z0-9._-] (tools/run-hands-off-session.ps1 338)
 {
-  const words = ['routines', 'take-out', 'read', 'page-2', 'export', 'apply-swap', 'state', 'restore', 'put-away', 'watch', 'watched', 'dispose'];
+  const words = ['routines', 'take-out', 'read', 'page-2', 'export', 'apply-swap', 'state', 'restore', 'put-away', 'watch', 'watched', 'dispose',
+    'full-size', 'full-size-off', 'export-early', 'apply-same', 'export-again'];
   check('20 session words runner-safe', words.every(w => /^[A-Za-z0-9._-]*$/.test(w)));
+  // every new word is one the probe knows (not 'unknown word')
+  const g = makeGame();
+  g.run('take-out'); g.advance(200); g.run('read');
+  for (const w of ['full-size', 'full-size-off', 'export-early', 'apply-same']) {
+    const r = g.run(w);
+    check('20 the probe knows the word ' + w, !/unknown word/.test(r.error || '') && r.error === undefined, JSON.stringify(r).slice(0, 300));
+  }
 }
 // 21. no path outside runtime/puck-textures: every export and import path the probe built in this file's runs
 {
   const g = makeGame();
-  g.run('take-out'); g.advance(200); g.run('read'); g.run('export'); g.run('apply-swap'); g.run('restore');
+  g.run('take-out'); g.advance(200); g.run('read'); g.run('full-size'); g.run('export-early'); g.run('export'); g.run('full-size-off');
+  g.run('apply-same'); g.run('apply-swap'); g.run('restore');
   for (const b of ['alpha', 'beta', 'omega']) g.run('apply-' + b);
   const paths = g.calls.filter(c => c[0] === 'export').map(c => c[1] + '/' + c[2]).concat(g.calls.filter(c => c[0] === 'import').map(c => c[1]));
-  check('21 every file path under runtime/puck-textures/<original|alpha|beta|omega>/<plain name>.png', paths.length === 12 && paths.every(p => /^C:\/Fake\/Repo\/runtime\/puck-textures\/(original|alpha|beta|omega)\/[A-Za-z0-9_]+\.png$/.test(p)), JSON.stringify(paths));
+  check('21 every file path under runtime/puck-textures/<original|original-early|alpha|beta|omega>/<plain name>.png', paths.length === 18 && paths.every(p => /^C:\/Fake\/Repo\/runtime\/puck-textures\/(original|original-early|alpha|beta|omega)\/[A-Za-z0-9_]+\.png$/.test(p)), JSON.stringify(paths));
+  check('21 the early files went into original-early, the export into original', paths.filter(p => p.includes('/original-early/')).length === 4 && paths.filter(p => /\/original\/[^/]+$/.test(p)).length === 8, JSON.stringify(paths));
 }
+
+// ---- version 2 (after threebody7b, 2026-12-10): full-size, full-size-off, export-early, apply-same. Every engine name
+// these words use is INFERRED from UE 4.27; the stand-ins behave as that engine does as far as it is known (above).
+const kinds = g => g.seq.map(x => x[0]);
+const ready = opt => { const g = makeGame(opt); g.run('take-out'); g.advance(200); g.run('read'); g.seq.length = 0; return g; };
+const fields = t => [t._res.force, t._res.ignore, t._res.global].join();
+const lastReply = g => g.replies[g.replies.length - 1];
+// A section that throws (a probe without these words gives replies without these fields) counts as one failed check
+// and the next section still runs.
+const guard = (name, fn) => { try { fn(); } catch (e) { check(name + ' ran to its end', false, String(e && e.stack || e).split('\n').slice(0, 2).join(' ')); } };
+// 23. full-size with everything present
+guard('23', () => {
+  const g = ready();
+  const r = g.run('full-size'), f = r['full-size'];
+  const k = kinds(g);
+  check('23 full-size: on, prestream seconds, kinds of the three routines', f.on === true && f['prestream-seconds'] === 120
+    && f.kinds['read-int'] === 'function' && f.kinds['read-float'] === 'function' && f.kinds.command === 'function', JSON.stringify(f).slice(0, 400));
+  check('23 full-size: the thirteen variables read before (int and float)', Object.keys(f['variables-before']).length === 13
+    && JSON.stringify(f['variables-before']['streaming-pool-size']) === '[1000,1000]' && JSON.stringify(f['variables-before']['max-anisotropy']) === '[8,8]', JSON.stringify(f['variables-before']));
+  check('23 full-size: order: variables read, component flag, prestream, fields, command',
+    k.join() === Array(26).fill('cvar-read').concat(['force-flag', 'prestream'], Array(12).fill('field'), ['command', 'cvar-read', 'cvar-read']).join(), k.join());
+  check('23 full-size: the component routines called as asked (true; 120, false, 0), nothing refused',
+    JSON.stringify(g.seq.filter(x => x[0] === 'force-flag' || x[0] === 'prestream').map(x => x.slice(2))) === '[[true],[120,false,0]]' && g.refused.length === 0,
+    JSON.stringify(g.seq.filter(x => x[0] === 'force-flag' || x[0] === 'prestream')));
+  check('23 full-size: component row', f.components.length === 1 && f.components[0].flag === true && f.components[0].prestream === true
+    && f.components[0]['flag-kind'] === 'function' && f.components[0]['prestream-kind'] === 'function', JSON.stringify(f.components));
+  check('23 full-size: every texture all three fields true', Object.values(g.T).every(t => fields(t) === 'true,true,true'), Object.values(g.T).map(fields).join(';'));
+  check('23 full-size: per texture before, after and facts', f.textures.length === 4 && f.textures.every(x => JSON.stringify(x.before) === '{"force-resident":false,"ignore-mip-bias":false,"global-force-resident":false}'
+    && JSON.stringify(x.after) === '{"force-resident":true,"ignore-mip-bias":true,"global-force-resident":true}' && x.facts['lod-bias'] === 0 && x.facts['never-stream'] === false), JSON.stringify(f.textures[0]));
+  check('23 full-size: told to stay 4, the fully-load fallback not asked', f['textures-told-to-stay'] === 4 && f['fully-load-used-asked'] === false
+    && !g.seq.some(x => x[0] === 'command' && /FullyLoad/.test(x[1])), JSON.stringify([f['textures-told-to-stay'], f['fully-load-used-asked']]));
+  check('23 full-size: only UseAllMips asked (the biases read 0), and it took', f.asked.length === 1 && f.asked[0].variable === 'streaming-use-all-mips' && f.asked[0].value === '1'
+    && JSON.stringify(f.asked[0].before) === '[0,0]' && f.asked[0].set === true && JSON.stringify(f.asked[0].after) === '[1,1]' && g.cvars['r.Streaming.UseAllMips'] === 1, JSON.stringify(f.asked));
+  check('23 full-size: the command through the world and the player controller', JSON.stringify(g.seq.filter(x => x[0] === 'command')) === '[["command","r.Streaming.UseAllMips 1",true,true]]', JSON.stringify(g.seq.filter(x => x[0] === 'command')));
+  const rec = g.ctx.puckTextures.full;
+  check('23 full-size: what it keeps (one variable to put back, one component, four textures with what they read before)', rec.on === true && rec.cvars.length === 1 && rec.cvars[0].back === '0'
+    && rec.comps.length === 1 && rec.comps[0].flag === true && rec.textures.length === 4 && rec.textures.every(x => x.wrote.length === 3 && x.wrote.every(w => w[1] === false)), JSON.stringify(rec.cvars));
+  check('23 full-size: reply under 7000 bytes, ASCII, no absolute path', Buffer.byteLength(lastReply(g), 'utf8') < 7000 && /^[\x00-\x7f]*$/.test(lastReply(g)) && !lastReply(g).includes('Fake'), lastReply(g).length);
+  check('23 full-size: nothing rendered, nothing set on a material', rendering(g).length === 0);
+  const s = g.run('state');
+  check('23 state says full-size on', s.summary['full-size-on'] === true, JSON.stringify(s.summary));
+  // full-size twice: already, nothing called
+  g.seq.length = 0;
+  const again = g.run('full-size');
+  check('23 full-size twice: already, nothing called or written', again['full-size'].already === true && again['full-size'].on === true
+    && g.seq.every(x => x[0] === 'cvar-read') && Array.isArray(again['full-size'].now.variables), JSON.stringify(again).slice(0, 300) + ' ' + kinds(g).join());
+  // with biases that read other than zero: both asked as 0, and put back to what they were
+  const h = ready({ mipBias: true });
+  const fb = h.run('full-size')['full-size'];
+  check('23 biases other than zero: asked 0 and took', fb.asked.map(a => a.variable + '=' + a.value + ':' + a.set + ':' + JSON.stringify(a.after)).join() === 'streaming-use-all-mips=1:true:[1,1],streaming-mip-bias=0:true:[0,0],mip-map-lod-bias=0:true:[0,0]', JSON.stringify(fb.asked));
+  const ob = h.run('full-size-off')['full-size'];
+  check('23 biases put back to 1.5 and 1', ob.undone['all-back'] === true && h.cvars['r.Streaming.MipBias'] === 1.5 && h.cvars['r.MipMapLODBias'] === 1 && h.cvars['r.Streaming.UseAllMips'] === 0, JSON.stringify(ob.undone.variables));
+});
+// 24. a field absent on the textures (the script does not expose them): reported 'not there', none written; the
+// component still holds them by its own call, so no fallback
+guard('24', () => {
+  const g = ready({ noTexFields: true });
+  const f = g.run('full-size')['full-size'];
+  check('24 fields absent: not there, none written', f.textures.every(x => Object.values(x.before).every(v => v === 'not there') && Object.values(x.after).every(v => v === 'not there'))
+    && !g.seq.some(x => x[0] === 'field'), JSON.stringify(f.textures[0]));
+  check('24 fields absent: told to stay 0, the component took, so no fallback', f['textures-told-to-stay'] === 0 && f.components[0].flag === true && f['fully-load-used-asked'] === false
+    && !f.asked.some(a => a.variable === 'streaming-fully-load-used') && !g.seq.some(x => x[0] === 'command' && /FullyLoad/.test(x[1])), JSON.stringify([f['textures-told-to-stay'], f.components, f.asked]));
+  check('24 fields absent: the textures held by the component call', Object.values(g.T).every(t => t._res.force === true));
+  const o = g.run('full-size-off')['full-size'];
+  check('24 fields absent: off puts the component flag back, all back', o.undone['all-back'] === true && o.undone.components.length === 1 && o.undone.components[0].off === true
+    && Object.values(g.T).every(t => t._res.force === false) && o.undone.textures.every(x => Object.keys(x.back).length === 0), JSON.stringify(o.undone));
+});
+// 25. the two component routines absent: reported, (b) and (c) still done, no fallback (the fields took)
+guard('25', () => {
+  const g = ready({ noCompRoutines: true });
+  const f = g.run('full-size')['full-size'];
+  check('25 component routines absent: kinds said, nothing called on it', f.components.length === 1 && f.components[0]['flag-kind'] === 'undefined' && f.components[0]['prestream-kind'] === 'undefined'
+    && f.components[0].flag === undefined && !g.seq.some(x => x[0] === 'force-flag' || x[0] === 'prestream'), JSON.stringify(f.components));
+  check('25 component routines absent: the fields took, no fallback', f['textures-told-to-stay'] === 4 && f['fully-load-used-asked'] === false
+    && !g.seq.some(x => x[0] === 'command' && /FullyLoad/.test(x[1])), JSON.stringify(f).slice(0, 200));
+  const o = g.run('full-size-off')['full-size'];
+  check('25 off: no component to put back, all back', o.undone['all-back'] === true && o.undone.components.length === 0 && Object.values(g.T).every(t => fields(t) === 'false,false,false'), JSON.stringify(o.undone));
+});
+// 26. the fully-load fallback only when neither the fields nor the component took
+guard('26', () => {
+  let g = ready({ noCompRoutines: true, noTexFields: true });
+  let f = g.run('full-size')['full-size'];
+  check('26 neither took: the fallback asked and took', f['fully-load-used-asked'] === true && f.asked.some(a => a.variable === 'streaming-fully-load-used' && a.set === true && JSON.stringify(a.after) === '[1,1]')
+    && g.cvars['r.Streaming.FullyLoadUsedTextures'] === 1, JSON.stringify(f.asked));
+  let o = g.run('full-size-off')['full-size'];
+  check('26 neither took: the fallback put back', o.undone['all-back'] === true && g.cvars['r.Streaming.FullyLoadUsedTextures'] === 0, JSON.stringify(o.undone.variables));
+});
+// 27. a routine that throws: its error said; with no fields either, the fallback is asked
+guard('27', () => {
+  let g = ready({ compThrows: true, noTexFields: true }), f, o;
+  f = g.run('full-size')['full-size'];
+  check('27 the component flag throws: the error said, prestream still called, fallback asked', /^ERROR: Error: stand-in: the routine threw/.test(String(f.components[0].flag))
+    && f.components[0].prestream === true && f['fully-load-used-asked'] === true, JSON.stringify(f.components));
+  o = g.run('full-size-off')['full-size'];
+  check('27 off after a throw: the component not called again, all back', o.undone.components.length === 0 && o.undone['all-back'] === true, JSON.stringify(o.undone));
+  g = ready({ compThrows: true });
+  f = g.run('full-size')['full-size'];
+  check('27 the component throws but the fields took: no fallback', f['fully-load-used-asked'] === false && f['textures-told-to-stay'] === 4, JSON.stringify(f).slice(0, 200));
+});
+// 28. a console variable that is not there: reads 0, is asked, does not take, and is still put back
+guard('28', () => {
+  const g = ready({ cvarsAbsent: ['r.Streaming.UseAllMips'] });
+  const f = g.run('full-size')['full-size'];
+  const a = f.asked.find(x => x.variable === 'streaming-use-all-mips');
+  check('28 absent variable: read 0, asked, not taken', JSON.stringify(f['variables-before']['streaming-use-all-mips']) === '[0,0]' && a.set === true && JSON.stringify(a.after) === '[0,0]'
+    && g.seq.some(x => x[0] === 'command' && x[1] === 'r.Streaming.UseAllMips 1') && !('r.Streaming.UseAllMips' in g.cvars), JSON.stringify(a));
+  g.seq.length = 0;
+  const o = g.run('full-size-off')['full-size'];
+  check('28 absent variable: still put back (the command sent) and reads as before', g.seq.some(x => x[0] === 'command' && x[1] === 'r.Streaming.UseAllMips 0')
+    && o.undone.variables[0]['as-before'] === true && o.undone['all-back'] === true, JSON.stringify(o.undone.variables));
+});
+// 29. a variable that cannot be read at all (the read routines absent): left alone, no command sent
+guard('29', () => {
+  const g = ready({ noCvarRead: true });
+  const f = g.run('full-size')['full-size'];
+  check('29 not readable: kinds said, every reading null, left alone, no command', f.kinds['read-int'] === 'undefined' && f.kinds['read-float'] === 'undefined'
+    && Object.values(f['variables-before']).every(v => JSON.stringify(v) === '[null,null]') && f.asked.every(x => x.set === false && /left alone/.test(x.why))
+    && !g.seq.some(x => x[0] === 'command'), JSON.stringify(f.asked));
+  const o = g.run('full-size-off')['full-size'];
+  check('29 not readable: nothing to put back among the variables, all back', o.undone.variables.length === 0 && o.undone['all-back'] === true, JSON.stringify(o.undone));
+});
+// 30. full-size-off: everything back, a texture whose field was TRUE before included (the component call leaves it
+// false, so the field must come last); held-until-now said; all-back false when a put-back fails
+guard('30', () => {
+  const g = ready({ forceBefore: 'T_DualityPuck_LightMasks' });
+  const before = g.run('full-size')['full-size'];
+  check('30 the field TRUE before is read as true', before.textures.find(x => x.texture === 'T_DualityPuck_LightMasks').before['force-resident'] === true, JSON.stringify(before.textures));
+  g.seq.length = 0;
+  const o = g.run('full-size-off')['full-size'];
+  const k = kinds(g);
+  check('30 off: held-until-now said (variables, textures, components)', o.on === false && Array.isArray(o['held-until-now'].variables) && o['held-until-now'].variables[0][0] === 'streaming-use-all-mips'
+    && JSON.stringify(o['held-until-now'].variables[0][2]) === '[1,1]' && o['held-until-now'].textures.length === 4 && o['held-until-now'].components === 1, JSON.stringify(o['held-until-now']).slice(0, 300));
+  check('30 off: the order variables, component off, fields', k.indexOf('command') < k.indexOf('force-flag') && k.indexOf('force-flag') < k.indexOf('field'), k.join());
+  check('30 off: the field that was TRUE is true again, the rest false', g.T.LM._res.force === true && g.T.BCL._res.force === false && g.T.BCL2._res.force === false && g.T.FX._res.force === false
+    && Object.values(g.T).every(t => t._res.ignore === false && t._res.global === false), Object.values(g.T).map(fields).join(';'));
+  check('30 off: all-back true, the variable as before', o.undone['all-back'] === true && g.cvars['r.Streaming.UseAllMips'] === 0 && o['variables-after']['streaming-use-all-mips'][1] === 0, JSON.stringify(o.undone).slice(0, 300));
+  check('30 off: state says full-size off', g.run('state').summary['full-size-on'] === false);
+  const twice = g.run('full-size-off')['full-size'];
+  check('30 off twice: nothing to put back', twice.on === false && /nothing to put back/.test(twice.note) && twice.undone === undefined, JSON.stringify(twice));
+  // a put-back that fails: the command routine throws
+  let h = ready();
+  h.run('full-size');
+  h.commandThrows = true;
+  let x = h.run('full-size-off')['full-size'];
+  check('30 a variable put-back that fails: all-back false, the error said', x.undone['all-back'] === false && /^ERROR: /.test(String(x.undone.variables[0].done)), JSON.stringify(x.undone.variables));
+  // a put-back that fails: a field write refused
+  h = ready({ fieldPutBackFails: true });
+  h.run('full-size');
+  h.lockFields = true;
+  x = h.run('full-size-off')['full-size'];
+  check('30 a field put-back that fails: all-back false, the error said', x.undone['all-back'] === false && x.undone.textures.some(t => Object.values(t.back).some(v => /^ERROR: /.test(String(v)))), JSON.stringify(x.undone.textures[0]));
+  check('30 a failed put-back still leaves the record off (not undone twice)', h.ctx.puckTextures.full.on === false);
+});
+// 31. export-early: all textures into original-early, nothing marked written; the export after it writes all into original
+guard('31', () => {
+  const g = ready();
+  g.run('full-size');
+  const e = g.run('export-early');
+  const early = Object.keys(g.files).filter(k => k.includes('/original-early/'));
+  check('31 export-early: four files in original-early, none in original', e.written === 4 && e.folder === 'runtime/puck-textures/original-early' && early.length === 4
+    && !Object.keys(g.files).some(k => /\/original\//.test(k)), JSON.stringify(Object.keys(g.files)));
+  check('31 export-early: says full-size on', e['full-size-on'] === true, JSON.stringify(e).slice(0, 200));
+  const st = g.run('state');
+  check('31 export-early: nothing marked written, the entries marked early', st.summary.exports.length === 4 && st.summary.exports.every(x => x.early === true), JSON.stringify(st.summary.exports));
+  const x = g.run('export');
+  check('31 the export after it: all four written into original', x.written === 4 && x.folder === 'runtime/puck-textures/original' && Object.keys(g.files).filter(k => /\/original\/[^/]+$/.test(k)).length === 4, JSON.stringify(x.files.map(f => f.skipped || f.steps)));
+  check('31 the export after it: those marked written (a second export skips them)', g.run('export').written === 0);
+  const y = g.run('export-early');
+  check('31 export-early again: writes all again', y.written === 4);
+  check('31 no reply with an absolute path', g.replies.every(s => !s.includes('Fake')));
+});
+// 32. apply-same: each slot its own exported picture; apply-swap after it reuses the instances
+guard('32', () => {
+  const g = ready();
+  g.run('export');
+  const r = g.run('apply-same');
+  const shown = m => m.TextureParameterValues.find(p => p.ParameterInfo.Name === 'Base Color + Linework').ParameterValue;
+  check('32 same: two slots, each its own picture from original', r.changed === 2 && r.what === 'same'
+    && r.slots[0].picture === 'runtime/puck-textures/original/T_DualityPuck_BCL.png' && r.slots[1].picture === 'runtime/puck-textures/original/T_DualityPuck_BCL_02.png'
+    && shown(g.itemMesh.mats[0]).from === ORIGINAL_DIR + '/T_DualityPuck_BCL.png' && shown(g.itemMesh.mats[1]).from === ORIGINAL_DIR + '/T_DualityPuck_BCL_02.png', JSON.stringify(r.slots));
+  check('32 same: loaded at the texture\'s size, set, ours, parameter reads the picture, instance made', r.slots.every(s => s.set === true && s['slot-holds-ours'] === true
+    && s['parameter-reads-the-loaded-picture'] === true && s['instance-made'] === true) && r.slots[1].loaded.width === 1024 && r.slots[1].loaded.height === 512, JSON.stringify(r.slots));
+  const ours = [g.itemMesh.mats[0], g.itemMesh.mats[1]];
+  const s = g.run('apply-swap');
+  check('32 swap after same: the same instances, none made, crosswise', s.changed === 2 && s.slots.every(x => x['instance-made'] === false) && g.calls.filter(c => c[0] === 'create-mid').length === 2
+    && g.itemMesh.mats[0] === ours[0] && g.itemMesh.mats[1] === ours[1] && shown(ours[0]).from === ORIGINAL_DIR + '/T_DualityPuck_BCL_02.png', JSON.stringify(s.slots));
+  const b = g.run('restore');
+  check('32 restore after same and swap: both back to the game\'s', b.restored.length === 2 && b.restored.every(x => x.restored === true && x['colour-texture-as-before'] === true)
+    && g.itemMesh.mats[0] === g.handMids[0] && g.itemMesh.mats[1] === g.handMids[1], JSON.stringify(b.restored));
+  const h = ready();
+  const n = h.run('apply-same');
+  check('32 same before any export: nothing loaded, nothing changed', n.changed === 0 && n.slots.every(x => /not loaded/.test(x.left)) && !h.calls.some(c => c[0] === 'create-mid'), JSON.stringify(n.slots));
+});
+// 33. dispose with full-size on undoes it; the another-world branch undoes it
+guard('33', () => {
+  const g = ready();
+  g.run('full-size');
+  const d = g.run('dispose');
+  check('33 dispose with full-size on: undone, all back', d.present === true && d['full-size-undone'] && d['full-size-undone']['all-back'] === true
+    && g.cvars['r.Streaming.UseAllMips'] === 0 && Object.values(g.T).every(t => fields(t) === 'false,false,false') && g.ctx.puckTextures === undefined, JSON.stringify(d).slice(0, 400));
+  const h = ready();
+  h.run('full-size');
+  h.ctx.GWorld = { world: 2 };
+  const r = h.run('state');
+  check('33 another world with full-size on: undone, all back, the old record dropped', r['earlier-record'] && r['earlier-record']['full-size-undone'] && r['earlier-record']['full-size-undone']['all-back'] === true
+    && h.cvars['r.Streaming.UseAllMips'] === 0 && Object.values(h.T).every(t => fields(t) === 'false,false,false') && r.summary['full-size-on'] === false, JSON.stringify(r).slice(0, 400));
+  const k = ready();
+  const d2 = k.run('dispose');
+  check('33 dispose without full-size: no undo field', d2['full-size-undone'] === undefined, JSON.stringify(d2).slice(0, 200));
+  const m = makeGame();
+  const nf = m.run('full-size');
+  check('33 full-size before the read: refused, nothing called', nf.missing && nf.missing.some(x => /read comes first/.test(x)) && nf['full-size'].on === false
+    && !m.seq.some(x => x[0] !== 'cvar-read'), JSON.stringify(nf));
+});
+// 34. the whole third-try sequence (PLAN2's probe words, in order): every reply bounded, no error field, no absolute path
+guard('34', () => {
+  const g = makeGame({ enums: true });
+  for (const w of ['routines', 'take-out']) g.run(w);
+  g.advance(3000);
+  for (const w of ['read', 'page-2', 'full-size']) g.run(w);
+  g.advance(8000);
+  for (const w of ['export-early']) g.run(w);
+  g.advance(6000);
+  for (const w of ['export', 'full-size-off', 'apply-same', 'apply-swap', 'state', 'restore', 'state', 'put-away']) g.run(w);
+  g.advance(2000);
+  g.run('watch'); g.advance(61000);
+  for (const w of ['watched', 'page-2', 'state', 'dispose']) g.run(w);
+  const parsed = g.replies.map(s => JSON.parse(s));
+  check('34 PLAN2 words: no reply with an error field', parsed.every(p => p.error === undefined), JSON.stringify(parsed.filter(p => p.error).map(p => [p.word, p.error])));
+  check('34 PLAN2 words: every reply ASCII, at most 8191 bytes, no absolute path', g.replies.every(s => /^[\x00-\x7f]*$/.test(s) && s.length <= 8191 && !s.includes('Fake')), g.replies.map(s => s.length).join());
+  check('34 PLAN2 words: everything back at the end', g.cvars['r.Streaming.UseAllMips'] === 0 && Object.values(g.T).every(t => fields(t) === 'false,false,false')
+    && g.itemMesh.mats[0] === g.handMids[0] && g.itemMesh.mats[1] === g.handMids[1] && g.timers.length === 0);
+});
+// 35. (checker, 2026-12-10) a float variable is put back to what it read, not to its 4-place rounding: a mip bias of
+// one third is asked 0 and must read one third again afterwards; the full-size and full-size-off replies stay under
+// 7000 characters
+guard('35', () => {
+  const g = ready({ mipBias: 1 / 3 });
+  const f = g.run('full-size');
+  check('35 full-size reply under 7000 characters', lastReply(g).length < 7000, lastReply(g).length);
+  check('35 a third: asked 0 and took', f['full-size'].asked.some(a => a.variable === 'streaming-mip-bias' && a.set === true) && g.cvars['r.Streaming.MipBias'] === 0, JSON.stringify(f['full-size'].asked));
+  const o = g.run('full-size-off')['full-size'];
+  check('35 full-size-off reply under 7000 characters', lastReply(g).length < 7000, lastReply(g).length);
+  check('35 a third put back exactly, all back', g.cvars['r.Streaming.MipBias'] === 1 / 3 && o.undone['all-back'] === true, JSON.stringify([g.cvars['r.Streaming.MipBias'], o.undone.variables]));
+});
 
 console.log(passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
