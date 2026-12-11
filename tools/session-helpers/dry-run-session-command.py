@@ -57,7 +57,8 @@ for spec in modes:
         os.makedirs(os.path.dirname(os.path.join(work, name)), exist_ok=True)
         shutil.copyfile(os.path.join(live, name), os.path.join(work, name))
     for name in os.listdir(os.path.join(live, 'tools')):
-        if name.startswith('read-three-body-') or name == 'launcher-build.ps1':
+        # check-puck-textures.py: the stage 7 reader loads it by path to read the exported files' enlargement.
+        if name.startswith('read-three-body-') or name in ('launcher-build.ps1', 'check-puck-textures.py'):
             shutil.copyfile(os.path.join(live, 'tools', name), os.path.join(work, 'tools', name))
     for name in os.listdir(os.path.join(live, 'mod', 'probe')):
         if name.startswith('three-body-'):
