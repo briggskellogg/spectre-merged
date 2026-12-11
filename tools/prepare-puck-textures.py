@@ -11,20 +11,28 @@ see-through pixels. So:
           a grey picture). Only pictures whose see-through layer varies are split; the masks are
           plain pictures already. Refuses pictures that are enlargements of a smaller copy unless
           --even-if-soft is given. Also writes "READ ME.txt" beside the folders.
-  tint    an automatic first pass until the owner paints: for alpha, beta, omega, each colour
-          picture of original/ recoloured by numbers  ->  runtime/puck-textures/auto/<body>/<name>.png
-          (RGB, no see-through layer). Only the shell's paint changes: the pixels of the picture's
-          dominant hue band (see tint_plan below for how it is found and with what numbers); every
-          other pixel is left byte for byte as it is. Each changed pixel keeps its shading (its
-          brightness relative to the band's brightest) and takes the body's colour at full
-          saturation. Existing auto/ files are kept unless --again is given. Never writes into
-          alpha/, beta/ or omega/ (the owner's folders).
+  tint    an automatic first pass until the owner paints, of the TOP HALF only (TOP_HALF below:
+          the half with the chevron, T_DualityPuck_BCL): for alpha, beta, omega that colour picture
+          of original/ recoloured by numbers  ->  runtime/puck-textures/auto/<body>/<name>.png
+          (RGB, no see-through layer). Every other colour picture (the other half,
+          T_DualityPuck_BCL_02) is left out: it keeps the game's colour (the owner's words,
+          2026-12-10: "only the top half of the puck should be the new color. and the light in the
+          middle. the bottom or right half should be the original color."). Only the shell's paint
+          changes: the pixels of the picture's dominant hue band (see tint_plan below for how it is
+          found and with what numbers); every other pixel is left byte for byte as it is. Each
+          changed pixel keeps its shading (its brightness relative to the band's brightest) and
+          takes the body's colour at full saturation. Existing auto/ files are kept unless --again
+          is given. Never writes into alpha/, beta/ or omega/ (the owner's folders).
   merge   for alpha, beta, omega: <body>/<name>.png (the painted colour; its own see-through layer,
           if it has one, is ignored) plus the line layer (<body>/<name>-lines.png if there is one,
           else the original's)  ->  runtime/puck-textures/ready/<body>/<name>.png, the file the
-          game loads. Where the owner's folder has no painted copy, auto/<body>/<name>.png is taken
-          if tint made one (said in its line: "automatic first pass"); the owner's file always
-          wins. A picture with neither is left out (the game's own stays).
+          game loads. For the top half only: where the owner's folder has no painted copy,
+          auto/<body>/<name>.png is taken if tint made one (said in its line: "automatic first
+          pass"); the owner's file always wins. Every other picture is made ONLY from the owner's
+          painted copy, never from auto/ (an automatic file of it left by an earlier tint is not
+          used). A picture with neither is left out (the game's own stays); a ready file of it
+          left by an earlier merge is removed (said in its line). merge removes nothing but its
+          own .png files in ready/<body>/ and writes only there.
 
 Everything is read and written under runtime/puck-textures/ only (git-ignored); nothing of the
 pictures goes anywhere else, and the replies here are numbers and names. An existing file is not
@@ -53,20 +61,33 @@ _spec.loader.exec_module(chk)
 
 BODIES = ('alpha', 'beta', 'omega')
 LINES = '-lines'
+# The colour pictures of the puck's top half (the half with the chevron; INFERRED from the order of the hues in
+# threebody8's picture 001, see FIRST-PRINCIPLES.md, December 11): the only ones tint makes and the only ones merge takes
+# from auto/. Every other colour picture (T_DualityPuck_BCL_02) keeps the game's colour unless the owner paints it.
+TOP_HALF = ('T_DualityPuck_BCL.png',)
 README = """The puck's pictures (written by the game itself; they stay in this folder)
+
+The puck has two halves, and each half has its own picture:
+  T_DualityPuck_BCL     the top half, the one with the arrow mark. It takes the colour of the
+                        body the puck will move to. The light in the middle of the puck is
+                        meant to take that colour too: the computer sets it, there is no
+                        picture to paint for it (still being tested).
+  T_DualityPuck_BCL_02  the other half. It keeps the game's own colour, unless you paint it.
 
 original\\   the game's own textures, exactly as the game wrote them. Do not change these.
 to-paint\\   plain copies to start from:
               <name>.png        the colour (this is what you recolour)
               <name>-lines.png  the line work as a grey picture (white = line). Leave it alone
                                 unless you want to change the lines themselves.
-alpha\\      your painted copies for Alpha (yellow), with the SAME file names as in to-paint
+alpha\\      your painted copies for Alpha (yellow), with the SAME file names as in to-paint.
+             Paint T_DualityPuck_BCL for the top half. Put a painted T_DualityPuck_BCL_02 here
+             only if you want the other half to change colour too.
 beta\\       the same for Beta (blue)
 omega\\      the same for Omega (red)
-auto\\       an automatic first pass (made by the tint word), used for a body only where your
-             folder has no painted copy of that picture. Your copy always wins.
+auto\\       a first try at the top half only, made by the computer, used for a body only where
+             your folder has no painted top half. Your copy always wins.
 ready\\      made by tools\\prepare-puck-textures.py from your copies; the game loads these.
-             Do not edit them: they are rebuilt.
+             Do not edit them: they are rebuilt each time.
 
 Keep the size (the same width and height as the copy you started from) and save as an ordinary
 8-bit PNG (not indexed, not interlaced). Transparency in your file is ignored: the line layer
@@ -352,6 +373,9 @@ def tint(root, bodies, again=False):
             print(line)
     made = 0
     for name, info in found.items():
+        if name not in TOP_HALF:
+            print('%s: not the top half: no automatic pass (it keeps the game\'s colour unless the owner paints it)' % name)
+            continue
         rgb = colour_of(info)
         w, h = info['width'], info['height']
         n = w * h
@@ -408,13 +432,18 @@ def merge(root, bodies):
     for body in bodies:
         src = os.path.join(base, body)
         dst = os.path.join(base, 'ready', body)
+        # ready/ holds only this tool's output: its .png files there are removed and rebuilt; nothing else is removed.
+        removed = set()
         if os.path.isdir(dst):
             for old in os.listdir(dst):
                 if old.lower().endswith('.png'):
                     os.remove(os.path.join(dst, old))
+                    removed.add(old)
         auto = os.path.join(base, AUTO, body)
         if not os.path.isdir(src) and not os.path.isdir(auto):
             print('%s: no such folder' % body)
+            for old in sorted(removed):
+                print('   ready/%s/%s: removed (made by an earlier merge; nothing to make it from now)' % (body, old))
             continue
         print('%s:' % body)
         for name, orig in found.items():
@@ -422,11 +451,18 @@ def merge(root, bodies):
             painted_path = os.path.join(src, name)
             automatic = False
             if not os.path.exists(painted_path):
-                # The owner's copy always wins; only where there is none, the automatic first pass of tint.
-                if os.path.exists(os.path.join(auto, name)):
+                # The owner's copy always wins; only where there is none, and only for the top half, the automatic first
+                # pass of tint. The other half is made only from the owner's copy.
+                if name in TOP_HALF and os.path.exists(os.path.join(auto, name)):
                     painted_path, automatic = os.path.join(auto, name), True
                 else:
-                    print('   %s: no painted copy and no automatic first pass; the game\'s own stays for this body' % name)
+                    if name in TOP_HALF:
+                        print('   %s: no painted copy and no automatic first pass; the game\'s own stays for this body' % name)
+                    else:
+                        print('   %s: not the top half and no painted copy of the owner\'s: the game\'s own stays for this body'
+                              ' (an automatic file is never used for it)' % name)
+                    if name in removed:
+                        print('   ready/%s/%s: removed (made by an earlier merge)' % (body, name))
                     continue
             shown = ((AUTO + '/') if automatic else '') + body
             painted, why = load(painted_path)
@@ -470,6 +506,13 @@ def merge(root, bodies):
                 what = 'the same as the game\'s: not painted yet'
             print('   ready/%s/%s  %d x %d  %s bytes  colour from %s%s/%s (%s), lines from %s'
                   % (body, name, w, h, format(size, ','), (AUTO + '/') if automatic else '', body, name, what, source))
+    # The note beside the folders is kept up to date here too: split, its only other writer, is not run again once the
+    # owner has the copies to paint. As there, it is written only when to-paint holds a picture.
+    paint = os.path.join(base, 'to-paint')
+    if os.path.isdir(paint) and any(n.lower().endswith('.png') for n in os.listdir(paint)):
+        with open(os.path.join(base, 'READ ME.txt'), 'w', encoding='ascii', newline='\r\n') as f:
+            f.write(README)
+        print('   READ ME.txt written again beside the folders')
     print('RESULT: %d file(s) written into runtime/puck-textures/ready%s' % (made, '' if not bad else '; %d line(s) marked !!' % bad))
     return 0 if not bad else 1
 
@@ -481,6 +524,8 @@ def tint_checks(root, check):
     import io
     base = base_of(root)
     os.makedirs(os.path.join(base, 'original'))
+    # The real names: tint and merge tell the top half from the other half by the picture's name.
+    SHELL, OTHER = 'T_DualityPuck_BCL.png', 'T_DualityPuck_BCL_02.png'
     w, h = 32, 32
     px = bytearray(w * h * 4)
     rows = {}
@@ -514,8 +559,10 @@ def tint_checks(root, check):
                 put(x, y, hsv(140, 0.4, 0.8), 'far')          # beyond the margin: left
             else:
                 put(x, y, hsv(210, 0.5, 0.7), 'sky')
-    write_png(os.path.join(base, 'original', 'T_Shell.png'), w, h, 6, px)
-    orig_rgb = colour_of(chk.read_png(open(os.path.join(base, 'original', 'T_Shell.png'), 'rb').read()))
+    write_png(os.path.join(base, 'original', SHELL), w, h, 6, px)
+    # The other half: a colour picture of its own (the same pixels, so that only its name can keep it out of tint).
+    write_png(os.path.join(base, 'original', OTHER), w, h, 6, px)
+    orig_rgb = colour_of(chk.read_png(open(os.path.join(base, 'original', SHELL), 'rb').read()))
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         code = tint(root, list(BODIES))
@@ -525,8 +572,8 @@ def tint_checks(root, check):
           'band of the shell\'s paint hue 120 to 124 degrees' in text)
     pics = {}
     for body in BODIES:
-        info, why = load(os.path.join(base, AUTO, body, 'T_Shell.png'))
-        check('auto/%s/T_Shell.png is an RGB picture of the same size' % body,
+        info, why = load(os.path.join(base, AUTO, body, SHELL))
+        check('auto/%s/%s is an RGB picture of the same size' % (body, SHELL),
               info is not None and info['ctype'] == 2 and (info['width'], info['height']) == (w, h))
         pics[body] = colour_of(info) if info else bytearray(3 * w * h)
     at = lambda rgb, x, y: tuple(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3])
@@ -580,14 +627,14 @@ def tint_checks(root, check):
     # not overwritten without --again
     marker = bytearray(pics['alpha'])
     marker[0:3] = b'\x01\x02\x03'
-    write_png(os.path.join(base, AUTO, 'alpha', 'T_Shell.png'), w, h, 2, marker)
+    write_png(os.path.join(base, AUTO, 'alpha', SHELL), w, h, 2, marker)
     with contextlib.redirect_stdout(io.StringIO()):
         tint(root, ['alpha'])
-    kept, _ = load(os.path.join(base, AUTO, 'alpha', 'T_Shell.png'))
+    kept, _ = load(os.path.join(base, AUTO, 'alpha', SHELL))
     check('tint does not overwrite an automatic file that is there', kept['pixels'] == marker)
     with contextlib.redirect_stdout(io.StringIO()):
         tint(root, ['alpha'], again=True)
-    anew, _ = load(os.path.join(base, AUTO, 'alpha', 'T_Shell.png'))
+    anew, _ = load(os.path.join(base, AUTO, 'alpha', SHELL))
     check('tint --again does', anew['pixels'] == pics['alpha'])
     # the owner's copy wins; nothing of the owner's is written
     os.makedirs(os.path.join(base, 'alpha'))
@@ -595,7 +642,7 @@ def tint_checks(root, check):
     painted = bytearray(orig_rgb)
     for i in range(0, len(painted), 3):
         painted[i + 2] = 7
-    write_png(os.path.join(base, 'alpha', 'T_Shell.png'), w, h, 2, painted)
+    write_png(os.path.join(base, 'alpha', SHELL), w, h, 2, painted)
 
     def owner_files():
         found = {}
@@ -613,7 +660,7 @@ def tint_checks(root, check):
     text = out.getvalue()
     check('merge with automatic files is clean', code == 0)
     check('the owner\'s files are untouched by tint and merge', owner_files() == before)
-    ready = {b: load(os.path.join(base, 'ready', b, 'T_Shell.png'))[0] for b in BODIES}
+    ready = {b: load(os.path.join(base, 'ready', b, SHELL))[0] for b in BODIES}
     check('alpha: the owner\'s painted copy wins over the automatic one', ready['alpha'] is not None and colour_of(ready['alpha']) == painted)
     check('beta (an empty folder of the owner) and omega (no folder): the automatic first pass is taken',
           all(ready[b] is not None and colour_of(ready[b]) == pics[b] for b in ('beta', 'omega')))
@@ -623,7 +670,60 @@ def tint_checks(root, check):
           any('ready/beta/' in l and 'automatic first pass' in l for l in lines_)
           and any('ready/omega/' in l and 'automatic first pass' in l for l in lines_)
           and any('ready/alpha/' in l and '(painted)' in l and 'automatic' not in l for l in lines_))
-    check('tint wrote nothing into the owner\'s folders', sorted(owner_files()) == ['alpha/T_Shell.png'])
+    check('tint wrote nothing into the owner\'s folders', sorted(owner_files()) == ['alpha/' + SHELL])
+    # The other half (the owner's words, 2026-12-10: "only the top half of the puck should be the new color ... the
+    # bottom or right half should be the original color"): no automatic pass of it; a ready picture of it only from the
+    # owner's own copy; one left by an earlier merge removed; nothing outside ready/ written or removed by merge.
+    check('tint makes no automatic picture of the other half (%s)' % OTHER,
+          not any(os.path.exists(os.path.join(base, AUTO, b, OTHER)) for b in BODIES))
+    check('tint says that it leaves the other half', ('%s: not the top half: no automatic pass' % OTHER) in text)
+    check('merge made no ready picture of the other half where the owner has no copy of it',
+          not any(os.path.exists(os.path.join(base, 'ready', b, OTHER)) for b in BODIES))
+    # An automatic file of the other half, as an earlier tint left one (beta, omega); an owner's copy of it (alpha); a
+    # ready picture of it left by an earlier merge (omega); a file in ready/ that is not a picture (beta).
+    for b in ('beta', 'omega'):
+        write_png(os.path.join(base, AUTO, b, OTHER), w, h, 2, pics[b])
+    other_painted = bytearray(orig_rgb)
+    for i in range(1, len(other_painted), 3):
+        other_painted[i] = 9
+    write_png(os.path.join(base, 'alpha', OTHER), w, h, 2, other_painted)
+    write_png(os.path.join(base, 'ready', 'omega', OTHER), w, h, 6, px)
+    with open(os.path.join(base, 'ready', 'beta', 'note.txt'), 'w', encoding='ascii') as f:
+        f.write('not a picture\n')
+
+    def outside_ready():
+        found = {}
+        for folder, _, files in os.walk(base):
+            for name in files:
+                rel = os.path.relpath(os.path.join(folder, name), base).replace(os.sep, '/')
+                if not rel.startswith('ready/'):
+                    found[rel] = open(os.path.join(folder, name), 'rb').read()
+        return found
+    kept_outside = outside_ready()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = merge(root, list(BODIES))
+    text = out.getvalue()
+    check('merge with an owner\'s copy of the other half is clean (%s)' % text.strip()[-200:], code == 0)
+    other_ready = dict((b, load(os.path.join(base, 'ready', b, OTHER))[0] if os.path.exists(os.path.join(base, 'ready', b, OTHER)) else None)
+                       for b in BODIES)
+    check('alpha: the owner\'s copy of the other half is merged (its colour, the game\'s line layer)',
+          other_ready['alpha'] is not None and colour_of(other_ready['alpha']) == other_painted
+          and see_through_of(other_ready['alpha']) == bytes(px[3::4]))
+    check('beta: an automatic file of the other half is never used (no ready picture of it)', other_ready['beta'] is None)
+    check('omega: a ready picture of the other half left by an earlier merge is removed', other_ready['omega'] is None)
+    check('merge says that it removed it', any(('ready/omega/' + OTHER) in l and 'removed' in l for l in text.splitlines()))
+    check('the top half is still made for every body', all(os.path.exists(os.path.join(base, 'ready', b, SHELL)) for b in BODIES))
+    check('merge wrote and removed nothing outside ready/ (the originals, the owner\'s folders, auto/)', outside_ready() == kept_outside)
+    check('merge removes nothing in ready/ but pictures (a note there stays)', os.path.exists(os.path.join(base, 'ready', 'beta', 'note.txt')))
+    os.remove(os.path.join(base, 'alpha', OTHER))
+    with contextlib.redirect_stdout(io.StringIO()):
+        merge(root, list(BODIES))
+    check('alpha: the owner\'s copy of the other half taken away: its ready picture goes at the next merge',
+          not os.path.exists(os.path.join(base, 'ready', 'alpha', OTHER)))
+    check('the read-me says in plain words: the top half and the light take the body\'s colour; the other half keeps the '
+          'game\'s colour unless the owner paints it',
+          'the top half' in README and 'The light in the middle' in README and 'keeps the game\'s own colour, unless you paint it' in README)
     # a band that crosses 0 degrees (a red shell): both sides of 0 are found and changed
     wrap_root = os.path.join(root, 'wrap')
     wbase = base_of(wrap_root)
@@ -633,10 +733,10 @@ def tint_checks(root, check):
         hue = (356 + (i % 9)) % 360                          # 356 .. 4 degrees
         r, g, b = hsv(hue, 0.5, 0.4 + 0.002 * i)
         red[4 * i:4 * i + 4] = bytes((int(round(r)), int(round(g)), int(round(b)), i & 255))
-    write_png(os.path.join(wbase, 'original', 'T_Red.png'), 16, 16, 6, red)
+    write_png(os.path.join(wbase, 'original', SHELL), 16, 16, 6, red)
     with contextlib.redirect_stdout(io.StringIO()):
         tint(wrap_root, ['beta'])
-    got = colour_of(load(os.path.join(wbase, AUTO, 'beta', 'T_Red.png'))[0])
+    got = colour_of(load(os.path.join(wbase, AUTO, 'beta', SHELL))[0])
     check('a band that crosses 0 degrees: the pixels on both sides of it are changed',
           all(got[3 * i:3 * i + 3] != bytes(red[4 * i:4 * i + 3]) for i in range(256)))
 
@@ -693,7 +793,12 @@ def self_test():
         for i in range(0, len(painted), 3):
             painted[i] = 200
         write_png(os.path.join(base, 'alpha', 'T_Colour.png'), w, h, 2, painted)
+        note = os.path.join(base, 'READ ME.txt')
+        with open(note, 'w', encoding='ascii') as f:
+            f.write('an older note')
         check('merge is clean', merge(root, ['alpha', 'beta']) == 0)
+        with open(note, 'rb') as f:
+            check('merge writes the read-me again, with the tool\'s own words', f.read().decode('ascii').replace('\r\n', '\n') == README)
         ready, _ = load(os.path.join(base, 'ready', 'alpha', 'T_Colour.png'))
         check('the ready file is RGBA with the painted colour and the game\'s line layer',
               ready['ctype'] == 6 and colour_of(ready) == painted and see_through_of(ready) == see_through_of(orig))

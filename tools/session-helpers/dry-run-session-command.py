@@ -71,17 +71,40 @@ for spec in modes:
     if os.path.exists(os.path.join(live, paint)):
         os.makedirs(os.path.dirname(os.path.join(work, paint)), exist_ok=True)
         shutil.copyfile(os.path.join(live, paint), os.path.join(work, paint))
-    # The ready pictures a command asks for: placeholders under the same names (a line of text, not a picture). The
-    # puck's pictures themselves are never copied out of runtime/puck-textures.
+    # The ready pictures a command asks for: placeholders under the same names (a line of text, not a picture), and
+    # only those the command names (stage 9 names the top half's three and refuses a ready picture of the other half
+    # without the owner's copy); a placeholder of the scratch tree that the command does not name is taken out of the
+    # scratch copy. The puck's pictures themselves are never copied out of runtime/puck-textures.
     with open(os.path.join(live, command_rel), 'r', encoding='ascii', newline='') as handle:
-        asks_ready = ('runtime' + BS + 'puck-textures' + BS + 'ready') in handle.read()
+        command_text = handle.read()
+    asks_ready = ('runtime' + BS + 'puck-textures' + BS + 'ready') in command_text
     if asks_ready:
         for body_name in ('alpha', 'beta', 'omega'):
             for texture in ('T_DualityPuck_BCL', 'T_DualityPuck_BCL_02'):
                 target = os.path.join(work, 'runtime', 'puck-textures', 'ready', body_name, texture + '.png')
+                named = BS.join(['runtime', 'puck-textures', 'ready', body_name, texture + '.png']) + ' ' in command_text
+                if not named:
+                    if os.path.exists(target):
+                        os.remove(target)
+                    continue
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 with open(target, 'w', encoding='ascii', newline='') as handle:
                     handle.write('placeholder for a dry run: not a picture\n')
+    # Modes that change the scratch tree's placeholders before the command runs (after a '+'): stray02 puts a ready
+    # placeholder of the other half for alpha without the owner's copy (stage 9 must refuse); owner02 puts both that and
+    # the owner's copy beside it (stage 9 must go on); noready takes the top half's ready placeholder of beta away (the
+    # command's list of required files must stop it).
+    def placeholder(*parts):
+        target = os.path.join(work, 'runtime', 'puck-textures', *parts)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, 'w', encoding='ascii', newline='') as handle:
+            handle.write('placeholder for a dry run: not a picture\n')
+    if pre in ('stray02', 'owner02'):
+        placeholder('ready', 'alpha', 'T_DualityPuck_BCL_02.png')
+    if pre == 'owner02':
+        placeholder('alpha', 'T_DualityPuck_BCL_02.png')
+    if pre == 'noready':
+        os.remove(os.path.join(work, 'runtime', 'puck-textures', 'ready', 'beta', 'T_DualityPuck_BCL.png'))
     for name in os.listdir(os.path.join(work, 'logs')):
         if tag in name:
             os.remove(os.path.join(work, 'logs', name))
@@ -126,7 +149,8 @@ for spec in modes:
     series = os.path.join(work, 'logs', 'series-%s.txt' % tag)
     if os.path.exists(series):
         for row in text_of(series).splitlines():
-            if any(word in row for word in ('session patch', 'byte for byte', '!!!!!', 'did not start', 'finished ' + tag, 'stops', 'could not', 'reader exit')):
+            if any(word in row for word in ('session patch', 'byte for byte', '!!!!!', 'did not start', 'finished ' + tag, 'stops', 'could not', 'reader exit',
+                                            'is missing', 'other half')):
                 print('   ' + row.strip()[:235])
     print('   step copy left in mod/candidate after the command: %s' % os.path.exists(os.path.join(work, 'mod', 'candidate', 'three-body-puck-key.js')) or os.path.exists(os.path.join(work, 'mod', 'candidate', 'three-body-colours.js')))
     transcript = os.path.join(work, 'logs', 'hands-off-%s.txt' % tag)
