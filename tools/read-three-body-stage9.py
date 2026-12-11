@@ -1,13 +1,13 @@
 """Read the result files of the three-body stage 9 session (tag threebody9: the top half of the puck and its light in the
-colour of the body it will move; version 3 of the step). File-only.
+colour of the body it will move; version 4 of the step). File-only.
 
 usage: read-three-body-stage9.py <tag> [--logs DIR]
 
 Stage 9 is stage 8's route (the staged test build v81, the launcher's in-game setup with the travel word, two range
 entries; the live launcher installs mod/three-body-puck-key.js and mod/three-body-colours.js itself) with stage 3's
 session-runner.patch (the runner only). The session sends the candidate step mod/candidate/three-body-puck-paint.js
-(version 3) by the runner's 'script:' stage (words on, state, light-none, light-emissive, light-point, light-both, off);
-the probes take the puck out, press the puck key by its action name (mod/probe/three-body-key-walk.js 'arm'), read the
+(version 4) by the runner's 'script:' stage (words on, state, off and light-<mode> for the nine light modes, which say
+which light lever is written on which half); the probes take the puck out, press the puck key by its action name (mod/probe/three-body-key-walk.js 'arm'), read the
 puck's materials and take pictures of the screen (single pictures and series of four).
 Terms: tools/pending/three-body/stage9/terms.md.
 
@@ -22,7 +22,8 @@ only for Y with no line marked !!.
 The screen pictures (logs/shot-<tag>-*.png) are read as numbers only: two boxes on the puck and the share of strongly
 coloured pixels in five hue bands in the region where the puck is held. Nothing of a picture is printed, copied or
 kept. Whether a player sees the cue, and which light lights the middle of the puck, is judged by a person looking at
-the pictures; the numbers say only what the terms say they say.
+the pictures; the numbers say only what the terms say they say. The single pictures with the step on (all on the
+default light, emissive-top) are judged as numbers (C); the series pictures of the nine light modes are listed only.
 """
 import glob
 import importlib.util
@@ -39,12 +40,21 @@ COLOUR_OF = {'alpha': 'yellow', 'beta': 'blue', 'omega': 'red'}
 BCL, BCL2 = 'T_DualityPuck_BCL', 'T_DualityPuck_BCL_02'
 BODY_MAT, BODY2_MAT = 'MI_DualityPuck_Body', 'MI_DualityPuck_Body_2'
 COLOUR = 'Base Color + Linework'
-# The light levers of the step (READ mod/candidate/three-body-puck-paint.js 125-128): the hue per body, number for
-# number, the strength per lever, and the levers of each mode.
+# The light levers of the step (READ mod/candidate/three-body-puck-paint.js 141-148, version 4): the hue per body,
+# number for number, the strength per lever, and per mode the levers written on the top half (the slot whose colour
+# texture is T_DualityPuck_BCL) and those written on the other half (T_DualityPuck_BCL_02). The reader's own copy: the
+# step's state reports light.mode, light.top and light.other, and they are compared with this table.
+VERSION = 4
 HUE = {'alpha': (1, 0.9911, 0.0018), 'beta': (0, 0.557, 1), 'omega': (1, 0.0018, 0)}
 STRENGTH = {'emissive': 10, 'point': 30}
-MODES = {'none': [], 'emissive': ['emissive'], 'point': ['point'], 'both': ['emissive', 'point']}
-LIGHTS = ['none', 'emissive', 'point', 'both']
+MODES = {'none': ([], []), 'emissive': (['emissive'], ['emissive']), 'point': (['point'], ['point']),
+         'both': (['emissive', 'point'], ['emissive', 'point']),
+         'emissive-top': (['emissive'], []), 'emissive-other': ([], ['emissive']), 'point-top': (['point'], []), 'point-other': ([], ['point']),
+         'emissive-top-point-other': (['emissive'], ['point'])}
+DEFAULT = 'emissive-top'
+# The light block of the stage list, in this order (terms.md, "The stage list", 3).
+LIGHTS = ['none', 'emissive-top', 'emissive-other', 'point-top', 'point-other', 'emissive-top-point-other', 'emissive', 'point', 'both']
+assert sorted(LIGHTS) == sorted(MODES) and DEFAULT in MODES
 
 P = 'script:mod/probe/three-body-puck-textures.js:'
 S = 'script:mod/probe/screen-shot.js:'
@@ -70,7 +80,7 @@ def _plan():
          (P + 'put-away:2', 'put-away-1'), (KW + 'arm', 'arm-1'), (P + 'take-out:4', 'take-out-2'),
          (P + 'read', 'read-game-2'), (P + 'page-2', 'read-game-2-page-2'),
          (KW + 'state', 'kw-c1-game-2'), (S + 'shot-c1-game-2:1', 'shot-c1-game-2'),
-         # 2. on (the light: its default, emissive), for each of the two next bodies
+         # 2. on (the light: its default, emissive-top), for each of the two next bodies
          (PAINT + 'on:2', 'on'), (PAINT + 'state', 'paint-c1-paint-2'), (KW + 'state', 'kw-c1-paint-2'), (S + 'shot-c1-paint-2:1', 'shot-c1-paint-2'),
          (P + 'put-away:2', 'put-away-2'), ('idle', None), (KW + 'arm', 'arm-2'), (P + 'take-out:4', 'take-out-3'),
          (PAINT + 'state', 'paint-c1-paint-1'), (KW + 'state', 'kw-c1-paint-1'), (S + 'shot-c1-paint-1:1', 'shot-c1-paint-1')]
@@ -78,7 +88,7 @@ def _plan():
     for m in LIGHTS:
         p += [(PAINT + 'light-' + m, 'light-' + m), (PAINT + 'state', 'paint-light-' + m), (KW + 'state', 'kw-light-' + m),
               (S + 'series-%d-%d-light-%s:1' % (SERIES, SERIES_GAP, m), 'series-light-' + m)]
-    p += [(PAINT + 'light-emissive', 'light-back'),
+    p += [(PAINT + 'light-' + DEFAULT, 'light-back'),
           # 4. the probe's read with the step on
           (P + 'read', 'read-on'), (P + 'page-2', 'read-on-page-2'),
           # 5. the throw, with the step on
@@ -126,15 +136,17 @@ for _s, _role in PLAN:
         _w = _s.split(':')[2]
         SHOTS += ['%s %d' % (_w.split('-', 3)[3], k) for k in range(int(_w.split('-')[1]))]
 # The states with the step on and the puck in hand, and the light mode each must carry.
-PAINTED = [('c1-paint-2', 'emissive'), ('c1-paint-1', 'emissive')] + [('light-' + m, m) for m in LIGHTS] + \
-          [('c2-paint-1', 'emissive'), ('c2-paint-2', 'emissive')]
-# Each picture with the step on, and the picture of the game's look with the same body in control and the same next
-# body (so the same throw arc, which mod/three-body-colours.js colours by the next body, is in both). For the second
-# body the partners are the control's (the second entry, nothing of the step there).
+PAINTED = [('c1-paint-2', DEFAULT), ('c1-paint-1', DEFAULT)] + [('light-' + m, m) for m in LIGHTS] + \
+          [('c2-paint-1', DEFAULT), ('c2-paint-2', DEFAULT)]
+# The states on the default light: there the step has not touched the other half at all (letter B).
+ON_DEFAULT = ['c1-paint-2', 'c1-paint-1', 'c2-paint-1', 'c2-paint-2']
+# Each single picture with the step on (all on the default light), and the picture of the game's look with the same
+# body in control and the same next body (so the same throw arc, which mod/three-body-colours.js colours by the next
+# body, is in both). For the second body the partners are the control's (the second entry, nothing of the step there).
+# The series pictures of the light modes have no partner: their numbers are listed, never judged (a light on the other
+# half is what some of the modes are for); a person looks at them.
 PARTNER = {'c1-paint-1': 'c1-game-1', 'c1-paint-2': 'c1-game-2', 'c2-paint-1': 'e2-c2-game-1', 'c2-paint-2': 'e2-c2-game-2'}
-for _m in LIGHTS:
-    for _k in range(SERIES):
-        PARTNER['light-%s %d' % (_m, _k)] = 'c1-game-1'
+SERIES_LABELS = ['light-%s %d' % (_m, _k) for _m in LIGHTS for _k in range(SERIES)]
 # The pictures after off, beside the control's: both boxes must stay within OTHER_TOL (letter O). Added by the checker:
 # threebody8's see-through puck after off (007, 008) differs in the top box by 53.3 to 85.2 from the game's look (001,
 # 002, 009), which differ among themselves by 26.1 at most (MEASURED with numbers() on those pictures).
@@ -150,7 +162,7 @@ ARM_READ = [('arm-1', 'kw-c1-game-2'), ('arm-2', 'kw-c1-paint-1'), ('arm-3', 'kw
 SIZE = (1280, 720)
 TOP_BOX = (215, 265, 500, 540)
 OTHER_BOX = (380, 420, 590, 630)
-# The top-half box of a picture with the step on must read the body's hue within HUE_TOL degrees with an HSV
+# The top-half box of a single picture with the step on must read the body's hue within HUE_TOL degrees with an HSV
 # saturation of TOP_SAT or more. The shell colours of the ready pictures (MEASURED 2026-12-10, FIRST-PRINCIPLES.md):
 # hue 51 (alpha), 209 (beta), 359 (omega). MEASURED on threebody8: the box read hue 359.0 (003, omega) and 213.4 (004,
 # beta), saturation 0.96 and 0.95; the grey block of 005 and 006 read saturation 0.108 and 0.153. HUE_TOL is chosen,
@@ -411,12 +423,16 @@ def install(files, text, owner):
     line('folder source', d.get('folder-source'), where('on', 'folder-source'), d.get('folder-source') == 'logs-folder', 'I', '"logs-folder"')
     line('an earlier install put back', d.get('disposed-earlier'), where('on', 'disposed-earlier'), d.get('disposed-earlier') is None, 'I', 'null (none)')
     line('colour textures found on the item', d.get('textures'), where('on', 'textures'), sorted(d.get('textures') or []) == [BCL, BCL2], 'I', [BCL, BCL2])
-    line('light at on (mode)', d.get('light'), where('on', 'light'), d.get('light') == 'emissive', 'I', '"emissive" (the default)')
+    rep = d.get('report') or {}
+    line("the step's version", rep.get('version'), where('on', 'report.version'), rep.get('version') == VERSION, 'I', VERSION)
+    rl = rep.get('light') or {}
+    line('light at on (mode; top, other; source)', [d.get('light'), rl.get('top'), rl.get('other'), rl.get('source')], where('on', 'light') + ' and report.light',
+         [d.get('light'), rl.get('top'), rl.get('other'), rl.get('source')] == [DEFAULT, '+'.join(MODES[DEFAULT][0]), '+'.join(MODES[DEFAULT][1]), 'default'], 'I',
+         '["%s", "%s", "%s", "default"] (the default: nothing on the other half)' % (DEFAULT, '+'.join(MODES[DEFAULT][0]), '+'.join(MODES[DEFAULT][1])))
     loaded = d.get('loaded') or {}
     want = dict((b, 2 if b in owner else 1) for b in NAMES)
     line('pictures loaded per body', loaded, where('on', 'loaded'), all(loaded.get(b) == want[b] for b in NAMES), 'I',
          '%s (the top half; the other half only where the owner painted a copy)' % want)
-    rep = d.get('report') or {}
     for b in NAMES:
         pics = dict((p.get('texture'), p) for p in ((rep.get('bodies') or {}).get(b) or {}).get('pictures') or [] if isinstance(p, dict))
         top, other = pics.get(BCL) or {}, pics.get(BCL2)
@@ -473,30 +489,43 @@ def hand(files, owner):
              '["%s", true, true, true, "%s", a route, false]' % (want, BODY_MAT))
         o = other[0] if other else {}
         paint_other = want in owner
-        # The other half carries the light's levers too: its instance (when there is one) must sit in the slot over the
-        # game's constant _Body_2.
-        has_obj = 'parent' in o
-        line('%s: other half (paint, light, in slot, parent, reads back)' % label,
-             [o.get('paint'), o.get('light'), o.get('in-slot'), o.get('parent'), o.get('reads-back')], where(role, 'slots'),
-             bool(o) and o.get('paint') is paint_other and (not has_obj or (o.get('in-slot') is True and o.get('parent') == BODY2_MAT))
-             and o.get('not-taken') is False, 'B',
-             'paint %s%s' % ('true (an owner\'s copy)' if paint_other else 'false (the game\'s texture)', ', in the slot over %s where an instance is listed' % BODY2_MAT))
-        # L: the levers of the mode, exactly, and each reads back the body's hue at its strength.
-        lm = (d.get('light') or {}).get('mode')
-        line('%s: the light mode' % label, lm, where(role, 'light.mode'), lm == mode, 'L', mode)
-        levers = MODES[mode]
+        if label in ON_DEFAULT and not paint_other:
+            # On the default light the step has not touched the other half: no paint, no light, no lever values, and no
+            # instance of the step's (no route, no parent, no entries of its own listed).
+            line('%s: other half untouched (paint, light, lever values, route, parent, own, not taken)' % label,
+                 [o.get('paint'), o.get('light'), [k for k in ('emissive', 'point', 'light-skipped') if k in o], o.get('route'), o.get('parent'), o.get('own'),
+                  o.get('not-taken')], where(role, 'slots'),
+                 bool(o) and o.get('paint') is False and o.get('light') == '' and not [k for k in ('emissive', 'point', 'light-skipped') if k in o]
+                 and o.get('route') is None and 'parent' not in o and 'own' not in o and o.get('not-taken') is False, 'B',
+                 '[false, "", [], null, absent, absent, false] (nothing of the step\'s on that half)')
+        else:
+            # A light state (or an owner's copy): the other half is never painted unless the owner's copy is there, and an
+            # instance listed for it sits in the slot over the game's constant _Body_2. Its levers are judged under L.
+            has_obj = 'parent' in o
+            line('%s: other half (paint, light, in slot, parent, reads back)' % label,
+                 [o.get('paint'), o.get('light'), o.get('in-slot'), o.get('parent'), o.get('reads-back')], where(role, 'slots'),
+                 bool(o) and o.get('paint') is paint_other and (not has_obj or (o.get('in-slot') is True and o.get('parent') == BODY2_MAT))
+                 and o.get('not-taken') is False, 'B',
+                 'paint %s%s' % ('true (an owner\'s copy)' if paint_other else 'false (the game\'s texture)', ', in the slot over %s where an instance is listed' % BODY2_MAT))
+        # L: the mode as the step reports it against the reader's own table; each half's row carries exactly the levers of
+        # the mode for that half, each read back at the body's hue times its strength.
+        sl = d.get('light') or {}
+        want_top, want_other = '+'.join(MODES[mode][0]), '+'.join(MODES[mode][1])
+        line('%s: the light mode (mode, top, other)' % label, [sl.get('mode'), sl.get('top'), sl.get('other')], where(role, 'light'),
+             [sl.get('mode'), sl.get('top'), sl.get('other')] == [mode, want_top, want_other], 'L', [mode, want_top, want_other])
         for s in rows:
+            levers = MODES[mode][0] if s.get('texture') == BCL else MODES[mode][1] if s.get('texture') == BCL2 else None
             got = s.get('light')
             vals = dict((k, s.get(k)) for k in ('emissive', 'point') if k in s)
-            ok = got == '+'.join(levers) and 'light-skipped' not in s and sorted(vals) == sorted(levers)
-            for k in levers:
+            ok = levers is not None and got == '+'.join(levers) and 'light-skipped' not in s and sorted(vals) == sorted(levers)
+            for k in levers or []:
                 v = vals.get(k)
                 ok = ok and isinstance(v, list) and len(v) == 2 and want is not None and same4(v[1], want_light(k, want, v[0]))
             if levers:
                 ok = ok and s.get('reads-back') is True
-            line('%s: %s levers (written; per lever [before, now])' % (label, s.get('texture')), [got, vals, s.get('light-skipped')], where(role, 'slots'),
-                 ok, 'L', '"%s", each now = the hue of %s times its strength (%s), read back' % ('+'.join(levers), want,
-                                                                                          ', '.join('%s %d' % (k, STRENGTH[k]) for k in levers) or 'none'))
+            line('%s: %s levers (written; per lever [before, now]; skipped)' % (label, s.get('texture')), [got, vals, s.get('light-skipped')], where(role, 'slots'),
+                 ok, 'L', '"%s" (the mode %s on this half), each now = the hue of %s times its strength (%s), read back' % (
+                     '+'.join(levers or []), mode, want, ', '.join('%s %d' % (k, STRENGTH[k]) for k in levers or []) or 'none'))
         per = d.get('bodies') or {}
         held = dict((b, [[p.get('texture'), p.get('loaded'), p.get('held'), p.get('lost')] for p in (per.get(b) or {}).get('pictures') or []]) for b in NAMES)
         line('%s: the top half\'s picture per body (texture, loaded, held, lost)' % label, held, where(role, 'bodies'),
@@ -517,9 +546,11 @@ def hand(files, owner):
     for m in LIGHTS + ['back']:
         role = 'light-' + m
         d = at(files, role)
-        mode = 'emissive' if m == 'back' else m
-        v = [d.get('present'), d.get('active'), d.get('light'), d.get('took')] if d else 'MISSING'
-        line('%s: present, active, light, took' % role, v, where(role), v == [True, True, mode, True], 'L', '[true, true, "%s", true]' % mode)
+        mode = DEFAULT if m == 'back' else m
+        rl = ((d or {}).get('report') or {}).get('light') or {}
+        v = [d.get('present'), d.get('active'), d.get('light'), d.get('took'), rl.get('mode'), rl.get('top'), rl.get('other')] if d else 'MISSING'
+        wanted = [True, True, mode, True, mode, '+'.join(MODES[mode][0]), '+'.join(MODES[mode][1])]
+        line('%s: present, active, light, took; the report\'s mode, top, other' % role, v, where(role), v == wanted, 'L', wanted)
     for role, kw in ARM_READ:
         a = at(files, role)
         run = (a or {}).get('run') or {}
@@ -600,15 +631,22 @@ def throw(files, owner):
         ch = d.get('changes') or {}
         last = [c for c in ch.get('last') or [] if isinstance(c, dict)]
         line('changes (total, listed)', [ch.get('total'), len(last)], where('paint-after-gate', 'changes'))
+        # The throw happens on the default light (emissive-top): the thrown puck's top half painted with the emissive lever;
+        # the disc's top half painted with no lever ('Emissive Color' on the disc is mod/three-body-colours.js's, never the
+        # step's, and the default writes no point light); the other half of either with nothing of the step's (no change
+        # that paints it or writes a light there) unless the owner's copy is there (then painted, still no light).
         for part in ('flight', 'disc'):
             rows = [[c.get('slot'), c.get('texture'), c.get('from'), c.get('to'), c.get('paint'), c.get('light')] for c in last if c.get('part') == part]
+            want_top = '+'.join(k for k in MODES[DEFAULT][0] if not (part == 'disc' and k == 'emissive'))
+            want_other = '+'.join(k for k in MODES[DEFAULT][1] if not (part == 'disc' and k == 'emissive'))
             top = [r for r in rows if r[1] == BCL and r[3] == body and r[4] is True]
-            other_painted = [r for r in rows if r[1] == BCL2 and r[4] is True]
-            emissive_disc = [r for r in rows if part == 'disc' and 'emissive' in str(r[5] or '')]
-            ok = body is not None and len(top) >= 1 and (body in owner or not other_painted) and not emissive_disc
+            top_wrong = [r for r in top if (r[5] or '') != want_top]
+            other_wrong = [r for r in rows if r[1] == BCL2 and ((r[4] is True and body not in owner) or (r[5] or '') not in ('', want_other))]
+            ok = body is not None and len(top) >= 1 and not top_wrong and not other_wrong
             line('%s: changes (slot, texture, from, to, paint, light)' % part, rows or 'none listed', where('paint-after-gate', 'changes.last'), ok, 'T',
-                 'the top half painted %s; the other half never painted%s%s' % (body, '; no "emissive" written on the disc' if part == 'disc' else '',
-                                                                                '' if len(last) >= (ch.get('total') or 0) else ' (NOTE: earlier changes were dropped from the list)'))
+                 'the top half painted %s with the light "%s"; the other half %s, no light%s' % (
+                     body, want_top, 'painted (an owner\'s copy)' if body in owner else 'never painted',
+                     '' if len(last) >= (ch.get('total') or 0) else ' (NOTE: earlier changes were dropped from the list)'))
         errs = d.get('errors') or {}
         bad = [e for e in errs.get('last') or [] if re.match(r'(paint|instance|give back) (flight|disc)', str(e))]
         line('errors of the thrown puck or the disc', bad or 'none', where('paint-after-gate', 'errors.last'), not bad, 'T', 'none')
@@ -814,7 +852,8 @@ def base_label(label):
 def pictures(files, logs, tag, owner):
     head('9. The pictures of the screen as numbers (logs/shot-<tag>-*.png)')
     print('   Whether a player sees the cue, and which light lights the middle, is judged by a person looking at the pictures, not')
-    print('   by these numbers. (1) Boxes: top half x %d-%d, y %d-%d; other half x %d-%d, y %d-%d (1280 by 720); in a picture with the' % (TOP_BOX + OTHER_BOX))
+    print('   by these numbers. The series pictures of the light modes are listed, never judged here.')
+    print('   (1) Boxes: top half x %d-%d, y %d-%d; other half x %d-%d, y %d-%d (1280 by 720); in a single picture with the' % (TOP_BOX + OTHER_BOX))
     print('   step on the top half must read the body\'s hue within %.0f degrees at saturation %.2f or more, and the other half stay' % (HUE_TOL, TOP_SAT))
     print('   within %.1f (a channel\'s mean) of its partner picture. (2) Shares: strongly coloured pixels per hue band in the region' % OTHER_TOL)
     print('   x %d%% to %d%%, y %d%% to %d%%; the body\'s band must have risen most (the band of the body in control aside), by %.1f points or more.' % (
@@ -831,22 +870,39 @@ def pictures(files, logs, tag, owner):
          '%d labels as planned' % len(SHOTS))
     files_ = sorted(glob.glob(os.path.join(logs, 'shot-%s-*.png' % tag)))
     line('picture files of this session', len(files_), 'logs/shot-%s-*.png' % tag, len(files_) == len(SHOTS), 'X', '%d files' % len(SHOTS))
-    if labels != SHOTS or len(files_) != len(SHOTS):
-        line('the pictures as numbers', 'not read: which file is which picture is not established (labels or file count differ)', 'logs/shot-%s-*.png' % tag, False, 'C')
+    # Every series wrote its pictures and every single picture was asked once (X; the labels line above says it too).
+    for label in [s for s in SHOTS if ' ' not in s] + ['light-' + m for m in LIGHTS]:
+        series = label.startswith('light-')
+        n = len([x for x in labels if ((base_label(x) == label and ' ' in x) if series else x == label)])
+        want = SERIES if series else 1
+        if n != want:
+            line('%s: pictures asked' % label, n, where('shots-1', 'asked'), False, 'X', want)
+    # Which file is which picture: the files in the order written are the labels in the order asked (the runner moves
+    # them so). When the two counts differ nothing can be told apart and no picture is read.
+    if len(files_) != len(labels) or not labels:
+        line('the pictures as numbers', 'not read: which file is which picture is not established (%d labels asked, %d files)' % (len(labels), len(files_)),
+             'logs/shot-%s-*.png' % tag, False, 'C')
         return
     nums = {}
-    for label, path in zip(SHOTS, files_):
+    for label, path in zip(labels, files_):
+        if label not in SHOTS:
+            line('%s (%s): a picture of no planned label' % (label, os.path.basename(path)), 'not read', where('shots-1', 'asked'), False, 'X', 'a planned label')
+            continue
         nb, why = numbers(path)
         nums[label] = nb
         now = kw_now(files, 'kw-' + base_label(label))
         line('%s (%s): in control, next, puck in hand' % (label, os.path.basename(path)),
              [name_of(now.get('in-control-index')), name_of(now.get('next-index')), now.get('puck-in-hand')], where('kw-' + base_label(label), 'now'),
              now.get('puck-in-hand') is True, 'X', 'the puck in hand')
-        line('%s: boxes (mean, hue, saturation) and shares (%s)' % (label, why),
+        # A series picture: listed only (a person looks at it); one that cannot be read is X, not C.
+        series = label in SERIES_LABELS
+        line('%s: boxes (mean, hue, saturation) and shares (%s)%s' % (label, why, '; a series picture: listed, not judged' if series else ''),
              [[nb['top']['mean'], nb['top']['hue'], nb['top']['sat']], [nb['other']['mean'], nb['other']['hue'], nb['other']['sat']], nb['shares']] if nb else 'not read',
-             os.path.basename(path), nb is not None, 'C')
+             os.path.basename(path), nb is not None, 'X' if series else 'C')
+    for label in [s for s in SHOTS if s in PARTNER and s not in nums]:
+        line('%s: the numbers' % label, 'no picture of this label', 'logs/shot-%s-*.png' % tag, False, 'C')
     for label in SHOTS:
-        if label not in PARTNER:
+        if label not in nums or label not in PARTNER:
             continue
         partner = PARTNER[label]
         a, b = nums.get(label), nums.get(partner)
@@ -944,7 +1000,7 @@ def route_sections(handle, launcher):
 
 ORDER = 'SIHBLTOECX'
 NAMES_OF = {'S': 'the setup did not install both steps', 'I': "the step's install (on)", 'H': 'the hand: the top half (each body the key offered)',
-            'B': 'the other half kept the game\'s texture', 'L': 'the light levers of each mode', 'T': 'the thrown puck and the disc',
+            'B': 'the other half kept the game\'s texture (untouched on the default light)', 'L': 'the light levers of each mode, per half', 'T': 'the thrown puck and the disc',
             'O': "off (the game's look back)", 'E': 'the second entry', 'C': 'the pictures as numbers', 'X': 'anything else (see the marked lines)'}
 
 
@@ -994,9 +1050,10 @@ def main(argv):
         said, why = '-', "the route's outcome is %s, not A: nothing about the paint follows" % letter
     elif not FAILS and not MARKED[0]:
         said, why = 'Y', ("the step painted the top half of the puck in hand in the next body's picture for every body the key offered and "
-                          "kept the other half the game's, wrote and read back the levers of each light mode, painted the thrown puck's "
-                          "and the disc's top half, gave the game's materials back at off and was gone at the second entry; the numbers "
-                          "of every picture with the step on agree (a person judges the pictures themselves, and the light)")
+                          "kept the other half the game's (untouched on the default light), wrote and read back the levers of each "
+                          "light mode on its half, painted the thrown puck's and the disc's top half, gave the game's materials back at "
+                          "off and was gone at the second entry; the numbers of every single picture with the step on agree (a person "
+                          "judges the pictures themselves, and the light from the series)")
     else:
         if not FAILS:
             FAILS.add('X')

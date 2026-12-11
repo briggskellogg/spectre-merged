@@ -1,4 +1,4 @@
-// Offline test of mod/candidate/three-body-puck-paint.js (version 3) against stand-ins for the range, three bodies, their
+// Offline test of mod/candidate/three-body-puck-paint.js (version 4) against stand-ins for the range, three bodies, their
 // puck items, the thrown puck, the landed disc, and an engine material model.
 //
 // The stand-in engine (ours; modelled on what threebody7c and threebody8 MEASURED and on the engine's rules as INFERRED,
@@ -20,7 +20,9 @@
 // table, and nothing is written anywhere.
 //
 // Version 2 of the step is read from the commit that holds it (git show, read only) or from --v2 <file>, and run in the
-// second body's scenario: the test shows that the stand-in draws it as the default material, and version 3 not.
+// second body's scenario: the test shows that the stand-in draws it as the default material, and version 4 not.
+// The light is checked per half against the table of modes of the step's head comment (MT below, written here, not read
+// from the step); scenarios a, b, c and f run in the default (emissive-top) and in a mode that lights the other half.
 // After the checks against the step itself, the same checks run against copies of the step with a fault put in on
 // purpose (in memory only); each copy must fail at least one check.
 // usage: node tools/test-three-body-puck-paint.cjs [step file] [--v2 <version 2 file>]
@@ -292,168 +294,322 @@ function checks(src) {
     check('stand-in: the base material\'s light is in no entry list', g.master.VectorParameterValues.length === 0 && near4(g.lookOf(g.body).emissive, DEF_EMISSIVE));
   });
 
-  // ---- a. the first body: constants in both hand slots
-  guard('a: the first body', () => {
+  // ---- a. the first body: constants in both hand slots. Run with no global (the default, emissive-top: nothing on the
+  // other half) and with the mode emissive (both halves lit, the coverage version 3's default gave).
+  for (const lm of [null, 'emissive']) guard('a: the first body, light ' + (lm || 'default'), () => {
+    const both = lm === 'emissive', P = 'a ' + (lm || 'default') + ': ';
     const g = makeGame();
+    if (lm) g.ctx.threeBodyPaintLight = lm;
     const m = g.w.meshes[0];
-    const before = g.lookAll(m);
+    const before = g.lookAll(m), mats0 = m.mats.slice();
     const r = parse(run(g, src, ''));
-    check('a: on (no word): installed, one timer, the folder from the logs folder', r.installed === true && g.timers.length === 1 && r['folder-source'] === 'logs-folder', J(r).slice(0, 300));
+    check(P + 'on (no word): installed, one timer, the folder from the logs folder', r.installed === true && g.timers.length === 1 && r['folder-source'] === 'logs-folder', J(r).slice(0, 300));
     const imports = g.calls.filter(c => c[0] === 'import');
     const wantFiles = [];
     for (const b of NAMES) for (const n of [BCL, BCL2]) wantFiles.push(READY + '/' + b + '/' + n + '.png');
-    check('a: on: each body\'s two pictures asked for once, from ready/<body>/<texture name>.png, with the current world',
+    check(P + 'on: each body\'s two pictures asked for once, from ready/<body>/<texture name>.png, with the current world',
       same(imports.map(c => c[1]).sort(), wantFiles.slice().sort()) && imports.every(c => c[2] === true), J(imports.map(c => c[1])));
     const st0 = parse(run(g, src, 'state'));
-    check('e: BCL loaded for each body; BCL_02 absent: not loaded and no error',
+    check(P + 'e: BCL loaded for each body; BCL_02 absent: not loaded and no error',
       NAMES.every(b => { const p = st0.bodies[b].pictures; const a = p.find(x => x.texture === BCL), c = p.find(x => x.texture === BCL2);
         return a && a.loaded && a.held && a.error === null && c && !c.loaded && c.error === null && c.optional === true; }), J(st0.bodies));
     let L = g.lookAll(m);
-    check('a: LOOK top half (BCL): beta\'s picture on a grounded chain', L[0].material === 'ok' && L[0].texture === 'beta/' + BCL, J(L[0]));
-    check('a: LOOK other half (BCL_02): the game\'s texture', L[1].material === 'ok' && L[1].texture === BCL2, J(L[1]));
-    check('d: LOOK light (default emissive) on both shell slots: HUE[beta] x 10, the fourth number kept',
-      near4(L[0].emissive, want('emissive', 1, DEF_EMISSIVE[3])) && near4(L[1].emissive, want('emissive', 1, DEF_EMISSIVE[3])), J([L[0].emissive, L[1].emissive]));
-    check('d: LOOK point light untouched in mode emissive', same(L[0].point, before[0].point) && same(L[1].point, before[1].point));
-    check('a: LOOK nothing else changed (erosion, clone filter)', L.every((x, i) => x.erosion === before[i].erosion && x.clone === before[i].clone));
-    check('a: each slot holds an instance made by the component\'s routine, its parent the slot\'s constant, no library instance',
-      m.mats[0].kind === 'dynamic' && m.mats[0].by === 'component' && m.mats[0].Parent === g.body &&
-      m.mats[1].kind === 'dynamic' && m.mats[1].by === 'component' && m.mats[1].Parent === g.body2 && !g.calls.some(c => c[0] === 'create-mid'));
+    check(P + 'LOOK top half (BCL): beta\'s picture on a grounded chain', L[0].material === 'ok' && L[0].texture === 'beta/' + BCL, J(L[0]));
+    check(P + 'LOOK other half (BCL_02): the game\'s texture', L[1].material === 'ok' && L[1].texture === BCL2, J(L[1]));
+    check(P + 'd: LOOK light: the top half HUE[beta] x 10, the fourth number kept; the other half ' + (both ? 'the same' : 'exactly as before'),
+      near4(L[0].emissive, want('emissive', 1, DEF_EMISSIVE[3])) && (both ? near4(L[1].emissive, want('emissive', 1, DEF_EMISSIVE[3])) : same(L[1].emissive, before[1].emissive)),
+      J([L[0].emissive, L[1].emissive]));
+    check(P + 'd: LOOK point light untouched', same(L[0].point, before[0].point) && same(L[1].point, before[1].point));
+    check(P + 'LOOK nothing else changed (erosion, clone filter)', L.every((x, i) => x.erosion === before[i].erosion && x.clone === before[i].clone));
+    check(P + 'the top slot holds an instance made by the component\'s routine, its parent the slot\'s constant, no library instance',
+      m.mats[0].kind === 'dynamic' && m.mats[0].by === 'component' && m.mats[0].Parent === g.body && !g.calls.some(c => c[0] === 'create-mid'));
+    if (both) check(P + 'the other slot too (instance by the routine, parent its constant)', m.mats[1].kind === 'dynamic' && m.mats[1].by === 'component' && m.mats[1].Parent === g.body2);
+    else check(P + 'the other slot holds the very same constant: no instance made for it, nothing set or written there',
+      m.mats[1] === mats0[1] && m.mats[1] === g.body2 && !g.calls.some(c => (c[0] === 'comp-mid' || c[0] === 'set-material') && c[2] === 1) &&
+      g.mids.length === 1, J([m.mats[1].path, g.mids.length]));
     let st = parse(run(g, src, 'state'));
     const r0 = rowOf(st, 'hand', 0), r1 = rowOf(st, 'hand', 1);
-    check('a: state rows: route, paint (top half only), light, in the slot, reads back',
-      r0.route === 'made-by-component' && r1.route === 'made-by-component' && r0.paint === true && r1.paint === false && r0.light === 'emissive' && r1.light === 'emissive' &&
-      r0['in-slot'] === true && r1['in-slot'] === true && r0['reads-back'] === true && r1['reads-back'] === true && r0.shows === 'beta' && r1.shows === 'beta', J([r0, r1]));
-    check('a: the waiting bodies\' items are not touched',
+    check(P + 'state row of the top slot: route, paint, light, in the slot, reads back',
+      r0.route === 'made-by-component' && r0.paint === true && r0.light === 'emissive' && r0['in-slot'] === true && r0['reads-back'] === true && r0.shows === 'beta', J(r0));
+    if (both) check(P + 'state row of the other slot: route, no paint, light, in the slot, reads back',
+      r1.route === 'made-by-component' && r1.paint === false && r1.light === 'emissive' && r1['in-slot'] === true && r1['reads-back'] === true && r1.shows === 'beta', J(r1));
+    else check(P + 'state row of the other slot: no route, no parent, no paint, no light, shows the game\'s',
+      r1.texture === BCL2 && r1.route === null && !('parent' in r1) && !('in-slot' in r1) && r1.paint === false && r1.light === '' && r1.shows === 'game', J(r1));
+    check(P + 'counts.made: ' + (both ? 'both slots' : 'the top slot only'), st.counts && st.counts.made === (both ? 2 : 1), J(st.counts));
+    check(P + 'the waiting bodies\' items are not touched',
       [1, 2].every(i => g.w.meshes[i].sets === 0 && g.w.meshes[i].mats[0] === g.body && g.w.meshes[i].mats[1] === g.body2) && !g.calls.some(c => c[0] === 'comp-mid' && c[1] !== m.path));
     g.next = 2; step(g, 1);
     L = g.lookAll(m);
-    check('a: a new choice (omega) shows at the next look, picture and light', L[0].texture === 'omega/' + BCL && L[1].texture === BCL2 &&
-      near4(L[0].emissive, want('emissive', 2, DEF_EMISSIVE[3])) && near4(L[1].emissive, want('emissive', 2, DEF_EMISSIVE[3])), J(L));
+    check(P + 'a new choice (omega) shows at the next look, picture and light', L[0].texture === 'omega/' + BCL && L[1].texture === BCL2 &&
+      near4(L[0].emissive, want('emissive', 2, DEF_EMISSIVE[3])) &&
+      (both ? near4(L[1].emissive, want('emissive', 2, DEF_EMISSIVE[3])) : same(L[1], before[1]) && m.mats[1] === g.body2), J(L));
     g.next = 1; step(g, 1);
     L = g.lookAll(m);
-    check('a: and back (beta) at the next look', L[0].texture === 'beta/' + BCL && near4(L[1].emissive, want('emissive', 1, DEF_EMISSIVE[3])), J(L));
-    check('a: the instances are made once, not per change', g.mids.filter(x => x.by === 'component').length === 2);
-    check('a: no picture loaded twice (kept)', g.calls.filter(c => c[0] === 'import').length === 6);
+    check(P + 'and back (beta) at the next look', L[0].texture === 'beta/' + BCL && near4(L[0].emissive, want('emissive', 1, DEF_EMISSIVE[3])) &&
+      (both ? near4(L[1].emissive, want('emissive', 1, DEF_EMISSIVE[3])) : same(L[1], before[1]) && m.mats[1] === g.body2), J(L));
+    check(P + 'the instances are made once, not per change', g.mids.filter(x => x.by === 'component').length === (both ? 2 : 1));
+    check(P + 'no picture loaded twice (kept)', g.calls.filter(c => c[0] === 'import').length === 6);
     st = parse(run(g, src, 'state'));
-    check('a: state: no error', st.errors && st.errors.count === 0, J(st.errors));
-    check('a: state: every change is listed', st.changes && st.changes.total === 6 && st.changes.last.length === 6, st.changes && st.changes.total);
+    check(P + 'state: no error', st.errors && st.errors.count === 0, J(st.errors));
+    const nChanges = both ? 6 : 3;
+    check(P + 'state: every change is listed', st.changes && st.changes.total === nChanges && st.changes.last.length === nChanges, st.changes && st.changes.total);
     const before2 = g.reads;
     for (const t of g.timers.slice()) t.fn();
-    check('a: a second run of the timer in the same engine frame reads nothing', g.reads === before2, g.reads - before2);
+    check(P + 'a second run of the timer in the same engine frame reads nothing', g.reads === before2, g.reads - before2);
     g.next = null; step(g, 1);
-    check('a: no next body (a swap under way): the slots stay as they are', g.look(m, 0).texture === 'beta/' + BCL);
+    check(P + 'no next body (a swap under way): the slots stay as they are', g.look(m, 0).texture === 'beta/' + BCL);
     g.next = 0; step(g, 1);
-    check('a: the game names the body in control as next: the slots stay as they are', g.look(m, 0).texture === 'beta/' + BCL);
+    check(P + 'the game names the body in control as next: the slots stay as they are', g.look(m, 0).texture === 'beta/' + BCL);
     g.next = 1; step(g, 1);
     const off = parse(run(g, src, 'off'));
-    check('a: off: the constants are back in the slots exactly', m.mats[0] === g.body && m.mats[1] === g.body2 && m.mats.length === 2, J(m.mats.map(x => x.path)));
-    check('a: off: the LOOK is the game\'s look before on', same(g.lookAll(m), before), J(g.lookAll(m)));
-    check('a: off: no timer, inactive, the pictures let go', g.timers.length === 0 && off.report && off.report.active === false &&
+    check(P + 'off: the constants are back in the slots exactly', m.mats[0] === g.body && m.mats[1] === g.body2 && m.mats.length === 2, J(m.mats.map(x => x.path)));
+    check(P + 'off: the LOOK is the game\'s look before on', same(g.lookAll(m), before), J(g.lookAll(m)));
+    check(P + 'off: no timer, inactive, the pictures let go', g.timers.length === 0 && off.report && off.report.active === false &&
       NAMES.every(b => off.report.bodies[b].pictures.every(p => !p.held)));
-    check('a: off: the reply says how each slot went back', off.report && Array.isArray(off.report.restored) && off.report.restored.length === 2 &&
-      off.report.restored.every(x => x.restored === true && x.how === 'slot-material-back'), J(off.report && off.report.restored));
-    check('g: every reply is at most 6,900 bytes and ASCII', g.replies.every(s => s.length <= 6900 && /^[\x20-\x7e]*$/.test(s)), g.replies.map(s => s.length));
+    const rs = (off.report && off.report.restored) || [], rs0 = rs.find(x => x.slot === 0) || {}, rs1 = rs.find(x => x.slot === 1) || {};
+    check(P + 'off: the reply says how each slot went back', rs.length === 2 && rs0.restored === true && rs0.how === 'slot-material-back' &&
+      (both ? rs1.restored === true && rs1.how === 'slot-material-back' : rs1.restored === 'not ours' && rs1.how === null), J(rs));
+    check(P + 'g: every reply is at most 6,900 bytes and ASCII', g.replies.every(s => s.length <= 6900 && /^[\x20-\x7e]*$/.test(s)), g.replies.map(s => s.length));
     const badKeys = [];
     for (const s of g.replies) keysOk(parse(s), badKeys);
-    check('every reply label is lower-case and hyphenated', badKeys.length === 0, badKeys.slice(0, 5));
+    check(P + 'every reply label is lower-case and hyphenated', badKeys.length === 0, badKeys.slice(0, 5));
     const n = g.calls.length;
     step(g, 20);
     const sAfter = parse(run(g, src, 'state'));
-    check('g: nothing held after off: state says ended, no slot, no picture held, nothing called', sAfter.active === false && sAfter['ended-why'] === 'off' &&
+    check(P + 'g: nothing held after off: state says ended, no slot, no picture held, nothing called', sAfter.active === false && sAfter['ended-why'] === 'off' &&
       sAfter.slots.length === 0 && NAMES.every(b => sAfter.bodies[b].pictures.every(p => !p.held)) && g.calls.length === n);
   });
 
+  // The entry lists an instance carries (to tell that nothing was written into it).
+  const entriesOf = x => J([x.ScalarParameterValues, x.VectorParameterValues, x.TextureParameterValues]);
+  const writesOn = (g, x) => g.calls.filter(c => (c[0] === 'set-texture' || c[0] === 'set-vector' || c[0] === 'set-scalar') && c[1] === x.path);
+
   // ---- b. the second body: the game's own dynamic instances in the hand slots
-  guard('b: the second body', () => {
+  for (const lm of [null, 'emissive']) guard('b: the second body, light ' + (lm || 'default'), () => {
+    const both = lm === 'emissive', P = 'b ' + (lm || 'default') + ': ';
     const g = makeGame({ gameMids: [1] });
+    if (lm) g.ctx.threeBodyPaintLight = lm;
     g.control = 1; g.next = 2;
     const m = g.w.meshes[1], mids = m.mats.slice();
-    const before = g.lookAll(m);
-    check('b: the stand-in: the game\'s instances carry Erosion Min 0, Erosion Progress 1, Clone Filter Weight 0',
+    const before = g.lookAll(m), other0 = entriesOf(mids[1]);
+    check(P + 'the stand-in: the game\'s instances carry Erosion Min 0, Erosion Progress 1, Clone Filter Weight 0',
       mids.every(x => x.kind === 'dynamic' && x.by === 'game' && x.ScalarParameterValues.length === 3) && before.every(x => x.erosion === 1 && x.clone === 0));
+    g.calls = [];
     run(g, src, 'on');
     let L = g.lookAll(m);
-    check('b: LOOK: the picture ON the game\'s instance, never the default material', L[0].material === 'ok' && L[0].texture === 'omega/' + BCL, J(L[0]));
-    check('b: LOOK: the other half keeps the game\'s texture, both take the light', L[1].material === 'ok' && L[1].texture === BCL2 &&
-      near4(L[0].emissive, want('emissive', 2, DEF_EMISSIVE[3])) && near4(L[1].emissive, want('emissive', 2, DEF_EMISSIVE[3])), J(L));
-    check('b: the instances in the slots are still the game\'s, nothing made, nothing set', m.mats[0] === mids[0] && m.mats[1] === mids[1] && m.sets === 0 &&
+    check(P + 'LOOK: the picture ON the game\'s instance, never the default material', L[0].material === 'ok' && L[0].texture === 'omega/' + BCL &&
+      near4(L[0].emissive, want('emissive', 2, DEF_EMISSIVE[3])), J(L[0]));
+    if (both) check(P + 'LOOK: the other half keeps the game\'s texture and takes the light', L[1].material === 'ok' && L[1].texture === BCL2 &&
+      near4(L[1].emissive, want('emissive', 2, DEF_EMISSIVE[3])), J(L));
+    else check(P + 'LOOK: the other half exactly as before; its instance carries exactly the entries it had, nothing written into it',
+      same(L[1], before[1]) && entriesOf(mids[1]) === other0 && writesOn(g, mids[1]).length === 0, J([L[1], writesOn(g, mids[1]).slice(0, 2)]));
+    check(P + 'the instances in the slots are still the game\'s, nothing made, nothing set', m.mats[0] === mids[0] && m.mats[1] === mids[1] && m.sets === 0 &&
       !g.calls.some(c => c[0] === 'create-mid') && g.mids.filter(x => x.by !== 'game').length === 0);
     const st = parse(run(g, src, 'state'));
-    check('b: state rows: route game-instance, reads back', ['0', '1'].every(i => rowOf(st, 'hand', +i).route === 'game-instance' && rowOf(st, 'hand', +i)['reads-back'] === true), J(st.slots));
-    g.gameWriteScalar(m, EROSION, 0);
-    check('b: the game\'s write of Erosion Progress 0 lands on its own instance in the slot', m.mats[0] === mids[0] && m.mats[1] === mids[1] && g.lookAll(m).every(x => x.erosion === 0));
+    const r0 = rowOf(st, 'hand', 0), r1 = rowOf(st, 'hand', 1);
+    check(P + 'state rows: the top slot route game-instance, reads back; the other ' + (both ? 'the same' : 'no route, no parent, the game\'s'),
+      r0.route === 'game-instance' && r0['reads-back'] === true &&
+      (both ? r1.route === 'game-instance' && r1['reads-back'] === true : r1.route === null && !('parent' in r1) && r1.shows === 'game' && r1.light === ''), J(st.slots));
+    check(P + 'counts.made 0 (the game\'s instances are written as they are)', st.counts.made === 0, J(st.counts));
     step(g, 10);
-    check('b: still painted after the game\'s write', g.look(m, 0).texture === 'omega/' + BCL);
+    if (!both) check(P + 'the other half\'s instance: exactly its entries after the looks', entriesOf(mids[1]) === other0 && writesOn(g, mids[1]).length === 0);
+    g.gameWriteScalar(m, EROSION, 0);
+    const other1 = entriesOf(mids[1]);
+    check(P + 'the game\'s write of Erosion Progress 0 lands on its own instance in the slot', m.mats[0] === mids[0] && m.mats[1] === mids[1] && g.lookAll(m).every(x => x.erosion === 0));
+    step(g, 10);
+    check(P + 'still painted after the game\'s write', g.look(m, 0).texture === 'omega/' + BCL);
+    if (!both) check(P + 'the other half\'s instance: exactly the game\'s entries after its write and more looks', entriesOf(mids[1]) === other1 &&
+      writesOn(g, mids[1]).filter(c => c[0] !== 'set-scalar' || c[2] !== EROSION).length === 0);
     const off = parse(run(g, src, 'off'));
     L = g.lookAll(m);
-    check('b: off: the game\'s instances stay in the slots', m.mats[0] === mids[0] && m.mats[1] === mids[1] && m.sets === 0);
-    check('b: off: LOOK texture the game\'s, Erosion Progress 0, Clone Filter Weight 0', L[0].texture === BCL && L[1].texture === BCL2 && L.every(x => x.erosion === 0 && x.clone === 0), J(L));
-    check('b: off: LOOK lights the values before', L.every((x, i) => same(x.emissive, before[i].emissive) && same(x.point, before[i].point)), J(L));
-    check('b: off: the reply says values back', off.report && off.report.restored.length === 2 && off.report.restored.every(x => x.restored === true && x.how === 'values-back'), J(off.report && off.report.restored));
+    check(P + 'off: the game\'s instances stay in the slots', m.mats[0] === mids[0] && m.mats[1] === mids[1] && m.sets === 0);
+    check(P + 'off: LOOK texture the game\'s, Erosion Progress 0, Clone Filter Weight 0', L[0].texture === BCL && L[1].texture === BCL2 && L.every(x => x.erosion === 0 && x.clone === 0), J(L));
+    check(P + 'off: LOOK lights the values before', L.every((x, i) => same(x.emissive, before[i].emissive) && same(x.point, before[i].point)), J(L));
+    if (!both) check(P + 'off: the other half\'s instance carries exactly the game\'s entries', entriesOf(mids[1]) === other1);
+    const rs = (off.report && off.report.restored) || [], rs0 = rs.find(x => x.slot === 0) || {}, rs1 = rs.find(x => x.slot === 1) || {};
+    check(P + 'off: the reply says values back', rs.length === 2 && rs0.restored === true && rs0.how === 'values-back' &&
+      (both ? rs1.restored === true && rs1.how === 'values-back' : rs1.restored === 'not ours'), J(rs));
   });
 
   // ---- c. the game writes into the instance the step made
-  guard('c: the game writes into ours', () => {
+  for (const lm of [null, 'emissive']) guard('c: the game writes into ours, light ' + (lm || 'default'), () => {
+    const both = lm === 'emissive', P = 'c ' + (lm || 'default') + ': ';
     const g = makeGame();
+    if (lm) g.ctx.threeBodyPaintLight = lm;
     const m = g.w.meshes[0];
     const before = g.lookAll(m);
     run(g, src, 'on');
     const made = m.mats.slice();
     g.gameWriteScalar(m, CLONE, 0.5);
-    check('c: the game\'s write lands in the instance the step made', m.mats[0] === made[0] && m.mats[1] === made[1] && g.lookAll(m).every(x => x.clone === 0.5));
+    const gameMid = m.mats[1];
+    check(P + 'the game\'s write lands in the instance the step made' + (both ? '' : '; on the other half in an instance the game made'),
+      m.mats[0] === made[0] && (both ? m.mats[1] === made[1] : made[1] === g.body2 && gameMid.by === 'game' && gameMid.Parent === g.body2) &&
+      g.lookAll(m).every(x => x.clone === 0.5));
     step(g, 10);
     const off = parse(run(g, src, 'off'));
     const L = g.lookAll(m);
-    check('c: off: that instance stays in the slot with the game\'s value', m.mats[0] === made[0] && m.mats[1] === made[1] && L.every(x => x.clone === 0.5), J(m.mats.map(x => x.path)));
-    check('c: off: LOOK the game\'s texture and the lights before', L[0].texture === BCL && L[1].texture === BCL2 &&
+    check(P + 'off: those instances stay in the slots with the game\'s value', m.mats[0] === made[0] && m.mats[1] === gameMid && L.every(x => x.clone === 0.5), J(m.mats.map(x => x.path)));
+    check(P + 'off: LOOK the game\'s texture and the lights before', L[0].texture === BCL && L[1].texture === BCL2 &&
       L.every((x, i) => same(x.emissive, before[i].emissive) && same(x.point, before[i].point)), J(L));
-    check('c: off: the reply says values back', off.report.restored.every(x => x.restored === true && x.how === 'values-back'), J(off.report.restored));
+    if (!both) check(P + 'the game\'s own instance on the other half: never written by the step', writesOn(g, gameMid).filter(c => c[0] !== 'set-scalar').length === 0);
+    const rs = (off.report && off.report.restored) || [], rs0 = rs.find(x => x.slot === 0) || {}, rs1 = rs.find(x => x.slot === 1) || {};
+    check(P + 'off: the reply says values back', rs0.restored === true && rs0.how === 'values-back' &&
+      (both ? rs1.restored === true && rs1.how === 'values-back' : rs1.restored === 'not ours'), J(rs));
   });
 
-  // ---- d. the light
-  const MODES = { none: [], emissive: ['emissive'], point: ['point'], both: ['emissive', 'point'] };
-  for (const mode of Object.keys(MODES)) guard('d: the light, mode ' + mode, () => {
-    const has = k => MODES[mode].includes(k);
+  // ---- d. the light: the table of modes (written here from the step's head comment, not read from the step)
+  // [levers on the top half (BCL), levers on the other half (BCL_02)]
+  const MT = { none: [[], []], emissive: [['emissive'], ['emissive']], point: [['point'], ['point']], both: [['emissive', 'point'], ['emissive', 'point']],
+    'emissive-top': [['emissive'], []], 'emissive-other': [[], ['emissive']], 'point-top': [['point'], []], 'point-other': [[], ['point']],
+    'emissive-top-point-other': [['emissive'], ['point']] };
+  // The half of a slot, from the texture its LOOK showed before on (never from the slot's index).
+  const halfOf = l => l.texture === BCL ? 0 : l.texture === BCL2 ? 1 : null;
+  // What is wrong with a component's LOOK for a mode: each half exactly its levers in the body's hue, the rest as before.
+  function lookWrong(L, before, mode, body, disc) {
+    const bad = [];
+    before.forEach((b, i) => {
+      const h = halfOf(b), x = L[i];
+      if (h === null) { if (!same(x, b)) bad.push('slot ' + i + ' (no colour texture) changed'); return; }
+      const lv = MT[mode][h];
+      const e = lv.includes('emissive') && !disc ? want('emissive', body, b.emissive[3]) : b.emissive;
+      const p = lv.includes('point') ? want('point', body, b.point[3]) : b.point;
+      const t = h === 0 ? NAMES[body] + '/' + BCL : BCL2;
+      if (x.material !== 'ok' || x.texture !== t) bad.push('slot ' + i + ' texture ' + x.texture + ' not ' + t);
+      if (!near4(x.emissive, e)) bad.push('slot ' + i + ' (' + (h ? 'other' : 'top') + ') emissive ' + J(x.emissive) + ' not ' + J(e));
+      if (!near4(x.point, p)) bad.push('slot ' + i + ' (' + (h ? 'other' : 'top') + ') point ' + J(x.point) + ' not ' + J(p));
+      if (x.erosion !== b.erosion || x.clone !== b.clone) bad.push('slot ' + i + ' erosion or clone changed');
+    });
+    return bad;
+  }
+  // The slots of the other half where the mode writes nothing (no picture of that half in these scenarios).
+  const untouched = (before, mode, disc) => before.map((b, i) => [i, halfOf(b)]).filter(([i, h]) => h === 1 &&
+    MT[mode][1].filter(k => !(disc && k === 'emissive')).length === 0).map(x => x[0]);
+  for (const mode of Object.keys(MT)) guard('d: the light, mode ' + mode, () => {
+    const P = 'd ' + mode + ': ';
     const g = makeGame();
     g.ctx.threeBodyPaintLight = mode;
     const m = g.w.meshes[0];
-    const before = g.lookAll(m);
+    const before = g.lookAll(m), mats0 = m.mats.slice();
     const r = parse(run(g, src, 'on'));
-    check('d ' + mode + ': global.threeBodyPaintLight taken', r.light === mode && r.report && r.report.light.mode === mode && r.report.light.source === 'three-body-paint-light', J(r.report && r.report.light));
-    let L = g.lookAll(m);
-    check('d ' + mode + ': hand, both shell slots: the levers of the mode, the rest as before',
-      L.every((x, i) => near4(x.emissive, has('emissive') ? want('emissive', 1, DEF_EMISSIVE[3]) : before[i].emissive) &&
-        near4(x.point, has('point') ? want('point', 1, DEF_POINT[3]) : before[i].point)), J(L));
-    check('d ' + mode + ': hand: the top half painted in every mode', L[0].texture === 'beta/' + BCL && L[1].texture === BCL2);
+    const lt = r.report && r.report.light || {};
+    check(P + 'global.threeBodyPaintLight taken; the state\'s light names the levers of each half', r.light === mode && lt.mode === mode &&
+      lt.source === 'three-body-paint-light' && lt.top === MT[mode][0].join('+') && lt.other === MT[mode][1].join('+'), J(lt));
+    let bad = lookWrong(g.lookAll(m), before, mode, 1, false);
+    check(P + 'hand (constants): each half exactly the levers of the mode, the rest as before', !bad.length, J(bad));
+    check(P + 'hand (constants): an other half the mode does not write keeps its very constant',
+      untouched(before, mode, false).every(i => m.mats[i] === mats0[i]) && (untouched(before, mode, false).length ? g.mids.length === 1 : g.mids.length === 2), J(m.mats.map(x => x.path)));
     const pawn = g.w.pawns[0];
     pawn.hand = g.w.pucks[0]; step(g, 1);
-    g.actor = g.flightActor(); pawn.hand = g.w.guns[0]; step(g, 1);
-    const fm = g.actor.mesh;
-    L = g.lookAll(fm);
-    check('d ' + mode + ': flight, both shell slots: the levers of the mode',
-      L.every(x => near4(x.emissive, has('emissive') ? want('emissive', 1, DEF_EMISSIVE[3]) : DEF_EMISSIVE) && near4(x.point, has('point') ? want('point', 1, DEF_POINT[3]) : DEF_POINT)), J(L));
+    g.actor = g.flightActor();
+    const fm = g.actor.mesh, fBefore = g.lookAll(fm), fMats = fm.mats.slice();
+    pawn.hand = g.w.guns[0]; step(g, 1);
+    bad = lookWrong(g.lookAll(fm), fBefore, mode, 1, false);
+    check(P + 'flight (slots in the other order): each half exactly the levers of the mode', !bad.length, J(bad));
+    check(P + 'flight: an other half the mode does not write keeps its very constant', untouched(fBefore, mode, false).every(i => fm.mats[i] === fMats[i]), J(fm.mats.map(x => x.path)));
     g.disc = g.discActor(2);
-    const dm = g.disc.mesh, dBefore = g.lookAll(dm);
+    const dm = g.disc.mesh, dBefore = g.lookAll(dm), dEntries = dm.mats.map(entriesOf);
     step(g, 1);
-    L = g.lookAll(dm);
-    check('d ' + mode + ': disc: Emissive Color is never written by this step, the game\'s stays', L.every(x => near4(x.emissive, DISC_EMISSIVE)) &&
-      vectorWrites(g, EMI, 'AC_DualityRedeployDisc').length === 0, J(L));
-    check('d ' + mode + ': disc: Point Light Color per the mode', L.every((x, i) => near4(x.point, has('point') ? want('point', 2, DEF_POINT[3]) : dBefore[i].point)), J(L));
-    check('d ' + mode + ': disc: the top half (slot 1) painted, the other the game\'s', L[1].texture === 'omega/' + BCL && L[0].texture === BCL2, J(L));
+    bad = lookWrong(g.lookAll(dm), dBefore, mode, 2, true);
+    check(P + 'disc: each half the levers of the mode, Emissive Color never (the game\'s stays)', !bad.length && g.lookAll(dm).every(x => near4(x.emissive, DISC_EMISSIVE)) &&
+      vectorWrites(g, EMI, 'AC_DualityRedeployDisc').length === 0, J(bad));
+    check(P + 'disc: an other half the mode does not write: the game\'s instance carries exactly its entries, nothing written',
+      untouched(dBefore, mode, true).every(i => entriesOf(dm.mats[i]) === dEntries[i] && writesOn(g, dm.mats[i]).length === 0));
     run(g, src, 'off');
-    check('d ' + mode + ': off: hand, flight and disc LOOK as before', same(g.lookAll(m), before) && same(g.lookAll(dm), dBefore) &&
-      fm.mats[0] === g.body2 && fm.mats[1] === g.body, J([g.lookAll(m), g.lookAll(dm)]));
+    check(P + 'off: hand, flight and disc LOOK as before', same(g.lookAll(m), before) && same(g.lookAll(dm), dBefore) &&
+      fm.mats[0] === g.body2 && fm.mats[1] === g.body && m.mats[0] === g.body && m.mats[1] === g.body2, J([g.lookAll(m), g.lookAll(dm)]));
+    // the game's own instances in the hand slots
+    const g2 = makeGame({ gameMids: [1] });
+    g2.ctx.threeBodyPaintLight = mode;
+    g2.control = 1; g2.next = 2;
+    const m2 = g2.w.meshes[1], mids = m2.mats.slice(), b2 = g2.lookAll(m2), e2 = mids.map(entriesOf);
+    g2.calls = [];
+    run(g2, src, 'on'); step(g2, 10);
+    bad = lookWrong(g2.lookAll(m2), b2, mode, 2, false);
+    check(P + 'hand (the game\'s instances): each half exactly the levers of the mode', !bad.length && m2.mats[0] === mids[0] && m2.mats[1] === mids[1], J(bad));
+    check(P + 'hand (the game\'s instances): an other half the mode does not write carries exactly its entries, nothing written',
+      untouched(b2, mode, false).every(i => entriesOf(m2.mats[i]) === e2[i] && writesOn(g2, m2.mats[i]).length === 0));
+    run(g2, src, 'off');
+    check(P + 'hand (the game\'s instances): off: LOOK as before', same(g2.lookAll(m2), b2), J(g2.lookAll(m2)));
   });
+
+  // ---- d. the mode changed while the step runs, in the order the session uses
+  const WALK = ['none', 'emissive-top', 'emissive-other', 'point-top', 'point-other', 'emissive-top-point-other', 'emissive', 'point', 'both', 'emissive-top'];
+  function walk(g, P) {
+    const m = g.w.meshes[0];
+    const before = g.lookAll(m);
+    run(g, src, 'on');
+    const top = m.mats[0];
+    let other = null;
+    for (const w of WALK) {
+      const r = parse(run(g, src, 'light-' + w));
+      const lt = r.report && r.report.light || {};
+      check(P + 'light-' + w + ': taken, the state\'s light names the levers of each half', r.light === w && r.took === true && lt.mode === w &&
+        lt.top === MT[w][0].join('+') && lt.other === MT[w][1].join('+'), J(lt));
+      const bad = lookWrong(g.lookAll(m), before, w, 1, false);
+      check(P + 'light-' + w + ': each half exactly the levers of the mode; a lever no longer written there reads its value before', !bad.length, J(bad));
+      if (m.mats[1] !== g.body2 && other === null) other = m.mats[1];
+      check(P + 'light-' + w + ': the top half\'s picture written once and never disturbed; no slot gets a second instance',
+        m.mats[0] === top && g.calls.filter(c => c[0] === 'set-texture').length === 1 && (other === null ? m.mats[1] === g.body2 : m.mats[1] === other) &&
+        g.mids.length <= 2 && !g.calls.some(c => c[0] === 'create-mid'), J([m.mats.map(x => x.path), g.mids.length]));
+    }
+    return before;
+  }
+  guard('d: the mode walk, then off', () => {
+    const g = makeGame();
+    const m = g.w.meshes[0];
+    const before = walk(g, 'd walk: ');
+    const st = parse(run(g, src, 'state'));
+    check('d walk: no error', st.errors.count === 0, J(st.errors));
+    run(g, src, 'off');
+    check('d walk: off: both constants back, LOOK as before (the game wrote nothing meanwhile)', m.mats[0] === g.body && m.mats[1] === g.body2 &&
+      same(g.lookAll(m), before), J(m.mats.map(x => x.path)));
+  });
+  guard('d: the mode walk, then the item stops being the subject', () => {
+    const g = makeGame();
+    const m = g.w.meshes[0];
+    const before = walk(g, 'd walk 2: ');
+    g.control = 1; g.next = 2; step(g, 1);
+    check('d walk 2: a waiting body\'s puck gets both constants back, LOOK as before', m.mats[0] === g.body && m.mats[1] === g.body2 && same(g.lookAll(m), before), J(m.mats.map(x => x.path)));
+    const bad = lookWrong(g.lookAll(g.w.meshes[1]), before, 'emissive-top', 2, false);
+    check('d walk 2: the new body\'s puck in emissive-top', !bad.length, J(bad));
+  });
+  // The walk on the game's own instances (the second body's puck): a lever the new mode drops is written back there too.
+  guard('d: the mode walk on the game\'s instances, then off', () => {
+    const g = makeGame({ gameMids: [1] });
+    g.control = 1; g.next = 2;
+    const m = g.w.meshes[1], mids = m.mats.slice(), before = g.lookAll(m);
+    run(g, src, 'on'); step(g, 10);
+    for (const w of WALK) {
+      run(g, src, 'light-' + w);
+      const bad = lookWrong(g.lookAll(m), before, w, 2, false);
+      check('d walk game: light-' + w + ': each half exactly the levers of the mode, in the game\'s own instances', !bad.length && m.mats[0] === mids[0] && m.mats[1] === mids[1], J(bad));
+    }
+    run(g, src, 'off');
+    check('d walk game: off: LOOK as before', same(g.lookAll(m), before), J(g.lookAll(m)));
+  });
+
+  // ---- d. the global and the words
   guard('d: the light, default and words', () => {
     const g = makeGame();
     const m = g.w.meshes[0];
     const before = g.lookAll(m);
     let r = parse(run(g, src, 'on'));
-    check('d: no global: emissive, from the default', r.light === 'emissive' && r.report.light.source === 'default');
-    const g2 = makeGame();
-    g2.ctx.threeBodyPaintLight = 'purple';
-    r = parse(run(g2, src, 'on'));
-    check('d: an unknown global: emissive, from the default', r.light === 'emissive' && r.report.light.source === 'default');
+    check('d: no global: emissive-top, from the default; top emissive, other nothing', r.light === 'emissive-top' && r.report.light.mode === 'emissive-top' &&
+      r.report.light.source === 'default' && r.report.light.top === 'emissive' && r.report.light.other === '', J(r.report && r.report.light));
+    for (const v of ['purple', 'Emissive', 'emissive-top ', '', 'light-emissive', 'top', 5, null, ['emissive']]) {
+      const g2 = makeGame();
+      g2.ctx.threeBodyPaintLight = v;
+      const r2 = parse(run(g2, src, 'on'));
+      check('d: global ' + J(v) + ': emissive-top, from the default', r2.light === 'emissive-top' && r2.report.light.mode === 'emissive-top' && r2.report.light.source === 'default', J(r2.report && r2.report.light));
+    }
+    for (const w of ['light-purple', 'light-', 'light-Emissive', 'light-emissive-top-point', 'light-top', 'light-emissive-top ']) {
+      const n = g.calls.length, look0 = J(g.lookAll(m)), mats = m.mats.slice();
+      r = parse(run(g, src, w));
+      const st = parse(run(g, src, 'state'));
+      check('d: unknown light word ' + J(w) + ': an error that names the modes, nothing done', /ERROR/.test(r.error || '') &&
+        Object.keys(MT).every(k => String(r.error).includes(k)) && g.calls.length === n && J(g.lookAll(m)) === look0 &&
+        m.mats.every((x, i) => x === mats[i]) && st.light.mode === 'emissive-top', J(r).slice(0, 200));
+    }
     r = parse(run(g, src, 'light-point'));
     let L = g.lookAll(m);
     check('d: light-point: taken', r.light === 'point' && r.took === true && r.report.light.mode === 'point', J(r).slice(0, 200));
@@ -465,9 +621,6 @@ function checks(src) {
     L = g.lookAll(m);
     check('d: light-none: both lights back to before, the picture stays', L.every((x, i) => same(x.emissive, before[i].emissive) && same(x.point, before[i].point)) &&
       L[0].texture === 'beta/' + BCL, J(L));
-    const n = g.calls.length;
-    r = parse(run(g, src, 'light-purple'));
-    check('d: an unknown light word: an error, nothing done', /ERROR/.test(r.error || '') && g.calls.length === n);
     run(g, src, 'light-emissive');
     check('d: light-emissive: emissive on both slots again', g.lookAll(m).every(x => near4(x.emissive, want('emissive', 1, DEF_EMISSIVE[3]))));
     run(g, src, 'off');
@@ -477,8 +630,9 @@ function checks(src) {
   });
 
   // ---- e. the pictures
-  guard('e: the other half painted where its picture lies', () => {
+  guard('e: the other half painted where its picture lies (light emissive)', () => {
     const g = makeGame();
+    g.ctx.threeBodyPaintLight = 'emissive';
     g.files[READY + '/beta/' + BCL2 + '.png'] = { w: 2048, h: 2048 };
     const m = g.w.meshes[0];
     run(g, src, 'on');
@@ -488,6 +642,20 @@ function checks(src) {
       near4(g.look(m, 1).emissive, want('emissive', 2, DEF_EMISSIVE[3])) && g.look(m, 0).texture === 'omega/' + BCL, J(g.lookAll(m)));
     const st = parse(run(g, src, 'state'));
     check('e: no error for the absent optional picture', st.errors.count === 0 && st.bodies.omega.pictures.find(p => p.texture === BCL2).error === null, J(st.errors));
+  });
+  guard('e: the other half\'s picture in the default light', () => {
+    const g = makeGame();
+    g.files[READY + '/beta/' + BCL2 + '.png'] = { w: 2048, h: 2048 };
+    const m = g.w.meshes[0], before = g.lookAll(m);
+    run(g, src, 'on');
+    let L = g.lookAll(m);
+    check('e default: BCL_02 present (beta): the other half shows it, its light as before; the top half lit', L[1].texture === 'beta/' + BCL2 &&
+      same(L[1].emissive, before[1].emissive) && same(L[1].point, before[1].point) && near4(L[0].emissive, want('emissive', 1, DEF_EMISSIVE[3])), J(L));
+    g.next = 2; step(g, 1);
+    L = g.lookAll(m);
+    check('e default: omega has no BCL_02: the other half exactly the game\'s look again', same(L[1], before[1]) && L[0].texture === 'omega/' + BCL, J(L));
+    run(g, src, 'off');
+    check('e default: off: both constants back', m.mats[0] === g.body && m.mats[1] === g.body2 && same(g.lookAll(m), before));
   });
   guard('e: a body without its picture', () => {
     const g = makeGame();
@@ -536,42 +704,56 @@ function checks(src) {
   });
 
   // ---- f. the slots in the other order, the thrown puck, the disc
-  guard('f: the hand reversed and a slot without a colour texture', () => {
+  for (const lm of [null, 'emissive-other']) guard('f: the hand reversed and a slot without a colour texture, light ' + (lm || 'default'), () => {
+    const P = 'f ' + (lm || 'default') + ': ';
     const g = makeGame({ handReversed: true, handExtraPlain: true });
+    if (lm) g.ctx.threeBodyPaintLight = lm;
+    const m = g.w.meshes[0], before = g.lookAll(m);
     run(g, src, 'on');
-    const m = g.w.meshes[0], L = g.lookAll(m);
-    check('f: slots in the other order: each by its own texture\'s name', L[0].texture === BCL2 && L[1].texture === 'beta/' + BCL &&
-      near4(L[0].emissive, want('emissive', 1, DEF_EMISSIVE[3])), J(L));
-    check('f: a slot whose material has no colour texture is left', m.mats[2] === g.plainMat);
+    const L = g.lookAll(m);
+    check(P + 'slots in the other order: each half by its own texture\'s name', L[0].texture === BCL2 && L[1].texture === 'beta/' + BCL &&
+      (lm ? near4(L[0].emissive, want('emissive', 1, DEF_EMISSIVE[3])) && same(L[1].emissive, before[1].emissive)
+        : same(L[0], before[0]) && m.mats[0] === g.body2 && near4(L[1].emissive, want('emissive', 1, DEF_EMISSIVE[3]))), J(L));
+    const bad = lookWrong(L, before, lm || 'emissive-top', 1, false);
+    check(P + 'each half exactly the levers of the mode', !bad.length, J(bad));
+    check(P + 'a slot whose material has no colour texture is left', m.mats[2] === g.plainMat);
   });
-  guard('f: the thrown puck and the disc', () => {
+  for (const lm of [null, 'emissive']) guard('f: the thrown puck and the disc, light ' + (lm || 'default'), () => {
+    const both = lm === 'emissive', P = 'f ' + (lm || 'default') + ': ';
     const g = makeGame();
+    if (lm) g.ctx.threeBodyPaintLight = lm;
     run(g, src, 'on');
     const pawn = g.w.pawns[0];
     pawn.hand = g.w.pucks[0]; step(g, 1);
     g.actor = g.flightActor(); pawn.hand = g.w.guns[0];
+    const fm = g.actor.mesh, fBefore = g.lookAll(fm);
     g.next = 2;
     step(g, 1);
-    const fm = g.actor.mesh;
     let L = g.lookAll(fm);
-    check('f: thrown puck: slot 0 (Body_2) keeps the game\'s BCL_02, slot 1 shows BCL of the body chosen when it left the hand',
-      L[0].texture === BCL2 && L[1].texture === 'beta/' + BCL && near4(L[0].emissive, want('emissive', 1, DEF_EMISSIVE[3])), J(L));
-    check('f: thrown puck: instances made by the component\'s routine over its own constants', fm.mats[0].by === 'component' && fm.mats[0].Parent === g.body2 && fm.mats[1].Parent === g.body);
+    check(P + 'thrown puck: slot 0 (Body_2) keeps the game\'s BCL_02, slot 1 shows BCL of the body chosen when it left the hand',
+      L[0].texture === BCL2 && L[1].texture === 'beta/' + BCL && near4(L[1].emissive, want('emissive', 1, DEF_EMISSIVE[3])) &&
+      (both ? near4(L[0].emissive, want('emissive', 1, DEF_EMISSIVE[3])) : same(L[0], fBefore[0])), J(L));
+    if (both) check(P + 'thrown puck: instances made by the component\'s routine over its own constants', fm.mats[0].by === 'component' && fm.mats[0].Parent === g.body2 && fm.mats[1].Parent === g.body);
+    else check(P + 'thrown puck: the top half (slot 1) in an instance by the component\'s routine; slot 0 keeps its very constant, nothing written',
+      fm.mats[1].by === 'component' && fm.mats[1].Parent === g.body && fm.mats[0] === g.body2 && !g.calls.some(c => c[0] === 'comp-mid' && c[1] === 'ProjectileMesh' && c[2] === 0));
     g.disc = g.discActor(1);
-    const dm = g.disc.mesh, mids = dm.mats.slice();
+    const dm = g.disc.mesh, mids = dm.mats.slice(), dBefore = g.lookAll(dm), e0 = entriesOf(mids[0]);
     step(g, 1);
     L = g.lookAll(dm);
-    check('f: disc: slot 1 shows beta\'s BCL, slot 0 the game\'s BCL_02', L[1].texture === 'beta/' + BCL && L[0].texture === BCL2, J(L));
-    check('f: disc: the game\'s own instances stay in the slots', dm.mats[0] === mids[0] && dm.mats[1] === mids[1] && dm.sets === 0);
-    check('f: the thrown puck is given its constants back once it is no longer the subject', fm.mats[0] === g.body2 && fm.mats[1] === g.body && fm.mats.length === 2);
+    check(P + 'disc: slot 1 shows beta\'s BCL, slot 0 the game\'s BCL_02', L[1].texture === 'beta/' + BCL && L[0].texture === BCL2, J(L));
+    check(P + 'disc: the top half takes no Emissive Color from this step; the other half: ' + (both ? 'no Emissive Color either' : 'its instance untouched'),
+      same(L[1].emissive, dBefore[1].emissive) && same(L[1].point, dBefore[1].point) && same(L[0], dBefore[0]) &&
+      (both || entriesOf(mids[0]) === e0 && writesOn(g, mids[0]).length === 0), J([L, writesOn(g, mids[0]).slice(0, 2)]));
+    check(P + 'disc: the game\'s own instances stay in the slots', dm.mats[0] === mids[0] && dm.mats[1] === mids[1] && dm.sets === 0);
+    check(P + 'the thrown puck is given its constants back once it is no longer the subject', fm.mats[0] === g.body2 && fm.mats[1] === g.body && fm.mats.length === 2);
     g.disc.PawnToRedeploy = g.w.pawns[2]; step(g, 10);
-    check('f: disc: its body changing (omega) shows', g.look(dm, 1).texture === 'omega/' + BCL);
+    check(P + 'disc: its body changing (omega) shows', g.look(dm, 1).texture === 'omega/' + BCL);
     const off = parse(run(g, src, 'off'));
     L = g.lookAll(dm);
-    check('f: off: the disc shows the game\'s textures and its own light', L[0].texture === BCL2 && L[1].texture === BCL && L.every(x => near4(x.emissive, DISC_EMISSIVE)), J(L));
-    check('f: off: the hand too', g.w.meshes[0].mats[0] === g.body && g.w.meshes[0].mats[1] === g.body2);
-    check('f: off: the reply lists what was put back', off.report && off.report.restored.length >= 2 && off.report.restored.every(x => x.restored === true || x.restored === 'not ours'), J(off.report && off.report.restored));
-    check('f: the disc slots were never given a material', !g.calls.some(c => c[0] === 'set-material' && c[1] === 'PuckStaticMesh'));
+    check(P + 'off: the disc shows the game\'s textures and its own light', L[0].texture === BCL2 && L[1].texture === BCL && L.every(x => near4(x.emissive, DISC_EMISSIVE)), J(L));
+    check(P + 'off: the hand too', g.w.meshes[0].mats[0] === g.body && g.w.meshes[0].mats[1] === g.body2);
+    check(P + 'off: the reply lists what was put back', off.report && off.report.restored.length >= 2 && off.report.restored.every(x => x.restored === true || x.restored === 'not ours'), J(off.report && off.report.restored));
+    check(P + 'the disc slots were never given a material', !g.calls.some(c => c[0] === 'set-material' && c[1] === 'PuckStaticMesh'));
   });
   guard('f: the thrown puck keeps its body for the whole flight', () => {
     const g = makeGame();
@@ -605,6 +787,7 @@ function checks(src) {
   // ---- variants of the engine
   guard('variant: the component routine missing', () => {
     const g = makeGame({ noCompRoutine: true });
+    g.ctx.threeBodyPaintLight = 'emissive';
     const m = g.w.meshes[0], before = g.lookAll(m);
     run(g, src, 'on');
     const st = parse(run(g, src, 'state'));
@@ -636,6 +819,7 @@ function checks(src) {
   });
   guard('variant: the routine makes its instance of another material', () => {
     const g = makeGame({ routineOtherParent: true });
+    g.ctx.threeBodyPaintLight = 'emissive';
     const m = g.w.meshes[0], before = g.lookAll(m);
     run(g, src, 'on');
     const st = parse(run(g, src, 'state'));
@@ -644,6 +828,7 @@ function checks(src) {
   });
   guard('variant: a component that does not take SetMaterial (no routine)', () => {
     const g = makeGame({ noCompRoutine: true, refuseSet: true });
+    g.ctx.threeBodyPaintLight = 'emissive';
     const m = g.w.meshes[0], before = g.lookAll(m);
     run(g, src, 'on');
     const st = parse(run(g, src, 'state'));
@@ -731,6 +916,7 @@ function checks(src) {
     const r = parse(run(g, src, 'on'));
     check('g: on in the new world: installed, one timer, its hand painted', r.installed === true && g.timers.length === 1 && g.look(g.w.meshes[0], 0).texture === 'beta/' + BCL);
     const g2 = makeGame();
+    g2.ctx.threeBodyPaintLight = 'emissive';
     run(g2, src, 'on');
     g2.newWorld(true); step(g2, 1);
     const st = parse(run(g2, src, 'state'));
@@ -738,6 +924,7 @@ function checks(src) {
   });
   guard('g: a second on', () => {
     const g = makeGame();
+    g.ctx.threeBodyPaintLight = 'emissive';
     run(g, src, 'on');
     const first = g.w.meshes[0].mats.slice();
     const r = parse(run(g, src, 'on'));
@@ -857,13 +1044,13 @@ function checks(src) {
   guard('the version', () => {
     const g = makeGame();
     run(g, src, 'on');
-    check('state names version 3', parse(run(g, src, 'state')).version === 3);
+    check('state names version 4', parse(run(g, src, 'state')).version === 4);
   });
 
   return { passed, failed };
 }
 
-// ---- h. the old fault, seen by this stand-in: version 2 and version 3 in the second body's scenario
+// ---- h. the old fault, seen by this stand-in: version 2 and version 4 in the second body's scenario
 function secondBody(src) {
   const g = makeGame({ gameMids: [1] });
   g.control = 1; g.next = 2;
@@ -877,7 +1064,7 @@ function secondBody(src) {
 
 // ---- faults put in on purpose (in memory); each must fail at least one check
 const FAULTS = [
-  // the instance (version 3)
+  // the instance (version 3 on)
   ['instanceOf: the parent check dropped', "&&read(()=>mid.Parent)===mat&&", "&&"],
   ['instanceOf: the check that the slot holds the instance dropped', "&&read(()=>r.comp.GetMaterial(r.slot))===mid))", "))"],
   ['the library route taken for a dynamic slot material (version 2\'s fault)', "if(isDynamic(mat)){r.obj=mat;r.made=false;r.route='game-instance';return mat;}",
@@ -889,14 +1076,30 @@ const FAULTS = [
     "const pic=picture(target,r.kind===OPTIONAL?r.texName.slice(0,-3):r.texName,r.kind);"],
   ['slots chosen by index, not by texture name', "const pic=picture(target,r.texName,r.kind);", "const pic=picture(target,Array.from(pictures[target].keys())[r.slot]||r.texName,r.kind);"],
   ['the light only on the painted slot', "const obj=hasPaint||levers.length?instanceOf(r):null;", "const obj=hasPaint?instanceOf(r):null;"],
-  ['Emissive Color written on the disc', "part==='disc'?MODES[light].filter(k=>k!=='emissive'):MODES[light]", "MODES[light]"],
+  ['Emissive Color written on the disc', "k=>!(part==='disc'&&k==='emissive')", "k=>true"],
+  // the halves (version 4)
+  ['the two halves swapped in leversFor', "MODES[light][kind==='bcl'?0:1]", "MODES[light][kind==='bcl'?1:0]"],
+  ['the half ignored (the top half\'s list for both)', "MODES[light][kind==='bcl'?0:1]", "MODES[light][0]"],
+  ['emissive-top also writes the other half', "'emissive-top':[['emissive'],[]]", "'emissive-top':[['emissive'],['emissive']]"],
+  ['point-other also writes the top half', "'point-other':[[],['point']]", "'point-other':[['point'],['point']]"],
+  ['the paired mode swapped', "'emissive-top-point-other':[['emissive'],['point']]", "'emissive-top-point-other':[['point'],['emissive']]"],
+  ['the default changed back to emissive', "DEFAULT_LIGHT='emissive-top'", "DEFAULT_LIGHT='emissive'"],
+  ['the default changed to none', "DEFAULT_LIGHT='emissive-top'", "DEFAULT_LIGHT='none'"],
+  ['Emissive Color written on the disc in a per-half mode', "k=>!(part==='disc'&&k==='emissive')", "k=>!(part==='disc'&&k==='emissive'&&light.indexOf('-')<0)"],
+  ['the half chosen by slot index, not by texture name', "const levers=leversFor(r.part,r.kind)", "const levers=leversFor(r.part,r.slot===0?'bcl':'bcl-02')"],
+  ['light.top and light.other swapped in the state', "top:MODES[light][0].join('+'),other:MODES[light][1].join('+')", "top:MODES[light][1].join('+'),other:MODES[light][0].join('+')"],
+  ['an unknown light word accepted', "if(!MODE_NAMES.includes(mode))return finish(", "if(false)return finish("],
+  ['an unknown light word answered without the modes', "unknown light ('+MODE_NAMES.join(', ')+')'", "unknown light'"],
+  ['a dropped lever written back only into an instance of ours', "if(r.obj&&valid(r.obj))r.obj.SetVectorParameterValue(LEVERS[k].name,r.lights[k].before);",
+    "if(r.obj&&valid(r.obj)&&r.made)r.obj.SetVectorParameterValue(LEVERS[k].name,r.lights[k].before);"],
+  ['the version', "const VERSION=4,", "const VERSION=3,"],
   ['the fourth number not kept', "Number.isFinite(alpha)?alpha:1", "1"],
   ['the point light at the emissive strength', "strength:30}", "strength:10}"],
   ['a HUE number off', "const HUE=[[1,0.9911,0.0018],[0,0.557,1]", "const HUE=[[1,0.9911,0.0018],[0,0.6,1]"],
   ['a light written although its value before could not be read', "const before=readLight(obj,k);", "const before=readLight(obj,k)||colour(0,0,0,1);"],
   ['the light word not applied', "  light=mode;\n  tick(true);", "  tick(true);"],
   ['global.threeBodyPaintLight ignored', "let light=typeof asked==='string'&&MODE_NAMES.includes(asked)?asked:DEFAULT_LIGHT;", "let light=DEFAULT_LIGHT;"],
-  ['the default light is both', "DEFAULT_LIGHT='emissive'", "DEFAULT_LIGHT='both'"],
+  ['the default light is both', "DEFAULT_LIGHT='emissive-top'", "DEFAULT_LIGHT='both'"],
   ['a light dropped by a word not written back', "    if(r.obj&&valid(r.obj))r.obj.SetVectorParameterValue(LEVERS[k].name,r.lights[k].before);\n", ""],
   // give-back
   ['give-back does not write the texture back', "    if(r.paint!==null){\n     obj.SetTextureParameterValue(COLOUR,r.origTex);", "    if(r.paint!==null){\n"],
@@ -948,9 +1151,9 @@ if (!V2) console.log('PROOF h NOT RUN: version 2 could not be read (git show ' +
 else {
   const a = secondBody(V2), b = secondBody(SRC);
   console.log('PROOF h (second body, the game\'s instances in the hand slots): version 2 -> look ' + J(a.look) + ', its own read-back ' + J([a.shows, a.readsBack]));
-  console.log('PROOF h: version 3 -> look ' + J(b.look) + ', its own read-back ' + J([b.shows, b.readsBack]));
+  console.log('PROOF h: version 4 -> look ' + J(b.look) + ', its own read-back ' + J([b.shows, b.readsBack]));
   proofOk = a.look.material === 'default-material' && a.readsBack === true && b.look.material === 'ok' && b.look.texture === 'omega/' + BCL;
-  console.log('PROOF h: ' + (proofOk ? 'the stand-in draws version 2 as the default material while version 2 says it reads back; version 3 shows the picture' : 'NOT SHOWN'));
+  console.log('PROOF h: ' + (proofOk ? 'the stand-in draws version 2 as the default material while version 2 says it reads back; version 4 shows the picture' : 'NOT SHOWN'));
 }
 let caught = 0;
 for (const [name, from, to] of FAULTS) {

@@ -30,7 +30,11 @@
 //   003 and 004: red and blue). On the second body's puck, after the puck had moved that body and the player had gone
 //   over to it, the slots already held dynamic instances the GAME had made there (reply 47: their outer is the item's
 //   own ItemMesh, parents ..._Body and ..._Body_2, own entries Erosion Min 0, Erosion Progress 1, Clone Filter Weight 0;
-//   none of those names is set on a puck by the script bundle, so the game's native side or a Blueprint writes them).
+//   none of those names stands in the script bundle, but the bundle has a writer that takes its names from data:
+//   JSGC_WeaponGameplayCue (READ shipping-bundle.js 53846-53912) writes its ScalarMaterialParameters on every
+//   material of the weapon's item mesh, each tick, with SetScalarParameterValueOnMaterials, and reads the values
+//   it starts from with K2_GetScalarParameterValue on a fresh instance of the base material. That this cue wrote
+//   those three is INFERRED).
 //   Version 2 made its instance OF that instance. Pictures 005 and 006 show the puck as a grey chequered block while
 //   the step's own read-back said all was well; INFERRED cause: the engine takes only a material or a constant
 //   instance as an instance's parent, so that instance had none and drew the engine's default material. And after off
@@ -70,15 +74,27 @@
 // game sets nothing: the core is dark but for a small orange glow (picture threebody8 001 enlarged). The constant
 // instance of the other half carries a light of its own kind, Point Light Radius 7, Point Light Weight 0.3 and a
 // Point Light Position, and the master's 'Point Light Color' is (30, 10, 0.1, 0), an orange (MEASURED threebody7c
-// reply 6). Which of the two makes the light the owner means is NOT MEASURED, so both can be written and the test
-// session pictures each:
+// reply 6). Which of the two makes the light the owner means is NOT MEASURED, and neither is which half's material
+// draws the middle of the puck, so either can be written on either half and the test session pictures each:
 //   emissive  'Emissive Color' = the body's hue at 10 (the game's own largest channel on the landed puck); hand and
 //             flight only: on the disc it is the colours step's, never written here.
 //   point     'Point Light Color' = the body's hue at 30 (the master's own largest channel); hand, flight and disc.
 // Hue: the glow of the owner's pictures, the very numbers of mod/three-body-colours.js 64 (the offline test compares
 // the two files). The value's fourth number is kept as it was. A parameter whose value before cannot be read is not
-// written (it could not be given back). Which of them are written: global.threeBodyPaintLight (none, emissive, point,
-// both) when a start sets it, else emissive; the words light-<that> change it while the step runs.
+// written (it could not be given back).
+// Where they are written, the light mode (from version 4 per half; a half is told by its colour texture, as above):
+//   none             nothing
+//   emissive         emissive on both halves          point            point on both halves
+//   both             both on both halves
+//   emissive-top     emissive on the top half only    emissive-other   emissive on the other half only
+//   point-top        point on the top half only       point-other      point on the other half only
+//   emissive-top-point-other   emissive on the top half and point on the other: each on the half whose own material
+//                    sets that kind of light up (MEASURED threebody7c reply 6: ..._Body carries the Emiss scalars,
+//                    ..._Body_2 the Point Light ones)
+// The mode: global.threeBodyPaintLight when a start sets it to one of these, else emissive-top, which writes nothing at
+// all on the other half (the owner: "the bottom or right half should be the original color"); the words light-<mode>
+// change it while the step runs. A light the new mode no longer writes on a half is written back there to its value
+// from before.
 //
 // A body whose picture is missing or failed to load keeps the game's look in that slot. Pictures are loaded with
 // UKismetRenderingLibrary.ImportFileAsTexture2D (MEASURED threebody7c 5), each file once per install, and kept
@@ -101,7 +117,7 @@
 //   on     installs (an earlier install is put back and ended first: a second on leaves one timer).
 //   off    every slot given back, the timer ended, the pictures let go.
 //   state  per body what loaded, what each slot carries now, every change (the last 24) and every error (the last 8).
-//   light-none, light-emissive, light-point, light-both   which light parameters are written, from the next look on.
+//   light-<mode>   which light parameters are written on which half (the modes above), from the next look on.
 // A new world (or controller, or a roster that is not the install's three) ends the step at its next look: what can
 // still be reached is given back, what went with the world is counted as gone. An item that goes away is forgotten.
 // Labels are lower-case and hyphenated, and folder and file-name parts are spelled in character codes, on purpose: the
@@ -112,7 +128,7 @@
  if(typeof GWorld==='undefined')return 'Aux';
  const word=String(global.scriptStageWord||'on');
  global.scriptStageWord='';
- const VERSION=3,LOOK_MS=1,CHECK_MS=50,PUCK_SLOT=32,MAX_SLOTS=8,MAX_COMPS=4,HAND_MEMORY_MS=1000,MAX_REAPPLY=20,REAPPLY_WINDOW_MS=5000,MAX_RELOAD=3;
+ const VERSION=4,LOOK_MS=1,CHECK_MS=50,PUCK_SLOT=32,MAX_SLOTS=8,MAX_COMPS=4,HAND_MEMORY_MS=1000,MAX_REAPPLY=20,REAPPLY_WINDOW_MS=5000,MAX_RELOAD=3;
  const KEEP_CHANGES=24,KEEP_ERRORS=8,MAX_RECORDS=48,MAX_REPLY=6900;
  const COLOUR='Base Color + Linework';
  const C=a=>String.fromCharCode.apply(null,a);
@@ -125,8 +141,11 @@
  const HUE=[[1,0.9911,0.0018],[0,0.557,1],[1,0.0018,0]];
  const LEVERS={emissive:{name:'Emissive Color',strength:10},
   point:{name:C([80,111,105,110,116,32,76,105,103,104,116,32,67,111,108,111,114]),strength:30}};
- const MODES={none:[],emissive:['emissive'],point:['point'],both:['emissive','point']};
- const MODE_NAMES=Object.keys(MODES),DEFAULT_LIGHT='emissive';
+ // Per mode: the levers written on the top half, and those written on the other half.
+ const MODES={none:[[],[]],emissive:[['emissive'],['emissive']],point:[['point'],['point']],both:[['emissive','point'],['emissive','point']],
+  'emissive-top':[['emissive'],[]],'emissive-other':[[],['emissive']],'point-top':[['point'],[]],'point-other':[[],['point']],
+  'emissive-top-point-other':[['emissive'],['point']]};
+ const MODE_NAMES=Object.keys(MODES),DEFAULT_LIGHT='emissive-top';
  const OPTIONAL='bcl-02';   // the other half: painted only where a picture for it is there
  const read=(f,d=null)=>{try{const v=f();return v===undefined?d:v;}catch(e){return d;}};
  const valid=o=>!!o&&(typeof IsValidUObject!=='function'||read(()=>IsValidUObject(o),false)===true);
@@ -169,14 +188,14 @@
  }
  if(word.indexOf('light-')===0){
   const mode=word.slice(6);
-  if(!MODE_NAMES.includes(mode))return finish({step:STEP,error:'ERROR: unknown light (none, emissive, point, both)'});
+  if(!MODE_NAMES.includes(mode))return finish({step:STEP,error:'ERROR: unknown light ('+MODE_NAMES.join(', ')+')'});
   if(!existing||read(()=>existing.isActive(),false)!==true||typeof existing.setLight!=='function')
    return finish({step:STEP,present:!!existing,active:false,light:null});
   let took=null;
   try{took=existing.setLight(mode);}catch(e){took=bad(e);}
   return finish({step:STEP,present:true,active:true,light:mode,took:took,report:reportOf(existing)});
  }
- if(word!=='on')return finish({step:STEP,error:'ERROR: unknown word (on, off, state, light-none, light-emissive, light-point, light-both)'});
+ if(word!=='on')return finish({step:STEP,error:'ERROR: unknown word (on, off, state, light-<mode>)'});
  // A second on: the earlier install is put back and ended first, whatever this one then finds.
  let earlier=null;
  if(existing){try{existing.dispose('replaced');earlier=true;}catch(e){earlier=bad(e);}}
@@ -298,8 +317,9 @@
   return null;
  }
  const wantLight=(lever,b,alpha)=>{const s=LEVERS[lever].strength,h=HUE[b];return colour(h[0]*s,h[1]*s,h[2]*s,Number.isFinite(alpha)?alpha:1);};
- // On the landed disc 'Emissive Color' is written by mod/three-body-colours.js: never here.
- const leversFor=part=>part==='disc'?MODES[light].filter(k=>k!=='emissive'):MODES[light];
+ // The levers of the mode for a slot of that half. On the landed disc 'Emissive Color' is written by
+ // mod/three-body-colours.js: never here.
+ const leversFor=(part,kind)=>MODES[light][kind==='bcl'?0:1].filter(k=>!(part==='disc'&&k==='emissive'));
 
  // ---- one slot
  function forget(r,why){
@@ -416,7 +436,7 @@
   if(r['not-taken'])return;
   if(target===null)return;          // no body to show (a swap under way): the slot stays as it is
   const pic=picture(target,r.texName,r.kind);
-  const levers=leversFor(r.part).filter(k=>!r.skipped[k]);
+  const levers=leversFor(r.part,r.kind).filter(k=>!r.skipped[k]);
   const hasPaint=!!pic.tex;
   const needPaint=hasPaint&&(r.paint!==target||r.set!==pic.tex);
   const dropPaint=!hasPaint&&r.paint!==null;
@@ -611,7 +631,8 @@
    return {step:STEP,version:VERSION,installed:true,active:!disposed,'ended-why':endedWhy,'folder-source':rootSource,
     'attached-to':'timer: setInterval '+LOOK_MS+' ms, one look per engine frame, the full tick at once on a change and every '+CHECK_MS+' ms',
     looks:{runs,looks,'full-ticks':fullTicks,'on-change':changeTicks},'ms-running':now(),'in-control':inControl,next:nextIndex,
-    light:{mode:light,source:lightSource,emissive:[LEVERS.emissive.name,LEVERS.emissive.strength],point:[LEVERS.point.name,LEVERS.point.strength]},
+    light:{mode:light,top:MODES[light][0].join('+'),other:MODES[light][1].join('+'),source:lightSource,
+     emissive:[LEVERS.emissive.name,LEVERS.emissive.strength],point:[LEVERS.point.name,LEVERS.point.strength]},
     'puck-key':{present:!!key,'last-choice-to':choice&&typeof choice==='object'?read(()=>choice.to):null},
     bodies:per,slots:records.map(slotRow),restored:restoredAtEnd,counts:Object.assign({},counts),
     changes:{total:changeCount,last:changes.slice()},errors:{count:errors.count,last:errors.last.slice()}};

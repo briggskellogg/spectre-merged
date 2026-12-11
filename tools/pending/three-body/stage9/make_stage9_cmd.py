@@ -7,10 +7,12 @@ after, the listing of the files under runtime\\puck-textures before and after (n
 pictures-folder count, the copies of the readiness reply, the setup result and the bridge log). The patch stays stage
 3's session-runner.patch (the runner only). Changed: the tag (threebody9), the header's words, the required files (the
 three ready pictures of the top half, T_DualityPuck_BCL, instead of six; the stage 9 reader), the stage list
-(tools/read-three-body-stage9.py PLAN, the list the reader reads replies by), the reader. Added: a read-only check that
+(tools/read-three-body-stage9.py PLAN, the list the reader reads replies by; for version 4 of the step, nine light modes,
+each with its series of four pictures), the reader. Added: a read-only check that
 no ready picture of the other half (T_DualityPuck_BCL_02) is there without the owner's painted copy of it (the owner's
 words: the other half keeps the game's colour; tools/prepare-puck-textures.py merge makes one only from the owner's
-copy). Every replacement must match exactly the stated number of times.
+copy). Every replacement must match exactly the stated number of times. It stops, writing nothing, when a line of the
+command would pass 8,000 characters (cmd.exe cuts a line at 8,191), and prints the longest line's length.
 
 usage: python make_stage9_cmd.py <project folder>   (writes <project folder>/tools/pending/three-body/stage9/run-stage9.cmd)"""
 import importlib.util
@@ -44,10 +46,15 @@ P put-away:2|KW arm|P take-out:4|P read|P page-2|KW state|S shot-c1-game-2:1
 PAINT on:2|PAINT state|KW state|S shot-c1-paint-2:1
 P put-away:2|KW arm|P take-out:4|PAINT state|KW state|S shot-c1-paint-1:1
 PAINT light-none|PAINT state|KW state|S series-4-130-light-none:1
+PAINT light-emissive-top|PAINT state|KW state|S series-4-130-light-emissive-top:1
+PAINT light-emissive-other|PAINT state|KW state|S series-4-130-light-emissive-other:1
+PAINT light-point-top|PAINT state|KW state|S series-4-130-light-point-top:1
+PAINT light-point-other|PAINT state|KW state|S series-4-130-light-point-other:1
+PAINT light-emissive-top-point-other|PAINT state|KW state|S series-4-130-light-emissive-top-point-other:1
 PAINT light-emissive|PAINT state|KW state|S series-4-130-light-emissive:1
 PAINT light-point|PAINT state|KW state|S series-4-130-light-point:1
 PAINT light-both|PAINT state|KW state|S series-4-130-light-both:1
-PAINT light-emissive
+PAINT light-emissive-top
 P read|P page-2
 P put-away:4|KW state|P watch|P watched|P page-2|PAINT state|F read|KW state|CR state
 P take-out:3|P read|P page-2|PAINT state|KW state|S shot-c2-paint-1:1
@@ -77,8 +84,9 @@ for s in numbered:
     assert parts[1].startswith('mod/probe/') or parts[1] == 'mod/candidate/three-body-puck-paint.js', s
 # The only step the session sends is the paint step, by its words; neither setup step is sent or copied.
 assert not [s for s in stages if 'three-body-colours.js' in s or 'three-body-puck-key.js' in s or ':install' in s]
-assert sorted(set(s for s in stages if s.startswith(PAINT))) == sorted([PAINT + w for w in ('state', 'on:2', 'off:1', 'light-none', 'light-emissive',
-                                                                                          'light-point', 'light-both')])
+MODES = ('none', 'emissive-top', 'emissive-other', 'point-top', 'point-other', 'emissive-top-point-other', 'emissive', 'point', 'both')
+assert tuple(reader.LIGHTS) == MODES and sorted(reader.MODES) == sorted(MODES) and reader.DEFAULT == 'emissive-top' and reader.VERSION == 4
+assert sorted(set(s for s in stages if s.startswith(PAINT))) == sorted([PAINT + w for w in ('state', 'on:2', 'off:1')] + [PAINT + 'light-' + m for m in MODES])
 assert stages.count(PAINT + 'on:2') == 1 and stages.count(PAINT + 'off:1') == 1
 assert stages[0] == 'threebody' and stages[-2:] == ['threebody', 'leave'] and stages.count('reenter') == 1 and stages.count('gate') == 2
 i_on, i_off, i_re = stages.index(PAINT + 'on:2'), stages.index(PAINT + 'off:1'), stages.index('reenter')
@@ -86,7 +94,12 @@ gates = [i for i, s in enumerate(stages) if s == 'gate']
 assert i_on < gates[0] < i_off < i_re < gates[1]
 # Every light word with the step on, before the gate; the default light again before the gate.
 lights = [i for i, s in enumerate(stages) if s.startswith(PAINT + 'light-')]
-assert all(i_on < i < gates[0] for i in lights) and stages[lights[-1]] == PAINT + 'light-emissive'
+assert all(i_on < i < gates[0] for i in lights) and stages[lights[-1]] == PAINT + 'light-emissive-top'
+assert [stages[i][len(PAINT + 'light-'):] for i in lights] == list(MODES) + ['emissive-top']
+# Each light word is followed by the step's state, the key-walk state and its own series of 4 pictures 130 ms apart.
+for i in lights[:-1]:
+    m = stages[i][len(PAINT + 'light-'):]
+    assert stages[i + 1:i + 4] == [PAINT + 'state', KW + 'state', S + 'series-4-130-light-%s:1' % m], stages[i:i + 4]
 # Before on: the game's look of both next bodies. Every picture right after a key-walk 'state'; every picture with the
 # step on also right after the step's 'state'; nothing of the step after the leave but 'state'.
 shots = [i for i, s in enumerate(stages) if s.startswith(S + 'shot-') or s.startswith(S + 'series-')]
@@ -96,7 +109,7 @@ for i in shots:
         assert stages[i - 2] == PAINT + 'state', stages[i]
 for label in ('c1-game-1', 'c1-game-2'):
     assert stages.index(S + 'shot-%s:1' % label) < i_on
-assert reader.SHOTS[:4] == ['c1-game-1', 'c1-game-2', 'c1-paint-2', 'c1-paint-1'] and len(reader.SHOTS) == 27
+assert reader.SHOTS[:4] == ['c1-game-1', 'c1-game-2', 'c1-paint-2', 'c1-paint-1'] and len(reader.SHOTS) == 11 + 4 * len(MODES)
 assert not [s for s in stages[i_re:] if s.startswith(PAINT) and s != PAINT + 'state']
 # A series must have ended before the next stage: its last picture is (count - 1) x gap ms after its first, which the
 # probe takes before it replies; the runner then waits the stage's trailing seconds (tools/run-hands-off-session.ps1
@@ -155,13 +168,15 @@ HEADER = ['@echo off',
           'rem (the launcher\'s in-game setup with the travel word; the launch target stays v68) with stage 3\'s session-runner.patch',
           'rem (the runner only). The live launcher puts mod\\three-body-puck-key.js and mod\\three-body-colours.js into the setup\'s',
           'rem step list itself (checked read-only below; else nothing starts) and must not name the paint step (checked too).',
-          'rem The session sends version 3 of the candidate step mod\\candidate\\three-body-puck-paint.js by the runner\'s script',
-          'rem stage (words on, state, light-none, light-emissive, light-point, light-both, off; it loads the pictures under',
-          'rem runtime\\puck-textures\\ready and writes nothing): the top half of the puck and its light in the colour of the body',
-          'rem the puck will move, the other half the game\'s (no ready picture of it without the owner\'s copy: checked below).',
-          'rem The probes take the puck out, press the puck key by its action name (key-walk arm), read the puck\'s materials and',
-          'rem take pictures of the screen (single pictures, and series of four for each light); the gate throws with the step on',
-          'rem while the textures probe watches; then off; then a second range entry without the step, gate included (the control).',
+          'rem The session sends version 4 of the candidate step mod\\candidate\\three-body-puck-paint.js by the runner\'s script',
+          'rem stage (words on, state, off and light-<mode> for nine light modes: none, emissive-top, emissive-other, point-top,',
+          'rem point-other, emissive-top-point-other, emissive, point, both; it loads the pictures under runtime\\puck-textures\\ready',
+          'rem and writes nothing): the top half of the puck and its light in the colour of the body the puck will move, the other',
+          'rem half the game\'s (no ready picture of it without the owner\'s copy: checked below). On its default light, emissive-top,',
+          'rem the step writes nothing on the other half. The probes take the puck out, press the puck key by its action name',
+          'rem (key-walk arm), read the puck\'s materials and take pictures of the screen (single pictures on the default light, and',
+          'rem a series of four for each light mode); the gate throws with the step on (the default light) while the textures probe',
+          'rem watches; then off; then a second range entry without the step, gate included (the control).',
           'rem Terms: terms.md here. Made by make_stage9_cmd.py from ..\\stage8\\run-stage8.cmd. The patch is taken out again',
           'rem afterwards; the runner, the launcher and the readiness step are checked by their hashes.',
           'rem It is started only on the owner\'s go-ahead; one go-ahead covers this one launch.',
@@ -214,8 +229,13 @@ for kept in ('if exist logs\\hands-off-%TAG%.txt (echo', 'tasklist.exe', 'apply 
 o = [text.index(x) for x in ('the live launcher puts mod/three-body-puck-key.js', 'three-body-puck-paint" tools', 'ready\\%%B\\T_DualityPuck_BCL_02.png if not', 'set "GIT=git"')]
 assert o == sorted(o), o
 assert all(ord(ch) < 128 for ch in text) and '\t' not in text
+# cmd.exe cuts a line at 8,191 characters: no line of the command may pass 8,000.
+LIMIT = 8000
 longest = max(len(l) for l in text.split('\n'))
-assert longest < 8000, longest
+if longest > LIMIT:
+    row = max(text.split('\n'), key=len)
+    sys.exit('STOPPED, nothing written: line %d of the command is %d characters, over %d (cmd.exe cuts a line at 8,191): %s ... %s'
+             % (text.split('\n').index(row) + 1, longest, LIMIT, row[:60], row[-60:]))
 with io.open(os.path.join(here, 'run-stage9.cmd'), 'w', encoding='ascii', newline='') as handle:
     handle.write(text.replace('\n', '\r\n'))
 total = sum(WAIT.get(s, 0) for s in stages) + sum(int(s.split(':')[3]) for s in numbered if len(s.split(':')) == 4)
