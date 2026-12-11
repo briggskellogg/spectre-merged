@@ -1,0 +1,47 @@
+diff --git a/tools/start-merged.ps1 b/tools/start-merged.ps1
+index 954c798..8d63c2f 100644
+--- a/tools/start-merged.ps1
++++ b/tools/start-merged.ps1
+@@ -37,13 +37,32 @@ if ($threeBodyBatch) { Write-Output "Three bodies through the in-game setup (bui
+ # again every tick for up to ten seconds (flag 1) until its reply holds the step's check text, as it does for the
+ # readiness step; a step that never installs stops the setup with its reply in logs/range-setup-result.txt.
+ # The step list for two bodies (tools/range-setup-manifest.ps1) is not changed by this.
++# The paint of the puck in hand goes in too, after the colours (session threebody10). The paint step
++# (mod/candidate/three-body-puck-paint.js) takes the project folder and the light mode from two globals, and a
++# small step written here at every start sets them first: runtime/three-body-paint-root.js, the folder spelled in
++# character codes because the engine rewrites reflected names in script text, string literals included. It holds
++# this machine's folder, so it is made here and stays out of the repository. The pictures are
++# runtime/puck-textures/ready/<body>/T_DualityPuck_BCL.png; a body without one keeps the game's puck, and the
++# start says so. The paint step installs without them (it loads a picture when it first needs it).
+ function Add-ThreeBodySetupSteps([string]$Path, [string]$Root) {
+     $q = [char]34
++    # The step that hands the paint step its folder and its light mode (see above).
++    $rootStep = 'runtime/three-body-paint-root.js'
++    $codes = ($Root.Replace('\', '/').TrimEnd('/').ToCharArray() | ForEach-Object { [int]$_ }) -join ','
++    $rootText = "(function(){`n if(typeof GWorld==='undefined')return 'Aux';`n global.threeBodyPaintRoot=String.fromCharCode($codes);`n global.threeBodyPaintLight='emissive-top';`n return JSON.stringify({step:'three-body-paint-root',installed:true,length:global.threeBodyPaintRoot.length});`n})();`n"
++    [IO.File]::WriteAllText((Join-Path $Root $rootStep), $rootText, [Text.UTF8Encoding]::new($false))
++    foreach ($body in 'alpha', 'beta', 'omega') {
++        if (!(Test-Path -LiteralPath (Join-Path $Root "runtime/puck-textures/ready/$body/T_DualityPuck_BCL.png") -PathType Leaf)) {
++            Write-Output "Three bodies: no puck picture for $body (runtime\puck-textures\ready\$body\T_DualityPuck_BCL.png); its puck keeps the game's green."
++        }
++    }
+     # The colour step's check holds the step's name: a reply of that step that did not install can carry
+     # "installed":true inside its report, and the bridge looks for the check text anywhere in the reply.
+     $steps = @(
+         @('mod/three-body-puck-key.js', "${q}installed${q}:true"),
+-        @('mod/three-body-colours.js', "${q}step${q}:${q}three-body-colours${q},${q}installed${q}:true")
++        @('mod/three-body-colours.js', "${q}step${q}:${q}three-body-colours${q},${q}installed${q}:true"),
++        @($rootStep, "${q}step${q}:${q}three-body-paint-root${q},${q}installed${q}:true"),
++        @('mod/candidate/three-body-puck-paint.js', "${q}step${q}:${q}three-body-puck-paint${q},${q}installed${q}:true")
+     )
+     foreach ($step in $steps) { if (!(Test-Path -LiteralPath (Join-Path $Root $step[0]) -PathType Leaf)) { throw "Three bodies: the setup step $($step[0]) is missing." } }
+     $lines = [Collections.Generic.List[string]]::new()
+@@ -243,7 +262,7 @@ try {
+         if ($effectsResult.candidate -ne $presentationStatusVersion) { throw 'The loaded weapon presentation build does not match the selected build.' }
+         $readyLine = Get-Content -LiteralPath (Join-Path $root 'logs/range-setup-result.txt') | Where-Object { $_ -match 'finish-practice-readiness\.js\tok\t' } | Select-Object -Last 1
+         if ($readyLine) { ($readyLine -split "`t")[4] | Set-Content -LiteralPath (Join-Path $root 'logs/practice-readiness-latest.json') }
+-        if ($threeBodyBatch) { Write-Output "Three-body practice range loaded ($RecoveryMode, v$($selectedBuild.version)): $($life.total) setup steps ran in-game in $($life.setupMs) ms. Swapping and the puck go round the three bodies. With the puck out, the puck key again switches the puck to the other teammate. The puck's arcs and trail and the waiting bodies' markers show the colour of the body: alpha yellow, beta blue, omega red. The puck's shell stays the game's green." }
++        if ($threeBodyBatch) { Write-Output "Three-body practice range loaded ($RecoveryMode, v$($selectedBuild.version)): $($life.total) setup steps ran in-game in $($life.setupMs) ms. Swapping and the puck go round the three bodies. With the puck out, the puck key again switches the puck to the other teammate. The puck's arcs and trail and the waiting bodies' markers show the colour of the body: alpha yellow, beta blue, omega red. The top half of the puck in hand and the light in its middle take the colour of the body the puck will move; the other half stays the game's green." }
+         else { Write-Output "Original two-body practice range loaded ($RecoveryMode, v$($selectedBuild.version)): $($life.total) setup steps ran in-game in $($life.setupMs) ms. Recovery is incomplete; see SPECTRE-MERGED.md for verified behavior and remaining issues." }
+         $session.state='range'
+         Write-PracticeSession $session $runtime
