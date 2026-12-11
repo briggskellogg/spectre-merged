@@ -75,6 +75,15 @@ for spec in modes:
     body = body.replace(REAL, STAND)
     if count != 1 or 'run-hands-off-session.ps1 -Tag' in body or body.count(STAND) != 1:
         raise SystemExit('REFUSED: the runner line was rewritten %d times; nothing is run' % count)
+    # The command itself stops while a game process runs (the owner may be playing during a dry run). In every mode
+    # but 'guard' the one line that looks for a game process is rewritten to look for a name no process has; the mode
+    # 'guard' keeps the real line, so it shows the command's own stop when a game process is running.
+    guard_real = 'find.exe" /i "Spectre"'
+    if mode != 'guard':
+        guards = body.count(guard_real)
+        if guards != 1:
+            raise SystemExit('REFUSED: the game-process guard was found %d times; nothing is run' % guards)
+        body = body.replace(guard_real, 'find.exe" /i "NoProcessHasThisNameInADryRun"')
     with open(command, 'w', encoding='ascii', newline='') as handle:
         handle.write(body)
     stand = os.path.join(work, 'tools', 'standin-runner.ps1')
