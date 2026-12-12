@@ -1,0 +1,110 @@
+diff --git a/tools/run-hands-off-session.ps1 b/tools/run-hands-off-session.ps1
+--- a/tools/run-hands-off-session.ps1
++++ b/tools/run-hands-off-session.ps1
+@@ -108,7 +108,8 @@
+       [int]$IdleSeconds = 20, [int]$BuildVersion = 0, [switch]$KeepOpen, [switch]$Visible, [switch]$DirectRange,
+       [switch]$Audible, [switch]$Force, [switch]$HoldHandoff, [switch]$AimOriginalFirst,
+       [string]$Kits = '', [string]$KitPass = 'asis', [string]$MasterVolume = '', [string]$MenuStages = '', [string]$LoadStages = '', [switch]$NoNotice, [switch]$Overwrite,
+-      [switch]$MatchExperiment, [string]$MatchTravel = 'travel', [int]$MatchLoadSeconds = 180, [int]$MatchWatchSeconds = 150, [string]$MatchPictures = 'series-6-25000-match')
++      [switch]$MatchExperiment, [string]$MatchTravel = 'travel', [int]$MatchLoadSeconds = 180, [int]$MatchWatchSeconds = 150, [string]$MatchPictures = 'series-6-25000-match',
++      [string]$MatchStages = '')
+ $ErrorActionPreference = 'Stop'
+ # Started with -File, a comma-separated list arrives as one string, not an array.
+ $Stages = @($Stages | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+@@ -116,6 +117,17 @@
+ if ($MatchExperiment -and $MatchTravel -notmatch '^travel(-guess|-[A-Za-z]+_P|-(level|console)-(long|short)-[A-Za-z]+_P)?$') { throw "-MatchTravel '$MatchTravel' is not a travel word of mod/probe/match-load.js." }
+ if ($MatchExperiment -and $MatchPictures -notmatch '^[A-Za-z0-9._-]*$') { throw "-MatchPictures '$MatchPictures' refused." }
+ if ($MatchExperiment) { $Stages = @(); $LoadStages = '' }
++# Session matchmove1 (tools/pending/match/move1/session.patch, for that session only): -MatchStages, a comma list run on the
++# match map once it answers ready, in place of the watch. Kinds: script:<file under mod/probe or mod/candidate whose name
++# begins with match->[:<word>[:<seconds>]] and script:mod/probe/screen-shot.js:shot-<label>[:<seconds>] (the 'script:'
++# stage as it is); bridge:<recoverylocal|localpresentation|restoreweapons> (the bridge's mailbox, its log lines kept);
++# until:mod/probe/match-move.js:<word>:<seconds> (sent every 2 s until its reply says "done":true); wait:<seconds>.
++# A reply that says "late":true ends the list (the probe saw the round near its end).
++$MatchStageList = @($MatchStages -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
++if ($MatchStageList.Count -and !$MatchExperiment) { throw '-MatchStages is used only with -MatchExperiment.' }
++foreach ($matchStage in $MatchStageList) {
++    if ($matchStage -notmatch '^(script:mod/(probe|candidate)/match-[a-z0-9-]+\.js(:[A-Za-z0-9-]*(:[0-9]{1,2})?)?|script:mod/probe/screen-shot\.js:shot-[a-z0-9-]+(:[0-9]{1,2})?|bridge:(recoverylocal|localpresentation|restoreweapons)|until:mod/probe/match-move\.js:[a-z0-9-]+:[0-9]{1,3}|wait:[0-9]{1,2})$') { throw "-MatchStages: '$matchStage' refused." }
++}
+ $root = Split-Path $PSScriptRoot -Parent
+ $runtime = Join-Path $root 'runtime'
+ $logs = Join-Path $root 'logs'
+@@ -344,6 +356,7 @@
+     $codes = ($logs.Replace('\', '/').ToCharArray() | ForEach-Object { [int]$_ }) -join ','
+     $text = "if(typeof GWorld!=='undefined'){global.scriptStageWord='$word';global.scriptStageTag='$($Tag.ToLowerInvariant() -replace '[^a-z0-9]', '')';global.scriptStageLogs=String.fromCharCode($codes);}`n" + (Get-Content -LiteralPath $file -Raw)
+     $reply = Invoke-GameScript $text 30
++    $script:lastScriptReply = "$reply"
+     if ($reply) { Save $name $reply; Say "script $relative $(if ($word) { "($word) " })answered: $(if ("$reply".Length -gt 1400) { "$reply".Substring(0, 1400) } else { $reply })" }
+     else { Say "script $relative $(if ($word) { "($word) " })gave no reply" }
+     if ($wait -gt 0) { Start-Sleep -Seconds $wait }
+@@ -1396,6 +1409,62 @@
+     }
+     return $reply
+ }
++function Invoke-MatchBridge([string]$Word) {
++    # One bridge word through the mailbox (Send-BridgeCommand); the lines the bridge's log gained meanwhile are kept as
++    # feel-<Tag>-bridge-<n>-<word>.txt, and for recoverylocal the result file the bridge writes, if written now.
++    $script:bridgeStages = [int]$script:bridgeStages + 1
++    $n = $script:bridgeStages
++    $bridgeLog = Join-Path $logs 'range-bridge.log'
++    $from = if (Test-Path -LiteralPath $bridgeLog) { (Get-Item -LiteralPath $bridgeLog).Length } else { 0 }
++    $resultFile = Join-Path $runtime 'native-recovery-result.json'
++    $resultBefore = if (Test-Path -LiteralPath $resultFile) { (Get-Item -LiteralPath $resultFile).LastWriteTimeUtc } else { [datetime]::MinValue }
++    Send-BridgeCommand $Word
++    Start-Sleep -Milliseconds 1200
++    $added = ''
++    try {
++        $stream = [IO.FileStream]::new($bridgeLog, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
++        try { if ($stream.Length -lt $from) { $from = 0 }; $null = $stream.Seek($from, [IO.SeekOrigin]::Begin); $bytes = New-Object byte[] ($stream.Length - $from); $null = $stream.Read($bytes, 0, $bytes.Length); $added = $utf8.GetString($bytes) } finally { $stream.Dispose() }
++    } catch { $added = "bridge log not read: $_" }
++    [IO.File]::WriteAllText((Join-Path $logs ('feel-{0}-bridge-{1}-{2}.txt' -f $Tag, $n, $Word)), $added, $utf8)
++    $short = (($added -split "`r?`n" | Where-Object { $_ }) -join ' | ')
++    Say ("bridge '{0}' (bridge stage {1}): {2}" -f $Word, $n, $(if ($short.Length -gt 1400) { $short.Substring(0, 1400) } else { $short }))
++    if ($Word -eq 'recoverylocal') {
++        if ((Test-Path -LiteralPath $resultFile) -and (Get-Item -LiteralPath $resultFile).LastWriteTimeUtc -gt $resultBefore) { Save ('bridge-{0}-recoverylocal-result' -f $n) ([IO.File]::ReadAllText($resultFile)) }
++        else { Say "bridge 'recoverylocal': the bridge wrote no new result file" }
++    }
++}
++function Invoke-MatchStages {
++    Say "match stages: $($MatchStageList.Count) stages in place of the watch"
++    foreach ($stage in $MatchStageList) {
++        if (!(Test-GameAlive)) { Say "match stages: THE GAME ENDED before '$stage'"; return }
++        $label = 'match-' + ($stage -replace '[^A-Za-z0-9]+', '-').Trim('-'); if ($label.Length -gt 60) { $label = $label.Substring(0, 60) }
++        Snapshot-Recorder $label
++        $script:lastScriptReply = ''
++        if ($stage -like 'script:*') { Invoke-ScriptStage $stage }
++        elseif ($stage -like 'bridge:*') { Invoke-MatchBridge $stage.Substring(7) }
++        elseif ($stage -like 'wait:*') { Start-Sleep -Seconds ([int]$stage.Substring(5)) }
++        elseif ($stage -like 'until:*') {
++            $parts = $stage.Split(':'); $word = $parts[2]; $limit = [int]$parts[3]
++            $codes = ($logs.Replace('\', '/').ToCharArray() | ForEach-Object { [int]$_ }) -join ','
++            $text = "if(typeof GWorld!=='undefined'){global.scriptStageWord='$word';global.scriptStageTag='$($Tag.ToLowerInvariant() -replace '[^a-z0-9]', '')';global.scriptStageLogs=String.fromCharCode($codes);}`n" + (Get-Content -LiteralPath (Join-Path $root $parts[1]) -Raw)
++            $from = [datetime]::UtcNow; $polls = 0; $reply = $null
++            do {
++                if (!(Test-GameAlive)) { Say "match stages: THE GAME ENDED during '$stage'"; return }
++                $polls++
++                try { $reply = Invoke-GameScript $text 10 } catch { $reply = $null }
++                if ("$reply" -match '"done":true') { break }
++                Start-Sleep -Seconds 2
++            } while (([datetime]::UtcNow - $from).TotalSeconds -lt $limit)
++            $script:scriptStages = [int]$script:scriptStages + 1
++            $script:lastScriptReply = "$reply"
++            $name = 'script-{0}-match-move-{1}' -f $script:scriptStages, $word
++            if ($reply) { Save $name $reply }
++            Say ("until '{0}': {1} after {2} polls in {3:0} s: {4}" -f $word, $(if ("$reply" -match '"done":true') { 'done' } else { 'NOT DONE' }), $polls, ([datetime]::UtcNow - $from).TotalSeconds, $(if ("$reply".Length -gt 900) { "$reply".Substring(0, 900) } else { "$reply" }))
++        }
++        if ($script:lastScriptReply -match '"late":true') { Say "match stages: '$stage' answered late (the round is near its end); the stages after it are not run"; return }
++    }
++    Say 'match stages: all run'
++}
+ function Invoke-MatchExperiment {
+     # -MatchExperiment (see the header). Only scripts are sent; no bridge command, no Practice request.
+     Say "match experiment: travel word '$MatchTravel', load wait at most $MatchLoadSeconds s, watch $MatchWatchSeconds s, pictures '$MatchPictures'; -Stages and -LoadStages are not used"
+@@ -1425,6 +1494,7 @@
+     Save 'match-ready' $ready
+     Say ('match: the new world answered ready {0:0} s after the travel, on try {1}' -f ([datetime]::UtcNow - $travelAt).TotalSeconds, $tries)
+     Set-Silence 'match map'
++    if ($MatchStageList.Count) { Invoke-MatchStages; Say ("match: game " + $(if (Test-GameAlive) { 'still running at the end of the match stages' } else { 'ENDED during the match stages' })); return }
+     Snapshot-Recorder 'match-watch'
+     $watch = Invoke-MatchWord 'watch' 30 -Keep
+     if ("$watch" -notmatch '"started":true') { Say 'match: the watch did not start' }

@@ -1,0 +1,94 @@
+diff --git a/tools/LocalRangeBridge.cpp b/tools/LocalRangeBridge.cpp
+index 69f3b5d..bc3a3a6 100644
+--- a/tools/LocalRangeBridge.cpp
++++ b/tools/LocalRangeBridge.cpp
+@@ -293,12 +293,42 @@ static void properties(uintptr_t cls,FILE* file){
+         field=*reinterpret_cast<uintptr_t*>(field+0x20);
+     }
+ }
++#if SPECTRE_PRESENTATION_BUILD>=82
++// v82: a match map's world, only where no range world exists. Candidates are the World objects whose package lies
++// under /Game/Maps/Production/ (a map's persistent world and its sublevels' worlds, all named like their package),
++// never ShootingRange_P. The one taken is the one whose first player controller, asked through the game's own
++// GameplayStatics.GetPlayerController (the same lookup the range uses), is the match controller
++// BP_SpectrePlayerController_C (a sublevel's world is expected to answer none: not measured). Two such worlds: none is taken.
++// It changes nothing in the game; it only lets the range's own commands find this world.
++static bool invoke(uintptr_t object,uintptr_t function,void* params,unsigned expectedSize);
++static uintptr_t matchWorldAccepted=0;
++static uintptr_t chooseMatchWorld(uintptr_t statics,uintptr_t lookup,const uintptr_t* candidates,unsigned count){
++    uintptr_t chosen=0;unsigned matches=0;
++    for(unsigned i=0;i<count;i++){
++        struct Lookup{uintptr_t world;int index,pad;uintptr_t result;} lp={candidates[i],0,0,0};
++        if(!invoke(statics,lookup,&lp,24)||!lp.result)continue;
++        char c[128]={};
++        if(safeName(*reinterpret_cast<uintptr_t*>(lp.result+24),c,sizeof(c))&&strcmp(c,"BP_SpectrePlayerController_C")==0){chosen=candidates[i];matches++;}
++    }
++    if(matches!=1)chosen=0;
++    if(chosen!=matchWorldAccepted){
++        char world[256]={},package[256]={};
++        if(chosen){safeName(chosen,world,sizeof(world));safeName(*reinterpret_cast<uintptr_t*>(chosen+32),package,sizeof(package));}
++        log("Match world accepted=%s package=%s candidates=%u with match controller=%u",chosen?world:"none",chosen?package:"none",count,matches);
++        matchWorldAccepted=chosen;
++    }
++    return chosen;
++}
++#endif
+ static Found scan(bool dump){
+     // Launcher status checks run during play. Reuse identity-checked range
+     // objects instead of converting every UObject name on the game thread.
+     // Explicit dumps, menu startup, travel and invalidation still scan normally.
+     if(!dump&&cachedRangeLookupValid())return cachedRangeFound;
+     Found found={};unsigned count=objectCount();if(count>2000000)return found;
++#if SPECTRE_PRESENTATION_BUILD>=82
++    uintptr_t worldClass=0,matchCandidates[32];unsigned matchCandidateCount=0;
++#endif
+     FILE* f=nullptr;FILE* pf=nullptr;if(dump){char path[MAX_PATH];snprintf(path,sizeof(path),"%slogs/range-objects.tsv",root);f=fopen(path,"w");snprintf(path,sizeof(path),"%slogs/range-properties.tsv",root);pf=fopen(path,"w");}
+     for(unsigned i=0;i<count;i++){
+         __try{
+@@ -319,11 +349,23 @@ static Found scan(bool dump){
+             if(strcmp(name,"^AASDIXzE+cyDb0J5s4ehyZuq0")==0)found.runScript=o;
+             if(strcmp(name,"^AAMDWy0BkfOp4WE1K-QVFAOs2")==0)found.expose=o;
+             if(strcmp(name,"ShootingRange_P")==0){char c[256];if(safeName(*reinterpret_cast<uintptr_t*>(o+24),c,sizeof(c))&&strcmp(c,"World")==0)found.world=o;}
++#if SPECTRE_PRESENTATION_BUILD>=82
++            // The class World (one object of that name, in /Script/Engine), then the match candidates (read only).
++            if(!worldClass&&strcmp(name,"World")==0){char p[64]={};if(safeName(outer,p,sizeof(p))&&strcmp(p,"/Script/Engine")==0)worldClass=o;}
++            else if(worldClass&&*reinterpret_cast<uintptr_t*>(o+24)==worldClass&&matchCandidateCount<32&&strcmp(name,"ShootingRange_P")!=0){
++                char p[256]={};if(safeName(outer,p,sizeof(p))&&strncmp(p,"/Game/Maps/Production/",22)==0)matchCandidates[matchCandidateCount++]=o;
++            }
++#endif
+             if(pf&&(strcmp(name,"SpectrePlayerPawn")==0||strcmp(name,"SpectrePlayerController")==0||strcmp(name,"PlayerController")==0||strcmp(name,"Pawn")==0||strcmp(name,"PrimitiveComponent")==0||strcmp(name,"SceneComponent")==0||strcmp(name,"Actor")==0||strcmp(name,"K2_GetPawn")==0||strcmp(name,"IsFirstPerson")==0||strcmp(name,"OnUpdatePawnMeshes")==0||strcmp(name,"OnRep_CurrentViewTarget")==0))properties(o,pf);
+             if(strcmp(name,"GetPlayerController")==0){char parent[256];if(safeName(outer,parent,sizeof(parent))&&strcmp(parent,"GameplayStatics")==0)found.lookup=o;}
+         }__except(EXCEPTION_EXECUTE_HANDLER){}
+     }
+     if(f)fclose(f);if(pf)fclose(pf);
++#if SPECTRE_PRESENTATION_BUILD>=82
++    // Only where the range's world was not found: the range keeps its own lookup above, untouched.
++    if(!found.world&&matchCandidateCount&&found.statics&&found.lookup)found.world=chooseMatchWorld(found.statics,found.lookup,matchCandidates,matchCandidateCount);
++    else if(found.world)matchWorldAccepted=0; // the range's world: no match world is remembered
++#endif
+     log("Objects=%u pc=%llx statics=%llx lookup=%llx travel=%llx",count,(unsigned long long)found.pc,(unsigned long long)found.statics,(unsigned long long)found.lookup,(unsigned long long)found.travel);
+     cacheRangeLookup(found);
+     return found;
+@@ -604,6 +646,10 @@ static void command(const char* text){
+         FILE* result=fopen(path,"w");
+         if(result){fprintf(result,"{\"request\":\"%s\",\"configured\":%s,\"mode\":\"%s\",\"gameplayVerified\":false,\"error\":\"%s\"}",text,ok?"true":"false",localCopy?"NativeLocal":(candidate?"NativeRecovery":"Baseline"),error);fclose(result);}
+         log("Recovery configured=%d candidate=%d reason=%s",ok,candidate,error);
++#if SPECTRE_PRESENTATION_BUILD>=82
++        // v82: the same routine on a match map's world; this line names that world (never written for the range).
++        if(f.world&&f.world==matchWorldAccepted){char w[256]={};safeName(f.world,w,sizeof(w));log("Recovery on the match world=%s configured=%d manager=%llx",w,ok,(unsigned long long)f.manager);}
++#endif
+         if(!ok)return;
+         commandOk=true;
+     }
+@@ -1050,6 +1096,11 @@ static void lifeTick(){
+         Found f=scan(false);
+         if(!f.world||!f.contextCount)return;
+         char status[64];
++#if SPECTRE_PRESENTATION_BUILD>=82
++        // v82: a match world never starts the range's setup. The lifecycle begins only with rangebatch, whose travel
++        // goes to the range; were it sent on a match map, the map being left must not be taken for the range.
++        if(matchWorldAccepted&&f.world==matchWorldAccepted)return;
++#endif
+         if(!lifeRunScript(f,LifeStatusScript,(int)_countof(LifeStatusScript)-1,status,sizeof(status),0)||strcmp(status,"range"))return;
+         lifeState=LifeSetup;lifeSetupStarted=GetTickCount64();
+         lifeRunSetup();

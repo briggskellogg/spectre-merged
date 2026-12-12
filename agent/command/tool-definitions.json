@@ -1,0 +1,84 @@
+{
+  "note": "Client tool definitions for a voice agent, in the shape of agent/voice/hosted-tool.json (tool_config with type client). 'verified' lists what the checker read in the platform's public documentation on 2026-12-11 (the tools API reference and the client tools guide); 'unverified' lists what was not found there. Nothing was sent to the platform.",
+  "verified": [
+    "type client, name, description, expects_response (boolean, default false), parameters (an object schema): client tools guide and tools API reference",
+    "response_timeout_secs: integer, default 20, from 1 to 120 (or -1 to wait without end, which needs expects_response): tools API reference",
+    "enum: a list of allowed strings on a string property: tools API reference",
+    "required: a list of property names on the parent object schema, beside properties that carry an enum: tools API reference"
+  ],
+  "unverified": [
+    "how the platform passes a handler's result to the model: the guide's examples return an object, and one comment says a JSON string may also be returned; the JavaScript SDK page opened did not say",
+    "whether 5 s is enough for a real executor's answer (a choice, not a platform fact)"
+  ],
+  "tools": [
+    {
+      "tool_config": {
+        "type": "client",
+        "name": "get_squad_state",
+        "description": "Read the squad: which body the commander is in, each other body's order, place, health and the orders the game can carry out for it. Call before giving orders and after any refusal. Never claim more than it says.",
+        "expects_response": true,
+        "response_timeout_secs": 5,
+        "parameters": {"type": "object", "properties": {}, "required": []}
+      }
+    },
+    {
+      "tool_config": {
+        "type": "client",
+        "name": "order",
+        "description": "Give one order to Alpha, Beta or Omega, or to all bodies the commander is not in. A new order replaces the body's old one. The commander's own body cannot be ordered. Say 'copy' only when the result is ok; otherwise read out the reason.",
+        "expects_response": true,
+        "response_timeout_secs": 5,
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "body": {"type": "string", "enum": ["alpha", "beta", "omega", "all"], "description": "Call sign, lower case, or all."},
+            "order": {"type": "string", "enum": ["go_to", "hold", "follow_me", "watch", "shoot_at", "throw_puck", "use_ability", "plant", "defend"], "description": "The order."},
+            "place": {"type": "string", "description": "A named place from list_places. For go_to, throw_puck and defend; optional for watch, shoot_at, use_ability."},
+            "direction": {"type": "string", "description": "For watch: n, ne, e, se, s, sw, w, nw."},
+            "target": {"type": "string", "description": "For shoot_at: the enemy named in a contact report."},
+            "slot": {"type": "string", "enum": ["primary", "secondary", "tertiary"], "description": "For use_ability."}
+          },
+          "required": ["body", "order"]
+        }
+      }
+    },
+    {
+      "tool_config": {
+        "type": "client",
+        "name": "stop",
+        "description": "Cancel the current order of one body, or of all bodies the commander is not in. The body stops where it is.",
+        "expects_response": true,
+        "response_timeout_secs": 5,
+        "parameters": {
+          "type": "object",
+          "properties": {"body": {"type": "string", "enum": ["alpha", "beta", "omega", "all"], "description": "Call sign, lower case, or all."}},
+          "required": ["body"]
+        }
+      }
+    },
+    {
+      "tool_config": {
+        "type": "client",
+        "name": "mark_place",
+        "description": "Save the commander's current position under a name, for later orders. Names cannot be a call sign or 'all'.",
+        "expects_response": true,
+        "response_timeout_secs": 5,
+        "parameters": {
+          "type": "object",
+          "properties": {"name": {"type": "string", "description": "A short name, letters, digits and spaces."}},
+          "required": ["name"]
+        }
+      }
+    },
+    {
+      "tool_config": {
+        "type": "client",
+        "name": "list_places",
+        "description": "List the named places on this map.",
+        "expects_response": true,
+        "response_timeout_secs": 5,
+        "parameters": {"type": "object", "properties": {}, "required": []}
+      }
+    }
+  ]
+}
