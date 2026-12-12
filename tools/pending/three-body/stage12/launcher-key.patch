@@ -1,0 +1,28 @@
+diff --git a/tools/start-merged.ps1 b/tools/start-merged.ps1
+index 8d63c2f..e3e344d 100644
+--- a/tools/start-merged.ps1
++++ b/tools/start-merged.ps1
+@@ -44,6 +44,14 @@ if ($threeBodyBatch) { Write-Output "Three bodies through the in-game setup (bui
+ # this machine's folder, so it is made here and stays out of the repository. The pictures are
+ # runtime/puck-textures/ready/<body>/T_DualityPuck_BCL.png; a body without one keeps the game's puck, and the
+ # start says so. The paint step installs without them (it loads a picture when it first needs it).
++# The puck key step is the candidate mod/candidate/three-body-puck-key-2.js, version 3, in its default mode cancel
++# (session threebody12), in the place of version 1 (mod/three-body-puck-key.js, no longer listed). At a counted
++# press it cancels the puck's ability, chooses the other teammate once the puck is put away and asks the game to
++# take the puck out again, so that the game's own pull-out plays in the new colour. Measured in threebody11: mode
++# cancel met every criterion in its two trials (the replay ended 138 and 185 ms after the press); in between the
++# item in hand before the puck (the pistol) was in hand again for a moment (48 ms in the first trial). Its check
++# text holds the version and the mode, so that a reply of another version or mode, or of an install that failed,
++# never satisfies the setup.
+ function Add-ThreeBodySetupSteps([string]$Path, [string]$Root) {
+     $q = [char]34
+     # The step that hands the paint step its folder and its light mode (see above).
+@@ -59,7 +67,7 @@ function Add-ThreeBodySetupSteps([string]$Path, [string]$Root) {
+     # The colour step's check holds the step's name: a reply of that step that did not install can carry
+     # "installed":true inside its report, and the bridge looks for the check text anywhere in the reply.
+     $steps = @(
+-        @('mod/three-body-puck-key.js', "${q}installed${q}:true"),
++        @('mod/candidate/three-body-puck-key-2.js', "${q}check${q}:${q}three-body-puck-key:3:cancel:installed${q}"),
+         @('mod/three-body-colours.js', "${q}step${q}:${q}three-body-colours${q},${q}installed${q}:true"),
+         @($rootStep, "${q}step${q}:${q}three-body-paint-root${q},${q}installed${q}:true"),
+         @('mod/candidate/three-body-puck-paint.js', "${q}step${q}:${q}three-body-puck-paint${q},${q}installed${q}:true")

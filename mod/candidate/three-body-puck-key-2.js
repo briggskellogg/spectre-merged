@@ -1,7 +1,9 @@
-// Three bodies, the puck key, version 2 (a candidate; in no build and no setup list): the key step of
-// mod/three-body-puck-key.js (version 1, unchanged and still the setup's) plus a replay of the game's own pull-out of
-// the puck at a counted choice. The owner's words (2026-12-11): "make sure there is the animation of pulling out the
-// puck when you switch puck colors like you are pulling out a different puck". The lead's design D1-D4 (stage 11).
+// Three bodies, the puck key, version 3 (a candidate; in no build; stage 12 puts it into the three-body setup list
+// by a patch, tools/pending/three-body/stage12): the key step of mod/three-body-puck-key.js (version 1, unchanged)
+// plus a replay of the game's own pull-out of the puck at a counted choice. The owner's words (2026-12-11): "make sure
+// there is the animation of pulling out the puck when you switch puck colors like you are pulling out a different
+// puck". The lead's design D1-D4 (stage 11), D1 and D1b (stage 12). Version 3 is version 2 with the default mode
+// cancel, the install reply's check field and the eighth mode cancel-early (see 'Version 3' below the words).
 //
 // Everything of version 1 holds here unchanged (its comments are not repeated; read mod/three-body-puck-key.js 1-49):
 // the press is the edge of LibSpectreGameplay.IsPlayerActionHeld(pawn,'DualityEquipment') read on the OnFixedTickBP of
@@ -9,7 +11,7 @@
 // the puck in hand, the throw in Targeting, no swap and no redeploy; chooseOther is version 1's, line for line. With
 // mode none this step does exactly what version 1 does.
 //
-// What is added: at a counted press, a replay in one of seven modes (labels; the default is holster):
+// What is added: at a counted press, a replay in one of eight modes (labels; the default is cancel):
 //   none           choose, nothing else (version 1).
 //   montage        choose; then start again, from their start, the montages Targeting plays (bundle 16267-16274:
 //                  the ability's FirstPersonThrowMontage and ThirdPersonThrowMontage, and EquippedItemThrowMontages),
@@ -33,6 +35,19 @@
 //                  Targeting state's cancelAbility(), bound to AbilityCancel at 16264-16266).
 //   holster-first, cancel-first   the same with item.SetHasBeenEquipped(false) right before step (4) (bundle 72895,
 //                  the holster operation's switch for the first raise, set false when bForceFirstRaise, 19274).
+//   cancel-early   (version 3, D1b; never the default) cancel's step (1); then, at the first look that sees the cancel
+//                  taken effect (the puck's throw machine IsActive() false, or its ability's bIsActive false) while
+//                  the puck is still the item in hand, pawn.EquipItemBySlot(32) at once (the early ask). The choice
+//                  once, at the first look where the put-away is over: the hand no longer holds the puck ('hidden'),
+//                  or, after the early ask, the puck's draw has begun ('drawn': the puck item's GetCurrentState() is
+//                  3, or its GetItemEquipProgress() is lower than at the look before; 3 is the value the watcher read
+//                  while the puck was drawn in threebody11, 2 while it was put away: the meaning is INFERRED), or at
+//                  the end ('back'). When the hand holds another item than the puck (or none), the ask is made again
+//                  once, as cancel makes it (the again ask). Done when the puck is in hand and its throw machine in
+//                  Targeting after the cancel took effect (seen, or the hand having left the puck). The limits:
+//                  1000 ms for the cancel to take effect (or the hand to leave the puck), then 2000 ms from the last
+//                  ask; at a stall the choice is made if not yet made and nothing more is called. What the game does
+//                  with the early ask is not known.
 // The bundle has no declaration of these routines, only calls: the meaning of each argument is NOT READ. For
 // Montage_Play the order (montage, rate, return-value type, start position, stop all) is UE 4.27's (INFERRED), and
 // HolsterItem's (item, skip-animation, skip-first-raise) is read from the names the holster operation passes (72896).
@@ -66,28 +81,41 @@
 //
 // Words (global.scriptStageWord; the runner sets one before every script stage). Only its own words are taken and
 // cleared; any other word (a stale one of another probe included) is left as it is and changes nothing here:
-//   (none, or a word not its own)   install with the default mode (holster).
+//   (none, or a word not its own)   install with the default mode (cancel).
 //   pullout-<mode>                  install with that mode.
-//   key-state                       reply the report of the key step installed in this world (version 1 or 2)
+//   key-state                       reply the report of the key step installed in this world (version 1, 2 or 3)
 //                                   without installing; with none installed in this world, install with the default.
 // Installing again disposes the earlier one first (a replay of it ends). With other than three bodies the step is
 // inert exactly as version 1. Labels are lower-case and hyphenated on purpose: the engine rewrites reflected names in
 // script text, string literals included. A reply stays under 6,900 bytes.
+//
+// Version 3 (stage 12). What session threebody11 (2026-12-11) measured, in the first body (logs/threebody11-readings.txt):
+// holster, version 2's default, ended every replay 'stalled-away' after 1,000 ms (HolsterItem did not take the puck
+// out of the hand; the colour changed a second late, no pull-out); cancel met every criterion c1 to c6 (trials caa,
+// cab; the replay done 138 and 185 ms after the press; the arms played the baseline take-out montage from 0.011 s and
+// the equip progress rose from 0.02 to 1); the one flaw seen in a film: for two pictures the pistol in hand (the item
+// in hand from 112 to 160 ms in caa) between the put-away and the new pull-out. So the default is cancel; cancel-early
+// is there to find out in one launch whether that short show of the pistol can be avoided. Not established for cancel:
+// the second body, the second range entry, the throw after a cancel replay, close presses, the setup installing it.
+// The install reply carries "check":"three-body-puck-key:3:<mode>:installed" when, and only when, it installed
+// (installed true); the start's setup looks for the cancel one (D1, D3). No other behaviour of version 2 is changed.
 (function(){
  if(typeof GWorld==='undefined')return 'Aux';
  const PUCK='DualityEquipment',PUCK_SLOT=32,AIM_STATE='Targeting',GAP_RESET=30;
- const MODES=['none','montage','equip','holster','cancel','holster-first','cancel-first'],DEFAULT_MODE='holster';
- const AWAY_MS=1000,DRAW_MS=2000,LOOK_MS=1,MAX_REPLY=6900;
+ const MODES=['none','montage','equip','holster','cancel','holster-first','cancel-first','cancel-early'],DEFAULT_MODE='cancel';
+ const VERSION=3,AWAY_MS=1000,DRAW_MS=2000,LOOK_MS=1,MAX_REPLY=6900;
  const REASONS=['not-in-hand','not-aiming','swap','redeploy','other','replay'];
+ // The install reply's check text (D1): made only where the install succeeds, from the version and the installed mode.
+ const checkOf=m=>'three-body-puck-key:'+VERSION+':'+m+':installed';
  const bad=e=>'ERROR: '+String(e).slice(0,150);
  const read=f=>{try{const v=f();return v===undefined?null:v;}catch(e){return null;}};
  const label=o=>{if(o===null||o===undefined)return null;try{return String(o).replace(/^\[/,'').split(' ')[0].slice(0,80);}catch(e){return '?';}};
  const ascii=t=>t.replace(/[^\x00-\x7e]/g,c=>'\\u'+('000'+c.charCodeAt(0).toString(16)).slice(-4));
  const finish=o=>{
   let s;
-  try{s=ascii(JSON.stringify(o));}catch(e){return JSON.stringify({step:'three-body-puck-key',version:2,error:bad(e)});}
+  try{s=ascii(JSON.stringify(o));}catch(e){return JSON.stringify({step:'three-body-puck-key',version:VERSION,error:bad(e)});}
   if(s.length>MAX_REPLY&&o.report&&o.report['last-refusal']){o.report['last-refusal']=String(o.report['last-refusal']).slice(0,60);s=ascii(JSON.stringify(o));}
-  if(s.length>MAX_REPLY)s=JSON.stringify({step:'three-body-puck-key',version:2,error:'ERROR: reply exceeded bound','reply-characters':s.length});
+  if(s.length>MAX_REPLY)s=JSON.stringify({step:'three-body-puck-key',version:VERSION,error:'ERROR: reply exceeded bound','reply-characters':s.length});
   return s;
  };
  // ---- the words: only its own are taken and cleared
@@ -97,7 +125,7 @@
  else if(word.indexOf('pullout-')===0){
   own=word;global.scriptStageWord='';
   const m=word.slice(8);
-  if(!MODES.includes(m))return finish({step:'three-body-puck-key',version:2,word:word,installed:null,error:'ERROR: unknown mode ('+MODES.join(', ')+')'});
+  if(!MODES.includes(m))return finish({step:'three-body-puck-key',version:VERSION,word:word,installed:null,error:'ERROR: unknown mode ('+MODES.join(', ')+')'});
   mode=m;
  }
  if(own==='key-state'){
@@ -106,9 +134,9 @@
   let r=null;
   try{r=existing&&typeof existing.report==='function'?existing.report():null;}catch(e){r=null;}
   if(r&&r.installed===true&&r['world-current']===true)
-   return finish({step:'three-body-puck-key',version:2,word:'key-state','installed-version':existing.version||1,report:r});
+   return finish({step:'three-body-puck-key',version:VERSION,word:'key-state','installed-version':existing.version||1,report:r});
  }
- const reply={step:'three-body-puck-key',version:2,mode:mode,word:own};
+ const reply={step:'three-body-puck-key',version:VERSION,mode:mode,word:own};
  // The earlier one first, whatever this install then finds.
  try{
   const previous=global.threeBodyPuckKey;
@@ -291,6 +319,7 @@
   const hand=handOf(pawn);
   R={mode:mode,press:S.presses,pawn:pawn,item:hand,at:Date.now(),frame:null,phase:'call',where:null,chosen:null,
    'away-ms':null,'equip-ms':null,'back-ms':null,held:true,first:null,result:{}};
+  if(mode==='cancel-early')R.early={seen:null,early:[],again:[],prog:null};
   S.mustRelease=true;
   const now0=now.frame;
   const callFirst=()=>{
@@ -349,6 +378,7 @@
    }
    if(R.phase==='call')return firstCall(t);
    const hand=handOf(R.pawn);
+   if(R.early)return early(t,hand,pressFrame);
    if(R.phase==='away'){
     if(!isPuck(hand)){
      R['away-ms']=t;
@@ -371,6 +401,46 @@
    return endReplay('error');
   }
  }
+ // cancel-early (D1b), one look after the cancel was asked; called from look() only (out of every tick callback),
+ // so an exception here ends the replay as there (the choice made at 'stall' if not yet made).
+ function early(t,hand,pressFrame){
+  const E=R.early,puckIn=isPuck(hand);
+  if(E.seen===null){
+   const m=machineOfItem(R.item),ab=read(()=>R.item.GetPrimaryAbilityInstance());
+   if((!!m&&read(()=>m.IsActive())===false)||(!!ab&&read(()=>ab.bIsActive)===false))E.seen=t;
+  }
+  // The early ask: the cancel seen to have taken effect, the puck still in hand, no ask made yet.
+  if(E.seen!==null&&puckIn&&!E.early.length&&!E.again.length){
+   R.pawn.EquipItemBySlot(PUCK_SLOT);
+   E.early.push(t);R['equip-ms']=t;R.phase='draw';
+   E.prog=read(()=>hand.GetItemEquipProgress());
+   return;
+  }
+  if(!puckIn&&R['away-ms']===null)R['away-ms']=t;
+  const prog=puckIn?read(()=>hand.GetItemEquipProgress()):null;
+  const drawn=puckIn&&E.early.length>0&&(read(()=>hand.GetCurrentState())===3||(typeof prog==='number'&&typeof E.prog==='number'&&prog<E.prog));
+  if(puckIn)E.prog=prog;
+  // The choice, once, at the first look where the put-away is over.
+  if(R.where===null&&(!puckIn||drawn)){
+   R.where=puckIn?'drawn':'hidden';R.chosen=choose(pressFrame);
+   if(!S.active)return endReplay('halted');
+  }
+  // Another item (or none) in hand: the ask again, once, as cancel makes it.
+  if(!puckIn){
+   if(!E.again.length){R.pawn.EquipItemBySlot(PUCK_SLOT);E.again.push(t);R['equip-ms']=t;R.phase='draw';return;}
+  }else if(R['back-ms']===null&&(R['away-ms']!==null||R.where==='drawn'))R['back-ms']=t;
+  // Done after the cancel took effect: seen by the getters, or shown by the hand having left the puck (as cancel ends).
+  if((E.seen!==null||R['away-ms']!==null)&&puckIn&&aimingWith(hand)){
+   if(R.where===null){R.where='back';R.chosen=choose(pressFrame);if(!S.active)return endReplay('halted');}
+   if(R['back-ms']===null)R['back-ms']=t;
+   return endReplay('done');
+  }
+  if(R.phase==='away'){
+   if(t>=AWAY_MS){P.stalled.away++;if(R.where===null){R.where='stall';R.chosen=choose(pressFrame);}return endReplay('stalled-away');}
+   return;
+  }
+  if(t-R['equip-ms']>=DRAW_MS){P.stalled.draw++;if(R.where===null){R.where='stall';R.chosen=choose(pressFrame);}return endReplay('stalled-draw');}
+ }
  function endReplay(how,inTick){
   if(timer!==null){try{clearInterval(timer);}catch(e){}timer=null;}
   if(!R)return;
@@ -392,6 +462,7 @@
    'binding':bound,'bound-is-current':!!binding&&!!m&&binding.machine===m,
    'key-held-at-end':r.held,'press-wall-ms':r.at,'end-frame':r.frame};
   if(r.result.montages)P.last.montages=r.result.montages;
+  if(r.early)P.last.asks={'cancel-seen-ms':r.early.seen,early:r.early.early.slice(),again:r.early.again.slice()};
  }
 
  function onPress(before,now){
@@ -441,7 +512,7 @@
   const r={installed:S.installed,active:S.active,why:S.why,bodies:S.bodies,attached:S.attached.slice(),presses:S.presses,choices:S.choices,
    ignored:Object.assign({},S.ignored),'unobserved-before':S['unobserved-before'],ticks:S.ticks,'frames-read':S['frames-read'],
    errors:S.errors,'last-error':S['last-error'],'last-choice':S['last-choice'],'last-refusal':S['last-refusal'],
-   'list-not-restored':S['list-not-restored'],halted:S.halted,version:2};
+   'list-not-restored':S['list-not-restored'],halted:S.halted,version:VERSION};
   r.pullout={mode:mode,default:DEFAULT_MODE,running:!!R,'timer-set':timer!==null,replays:P.replays,done:P.done,
    stalled:{away:P.stalled.away,draw:P.stalled.draw},interrupted:P.interrupted,errors:P.errors,rebound:P.rebound,
    'last-error':P['last-error'],'held-through':S['held-through'],last:P.last,'limits-ms':{away:AWAY_MS,draw:DRAW_MS}};
@@ -461,7 +532,7 @@
   if(why&&!S.halted)S.halted=String(why).slice(0,120);
   if(global.threeBodyPuckKey===api)global.threeBodyPuckKey=null;
  }
- const api={version:2,mode:mode,report:report,dispose:dispose,chooseOther:ps_=>chooseOther(ps_)};
+ const api={version:VERSION,mode:mode,report:report,dispose:dispose,chooseOther:ps_=>chooseOther(ps_)};
 
  try{
   pc=LocalRangeController;
@@ -499,7 +570,7 @@
   }catch(e){S.active=false;detach();return inert('attach failed: '+bad(e));}
   S.installed=true;
   global.threeBodyPuckKey=api;
-  return finish(Object.assign(reply,{installed:true,bodies:3,
+  return finish(Object.assign(reply,{installed:true,check:checkOf(mode),bodies:3,
    'attached-to':'OnFixedTickBP of each body\'s swap machine and puck throw machine, one reading per fixed frame; during a replay a 1 ms timer, one look per engine frame',
    attached:S.attached.slice()}));
  }catch(e){S.active=false;detach();return inert('install failed: '+bad(e));}

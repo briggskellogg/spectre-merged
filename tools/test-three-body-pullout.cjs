@@ -8,6 +8,9 @@
 // each must make at least one check fail. Run: node tools/test-three-body-pullout.cjs
 // Version 2 (stage 11, W1): the montage position and the equip progress count as changed only when their step changes
 // (0.05 s, 0.1); section 2b checks that rule and that a kept row holds the exact values.
+// Version 3 (stage 12, D2): up to three presses in one recording; section 13 checks the word's rules and refusals, the
+// presses in order with their holds, a refusal at a press's own moment, the 'presses' array (with two or three presses
+// only), the single-press and no-press replies in version 2's shape (keys and order) but for the version number.
 'use strict';
 const vm = require('vm'), fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..');
@@ -39,7 +42,45 @@ function makeGame(src, opt = {}) {
   const niagara = (asset, i) => ({ GetAsset: () => ({ path: '/Game/VFX/' + asset + '.' + asset }),
     IsActive: () => rd('arcs', () => (asset === 'NS_Duality_Recall_Puck' ? !!g.v.arcs[i] : g.v.pathArc)),
     SetColorParameter: mutate('SetColorParameter'), Activate: mutate('Activate'), Deactivate: mutate('Deactivate') });
-  const UNiagaraComponent = { kind: 'niagara' };
+  const UNiagaraComponent = { kind: 'niagara' }, UMeshComponent = { kind: 'mesh' };
+  // (F1) the puck's mesh: one component with two slots (the top half, the other half). Slot 0 holds the game's constant
+  // instance (g.v.paint.slot 'const') or a dynamic instance whose entries follow g.v.paint: tex 'g' (the game's BCL), a body
+  // 0 to 2 (that body's transient picture), 'x' (a transient texture nobody named), 'o2' (the other half's game texture),
+  // 'none' (no entry); light 'none' (no own entry), a body 0 to 2 (its hue at 10), 'parent' (the parents' value), 'odd'.
+  // Every property read of a material, a component or a texture is logged (g.matReads, unless g.quiet), every property
+  // set too (g.matSets); every Set*, Create* or other changing routine is logged in g.mutations.
+  g.matReads = []; g.matSets = []; g.paintReports = 0; g.paintActiveCalls = 0;
+  g.v.paint = { slot: 'const', tex: 'g', light: 'none' };
+  const watched = (label, o) => new Proxy(o, {
+    get(t, k) { if (typeof k === 'string' && k !== 'toString' && !g.quiet) g.matReads.push(label + '.' + k); return t[k]; },
+    set(t, k, v) { g.matSets.push(label + '.' + String(k)); t[k] = v; return true; } });
+  const fname = n => ({ toString: () => n });
+  const entry = (n, v) => ({ ParameterInfo: { Name: fname(n) }, ParameterValue: v });
+  const TEX = { bcl: watched('tex', { path: '/Game/Gameplay/Duality/Base/Textures/T_DualityPuck_BCL.T_DualityPuck_BCL' }),
+    bcl02: watched('tex', { path: '/Game/Gameplay/Duality/Base/Textures/T_DualityPuck_BCL_02.T_DualityPuck_BCL_02' }),
+    pics: [0, 1, 2].map(k => watched('tex', { path: '/Engine/Transient.Texture2D_' + (40 + k) })), x: watched('tex', { path: '/Engine/Transient.Texture2D_49' }) };
+  const HUE10 = [[10, 9.911, 0.018], [0, 5.57, 10], [10, 0.018, 0]], GAME_LIGHT = { R: 0.5, G: 3.313, B: 10, A: 1 };
+  const changers = { SetTextureParameterValue: mutate('SetTextureParameterValue'), SetVectorParameterValue: mutate('SetVectorParameterValue'),
+    SetScalarParameterValue: mutate('SetScalarParameterValue'), K2_CopyMaterialInstanceParameters: mutate('K2_CopyMaterialInstanceParameters'),
+    ClearParameterValues: mutate('ClearParameterValues') };
+  const master = watched('master', { Parent: null, TextureParameterValues: [], VectorParameterValues: [] });
+  const weapon = watched('weapon', { Parent: master, TextureParameterValues: [], VectorParameterValues: [] });
+  const constant = (label, tex) => watched(label, Object.assign({ Parent: weapon,
+    get TextureParameterValues() { return rd('texParams', () => [entry('Base Color + Linework', tex)]); },
+    get VectorParameterValues() { return rd('vecParams', () => []); },
+    K2_GetVectorParameterValue: n => rd('parentLight', () => (String(n) === 'Emissive Color' ? GAME_LIGHT : null)) }, changers));
+  const constTop = constant('const-top', TEX.bcl), constOther = constant('const-other', TEX.bcl02);
+  const dynTop = watched('dyn-top', Object.assign({ Parent: constTop,
+    get TextureParameterValues() { return rd('texParams', () => { const p = g.v.paint.tex; const t = p === 'none' ? null : p === 'g' ? TEX.bcl : p === 'x' ? TEX.x : p === 'o2' ? TEX.bcl02 : TEX.pics[p]; return t ? [entry('Base Color + Linework', t)] : []; }); },
+    get VectorParameterValues() { return rd('vecParams', () => { const l = g.v.paint.light; if (l === 'none') return []; const v = l === 'parent' ? Object.assign({}, GAME_LIGHT) : l === 'odd' ? { R: 7, G: 7, B: 7, A: 1 } : { R: HUE10[l][0], G: HUE10[l][1], B: HUE10[l][2], A: 1 }; return [entry('Emissive Color', v)]; }); },
+    K2_GetVectorParameterValue: mutate('K2_GetVectorParameterValue on the instance') }, changers));
+  // (checker g) g.v.threeSlots: a third slot holding another constant instance of the top half (the game's picture).
+  const constTop2 = constant('const-top2', TEX.bcl);
+  const meshOf = (label, top, other) => watched(label, { GetNumMaterials: () => rd('numMats', () => (g.v.threeSlots ? 3 : 2)),
+    GetMaterial: k => rd('getMaterial', () => (k === 0 ? top() : k === 1 ? other : k === 2 && g.v.threeSlots ? constTop2 : null)),
+    SetMaterial: mutate('SetMaterial'), CreateDynamicMaterialInstance: mutate('CreateDynamicMaterialInstance'), CreateAndSetMaterialInstanceDynamic: mutate('CreateAndSetMaterialInstanceDynamic'),
+    SetTextureForceResidentFlag: mutate('SetTextureForceResidentFlag'), toString: () => '[ItemMesh - <<USkeletalMeshComponent>>]' });
+  g.meshLists = 0;
   const mkBody = i => {
     const machine = { IsActive: () => rd('throwActive', () => g.v.throwActive), GetCurrentStateName: () => rd('throwState', () => ({ toString: () => g.v.throwState })),
       TransitionTo: mutate('TransitionTo'), ActivateStateMachine: mutate('ActivateStateMachine') };
@@ -49,9 +90,12 @@ function makeGame(src, opt = {}) {
     const puck = { body: i, GetSlot: () => rd('slot', () => 32), GetCurrentState: () => rd('puckState', () => g.v.puckState),
       GetItemEquipProgress: () => rd('equipProg', () => g.v.equipProg), HasItemBeenEquipped: () => rd('been', () => g.v.been),
       GetPrimaryAbilityInstance: () => rd('ability', () => ability), GetItemMesh: () => rd('itemMesh', () => ({ GetAnimInstance: () => (g.v.itemMeshAnim ? itemAnim : null) })),
-      K2_GetComponentsByClass: cls => rd('comps', () => { g.compLists = (g.compLists || 0) + 1; return cls === UNiagaraComponent ? comps.slice() : []; }),
+      K2_GetComponentsByClass: cls => (cls === UMeshComponent ? rd('meshComps', () => { g.meshLists++; return [puckMesh]; })
+        : rd('comps', () => { g.compLists = (g.compLists || 0) + 1; return cls === UNiagaraComponent ? comps.slice() : []; })),
       SetHasBeenEquipped: mutate('SetHasBeenEquipped'), toString: () => '[BP_RedeployThrow_Equipment_C_21474' + i + ' x]' };
-    const gun = { GetSlot: () => rd('slot', () => 2), toString: () => '[BP_Pistol_SemiAuto_C_21474' + i + ' x]', K2_GetComponentsByClass: () => [] };
+    const puckMesh = meshOf('puck-mesh', () => (g.v.paint.slot === 'const' ? constTop : dynTop), constOther);
+    const gunMesh = meshOf('gun-mesh', () => constTop, constOther);
+    const gun = { GetSlot: () => rd('slot', () => 2), toString: () => '[BP_Pistol_SemiAuto_C_21474' + i + ' x]', K2_GetComponentsByClass: cls => (cls === UMeshComponent ? [gunMesh] : []) };
     const armsAnim = anim('arms'), bodyAnim = anim('body');
     const pawn = { i, puck, gun,
       GetPrimaryEquippedItem: () => rd('hand', () => (g.v.hand === 'puck' ? puck : g.v.hand === 'gun' ? gun : null)),
@@ -79,7 +123,7 @@ function makeGame(src, opt = {}) {
     LibSystem: { GetFrameCount: () => rd('frame', () => g.frame), GetPathName: a => a.path },
     LibSpectreGameplay: { IsPlayerActionHeld: (pawn, action) => rd('held', () => action === 'DualityEquipment' && (g.v.held || g.inputHeld)) },
     FKey: function () { this.KeyName = ''; },
-    UNiagaraComponent,
+    UNiagaraComponent, UMeshComponent,
     IsValidUObject: o => !o.dead,
     UMTInputBlueprintFunctionLibrary: opt.noInput ? {} : { [INPUT]: (c, action, ev) => { if (opt.releaseThrows && ev === 1) throw Error('stand-in: the release refused, with a long message to fill the summary up to its own bound of one hundred and twenty characters'); g.inputs.push({ wall: g.wall, frame: g.frame, action, ev }); if (action === 'DualityEquipment') g.inputHeld = ev === 0; } },
     setInterval: (fn, ms) => { const id = ++g.lastId; g.timers.set(id, fn); return id; },
@@ -93,6 +137,22 @@ function makeGame(src, opt = {}) {
   g.word = w => { ctx.scriptStageWord = w; const raw = vm.runInContext(src, ctx); g.raws.push(raw); const r = JSON.parse(raw); g.replies.push(r); g.lastRaw = raw; return r; };
   // The key step's stand-in (absent unless set).
   g.setKey = k => { ctx.threeBodyPuckKey = k; };
+  // (F1) the paint step's stand-in: absent unless set. g.v.paintActive, g.v.loaded (per body), g.v.lightTop, g.v.readsBack,
+  // g.v.reportShows (what its slot row says it shows; default: the body of g.v.paint.tex) are read at each call.
+  const BODY = ['alpha', 'beta', 'omega'];
+  g.v.paintActive = true; g.v.loaded = [true, true, true]; g.v.lightTop = 'emissive'; g.v.readsBack = true; g.v.reportShows = undefined;
+  g.setPaint = on => { ctx.threeBodyPuckPaint = on ? { version: 4,
+    isActive: () => { g.paintActiveCalls++; return rd('paintActive', () => g.v.paintActive); },
+    report: () => { g.paintReports++; return rd('paintReport', () => {
+      const p = g.v.paint, shows = g.v.reportShows !== undefined ? g.v.reportShows : (typeof p.tex === 'number' ? BODY[p.tex] : 'game');
+      return { step: 'three-body-puck-paint', version: 4, active: g.v.paintActive, light: { mode: 'emissive-top', top: g.v.lightTop, other: '' },
+        bodies: { alpha: { pictures: [{ texture: 'T_DualityPuck_BCL', loaded: g.v.loaded[0], held: true }] }, beta: { pictures: [{ texture: 'T_DualityPuck_BCL', loaded: g.v.loaded[1], held: true }] },
+          omega: { pictures: [{ texture: 'T_DualityPuck_BCL', loaded: g.v.loaded[2], held: true }] } },
+        slots: [{ part: 'hand', slot: 0, component: '[ItemMesh - <<USkeletalMeshComponent>>]', texture: 'T_DualityPuck_BCL', shows, paint: shows !== 'game', 'reads-back': g.v.readsBack, 'in-slot': true, 'not-taken': false },
+          { part: 'hand', slot: 1, component: '[ItemMesh - <<USkeletalMeshComponent>>]', texture: 'T_DualityPuck_BCL_02', shows: 'game', paint: false, 'reads-back': true, 'in-slot': true, 'not-taken': false }]
+          .concat(g.v.extraSlots || []) };
+    }); },
+    setLight: mutate('paint setLight'), dispose: mutate('paint dispose') } : undefined; };
   // The clock: one timer run per ms; the engine frame advances every 'period' ms.
   g.hooks = [];
   g.at = (ms, f) => g.hooks.push({ wall: g.wall + ms, f });
@@ -108,6 +168,83 @@ function makeGame(src, opt = {}) {
   g.rec = name => (ctx.threeBodyPullout ? ctx.threeBodyPullout.list.find(r => r.name === name) : null);
   g.allPages = name => { const first = g.word('rows-' + name + '-1'); const out = [first]; for (let p = 2; p <= first.pages; p++) out.push(g.word('rows-' + name + '-' + p)); return out; };
   return g;
+}
+
+// ---- (stage 12, F1) the stand-in runs whose replies must be version 3's of before: see section 14
+const crypto = require('crypto');
+const GOLDEN = { plain: '6a119da86cebf6bd', painted: '98d4d9ad6d24470f' };
+function goldenRuns(src) {
+  const sha = x => crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex').slice(0, 16);
+  const step = (v, k) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(Math.round(v * 1000) / k) : v);
+  // A reply without what F1 added: the two columns, their errors-by-column entries, 'pic-reads', their column errors;
+  // with 'loose' (the paint changing) also the row counts, which grow by the rows kept for the paint columns.
+  const strip = (r, loose) => {
+    const o = JSON.parse(JSON.stringify(r));
+    const walk = x => {
+      if (Array.isArray(x)) { x.forEach(walk); return; }
+      if (!x || typeof x !== 'object') return;
+      if (Array.isArray(x.columns)) x.columns = x.columns.filter(c => c !== 'paint-pic' && c !== 'paint-want');
+      if (Array.isArray(x['errors-by-column'])) x['errors-by-column'] = x['errors-by-column'].slice(0, 26);
+      if (x['column-errors'] && typeof x['column-errors'] === 'object') { delete x['column-errors']['paint-pic']; delete x['column-errors']['paint-want']; }
+      delete x['pic-reads'];
+      if (loose) { delete x['rows-kept']; delete x['rows-total']; }
+      for (const k of Object.keys(x)) walk(x[k]);
+    };
+    walk(o);
+    return o;
+  };
+  // A recording's rows of all its pages joined (the pages differ in length with the two columns), cut to 26 columns;
+  // with 'drop', the rows kept only because the paint columns changed taken out (their 26 columns as the row before).
+  const recording = (g, lab, drop) => {
+    const pages = g.allPages(lab), last = pages[pages.length - 1];
+    let rows = [].concat.apply([], pages.map(x => x.rows)).map(r => r.slice(0, 26));
+    let extra = 0;
+    if (drop) {
+      const key = r => JSON.stringify(r.slice(2).map((v, i) => (i + 2 === 16 ? step(v, 50) : i + 2 === 9 ? step(v, 100) : v)));
+      const out = [];
+      rows.forEach((r, i) => { if (i > 0 && i < rows.length - 1 && key(r) === key(out[out.length - 1])) { extra++; return; } out.push(r); });
+      rows = out;
+    }
+    return { rows, names: last.names, state: strip(last['recording-state'], drop), columns: strip({ columns: last.columns }).columns, extra };
+  };
+  const scene = (paint) => {
+    const g = makeGame(src);
+    if (paint) g.setPaint(true);
+    let ch = 0;
+    g.setKey({ report: () => ({ choices: ch, pullout: { replays: ch, done: ch } }) });
+    g.v.hand = 'puck'; g.v.armsAt = 0; g.v.equipProg = 1;
+    if (paint) g.v.paint = { slot: 'const', tex: 'g', light: 'none' };
+    const out = [strip(g.word('start-gp-1500-press-300'), paint)];
+    g.everyMs = () => {
+      if (g.v.hand === 'puck' && g.v.equipProg < 1) g.v.equipProg = Math.min(1, Math.round((g.v.equipProg + 0.004) * 1000) / 1000);
+      g.v.armsAt = Math.round((g.v.armsAt + 0.001) * 1000) / 1000;
+    };
+    if (paint) {
+      g.at(100, () => { g.v.paint = { slot: 'dyn', tex: 1, light: 1 }; });
+      g.at(200, () => { g.v.paint = { slot: 'dyn', tex: 1, light: 'parent' }; });
+      g.at(600, () => { g.v.paint = { slot: 'dyn', tex: 2, light: 2 }; });
+      g.at(1100, () => { g.v.paint = { slot: 'const', tex: 'g', light: 'none' }; });
+    }
+    g.at(330, () => { g.v.hand = 'gun'; g.v.armsMontage = 'AN_DualityPuck_WeaponPutAway_1P_Montage'; g.v.armsAt = 0; });
+    g.at(420, () => { g.v.next = 2; ch = 1; });
+    g.at(460, () => { g.v.hand = 'puck'; g.v.equipProg = 0.02; g.v.armsMontage = 'AN_DualityPuck_ThrowRelease_1P_Montage'; g.v.armsAt = 0; });
+    g.run(1520);
+    const a = recording(g, 'gp', paint);
+    out.push(a);
+    out.push(strip(g.word('state'), paint));
+    out.push(strip(g.word('start-gn-400'), paint));
+    g.run(150);
+    out.push(strip(g.word('halt'), paint));
+    const b = recording(g, 'gn', paint);
+    out.push(b);
+    return { hash: sha(out.map(x => (x && x.extra !== undefined ? Object.assign({}, x, { extra: undefined }) : x))), extra: a.extra + b.extra };
+  };
+  const p = scene(false), q = scene(true);
+  return { plain: p.hash, painted: q.hash, extra: q.extra };
+}
+if (process.env.PULLOUT_GOLDEN_SRC) {
+  console.log(JSON.stringify(goldenRuns(fs.readFileSync(process.env.PULLOUT_GOLDEN_SRC, 'utf8'))));
+  process.exit(0);
 }
 
 // ---- the checks; returns the names of the failed ones
@@ -160,7 +297,7 @@ function checks(src) {
     ['body-index', v => { v.body = 2; }, ['body-index']],
     ['body-index and next-index', v => { v.body = 1; v.next = 2; }, ['body-index', 'next-index']],
     ['next-index', v => { v.next = 2; }, ['next-index']],
-    ['hand-item', v => { v.hand = 'puck'; }, ['hand-item', 'hand-slot']],
+    ['hand-item', v => { v.hand = 'puck'; }, ['hand-item', 'hand-slot', 'paint-pic', 'paint-want']],
     ['pending-item', v => { v.pending = 'puck'; }, ['pending-item']],
     ['pending-primary', v => { v.pendingPrimary = 'puck'; }, ['pending-primary']],
     ['puck-state', v => { v.puckState = 3; }, ['puck-state']],
@@ -452,7 +589,8 @@ function checks(src) {
     check('pages: no page reply is the bound error', pages.every(p => !p.error));
     console.log('  (largest page reply in the worst case: ' + biggest + ' bytes; rows ' + rec.rows.length + ', pages ' + pages.length + ')');
     const st = pages[pages.length - 1]['recording-state'], E = st['errors-by-column'], C = n => pages[0].columns.indexOf(n);
-    const failedCols = pages[0].columns.filter(c => c !== 'ms' && c !== 'test-press' && !/^key-/.test(c));
+    // (F1) paint-pic and paint-want are not read with the hand failing ('??', no error): section 14 checks their errors
+    const failedCols = pages[0].columns.filter(c => c !== 'ms' && c !== 'test-press' && !/^key-/.test(c) && !/^paint-/.test(c));
     check('errors: every column counted at each of the 4000 looks while it failed', failedCols.every(c => E[C(c)] === 4000), J(E));
     check('errors: the key step counted only when its report was read (every 50 ms)', ['key-choices', 'key-replays', 'key-done'].every(c => E[C(c)] >= 79 && E[C(c)] <= 81), J(E.slice(-4)));
     check('errors: ms and test-press never fail', E[0] === 0 && E[C('test-press')] === 0);
@@ -577,18 +715,344 @@ function checks(src) {
     check('arcs: the components listed again when the puck came into the hand, not every look', g.compLists === 2, g.compLists);
   });
 
+  // 13. (D2, version 3) up to three presses
+  const PRESS_KEYS = ['at', 'state', 'down-ms', 'down-frame', 'up-ms', 'up-frame', 'refused'];
+  const V2_START = ['started', 'recording-label', 'asked-ms', 'press-at', 'hold-ms', 'change-steps', 'columns'];
+  const V2_SUMMARY = ['recording-label', 'running', 'why', 'asked-ms', 'began-wall-ms', 'change-steps', 'ms-run', 'look-count', 'no-frame', 'first-frame', 'last-frame',
+    'rows-kept', 'rows-dropped', 'press-at', 'press-state', 'press-down-ms', 'press-down-frame', 'press-up-ms', 'press-up-frame', 'press-held-ms', 'press-refused',
+    'release-failed', 'errors-by-column', 'names-overflow', 'key-step-present', 'key-step-reads', 'loop-errors', 'last-error'];
+  const V2_BRIEF = ['recording-label', 'running', 'why', 'rows-kept', 'rows-dropped', 'press-state', 'press-down-ms', 'press-up-ms', 'press-refused', 'column-errors', 'loop-errors'];
+  const spans = (p, C) => { const out = []; let cur = null; for (const x of p.rows) { if (x[C] === 1 && cur === null) cur = x[0]; if (x[C] === 0 && cur !== null) { out.push([cur, x[0]]); cur = null; } } return out; };
+  guard('presses: two', () => {
+    const g = makeGame(src);
+    const r = g.word('start-mp-1500-press-300-700');
+    check('two presses: started, the single-press fields of the first, the presses in order, waiting, their keys', r.started === true && r.version === 3 && r['press-at'] === 300 && r['hold-ms'] === 80 &&
+      Array.isArray(r.presses) && r.presses.length === 2 && r.presses[0].at === 300 && r.presses[1].at === 700 && r.presses.every(x => x.state === 'waiting' && J(Object.keys(x)) === J(PRESS_KEYS)) &&
+      J(Object.keys(r)) === J(['probe', 'version', 'word'].concat(V2_START, ['presses'])), J(r));
+    const w0 = g.wall;
+    g.run(1520);
+    const ins = g.inputs.map(x => [x.ev, x.wall - w0]);
+    check('two presses: down, up, down, up at 300, 380, 700, 780', J(ins) === J([[0, 300], [1, 380], [0, 700], [1, 780]]), J(ins));
+    const p = g.word('rows-mp-1'), st = p['recording-state'], ps = st.presses;
+    check('two presses: the recording state: the single-press fields describe the first press', st['press-at'] === 300 && st['press-state'] === 'up' && st['press-down-ms'] === 300 && st['press-up-ms'] === 380 && st['press-held-ms'] === 80, J(st));
+    check('two presses: the recording state: the presses in order, each up with its ms and frames', Array.isArray(ps) && ps.length === 2 && J(ps.map(x => [x.at, x.state, x['down-ms'], x['up-ms'], x['down-frame'], x['up-frame'], x.refused])) ===
+      J([[300, 'up', 300, 380, g.inputs[0].frame, g.inputs[1].frame, null], [700, 'up', 700, 780, g.inputs[2].frame, g.inputs[3].frame, null]]) && J(Object.keys(st)) === J(V2_SUMMARY.concat(['presses'])), J(ps));
+    const sp = spans(p, col(p, 'test-press'));
+    check('two presses: test-press 1 during each press and 0 between', sp.length === 2 && sp[0][0] >= 300 && sp[0][0] < 308 && sp[0][1] >= 380 && sp[0][1] < 388 && sp[1][0] >= 700 && sp[1][0] < 708 && sp[1][1] >= 780 && sp[1][1] < 788, J(sp));
+    const brief = g.word('state')['recording-list'][0];
+    check('two presses: the state word\'s list as version 2 (the first press)', J(Object.keys(brief)) === J(V2_BRIEF) && brief['press-state'] === 'up' && brief['press-down-ms'] === 300, J(brief));
+    check('two presses: the game left unchanged', g.mutations.length === 0, J(g.mutations));
+  });
+  guard('presses: three', () => {
+    const g = makeGame(src);
+    const r = g.word('start-tp-2000-press-300-500-700');
+    const w0 = g.wall;
+    g.run(2020);
+    const st = g.word('rows-tp-1')['recording-state'];
+    check('three presses: started, three downs and ups in order at their times', r.started === true && r.presses.length === 3 && J(g.inputs.map(x => [x.ev, x.wall - w0])) === J([[0, 300], [1, 380], [0, 500], [1, 580], [0, 700], [1, 780]]), J(g.inputs.map(x => [x.ev, x.wall - w0])));
+    check('three presses: the recording state lists the three, in order, up', st.presses.length === 3 && J(st.presses.map(x => [x.at, x.state, x['down-ms']])) === J([[300, 'up', 300], [500, 'up', 500], [700, 'up', 700]]), J(st.presses));
+  });
+  guard('presses: close', () => {
+    // the shortest gap (81 ms): the next press never goes down in the engine frame of the release before it
+    const g = makeGame(src);
+    g.word('start-cl-1000-press-300-381');
+    g.run(1020);
+    const st = g.word('rows-cl-1')['recording-state'], ps = st.presses;
+    check('close presses: never two downs in a row, the second down in a later engine frame than the first release', J(g.inputs.map(x => x.ev)) === J([0, 1, 0, 1]) && ps[1]['down-frame'] > ps[0]['up-frame'] && ps[1]['down-ms'] >= 381 && ps[1]['down-ms'] < 381 + 8, J(ps));
+  });
+  guard('presses: refusals', () => {
+    const cases = [
+      ['the hold of one press past the next press', 'start-a-1000-press-300-360', /before the next press/],
+      ['the hold ends just at the next press', 'start-a-1000-press-300-380', /before the next press/],
+      ['the times out of order', 'start-a-1000-press-500-300', /must rise/],
+      ['two presses at one time', 'start-a-1000-press-300-300', /must rise/],
+      ['the third out of order', 'start-a-2000-press-300-700-500', /must rise/],
+      ['the last press past the recording', 'start-a-1000-press-300-500-950', /before the recording/],
+      ['the last hold past the recording', 'start-a-1000-press-300-500-920', /before the recording/]
+    ];
+    for (const [name, w, why] of cases) {
+      const g = makeGame(src);
+      const r = g.word(w);
+      check('refused: ' + name, r.started === false && why.test(r.refused || '') && g.timers.size === 0 && g.inputs.length === 0 && !g.rec('a') && !r.presses, J(r));
+    }
+    const g = makeGame(src);
+    check('three presses, the last just fitting, allowed', g.word('start-b-1000-press-300-500-919').started === true);
+    const four = g.word('start-c-3000-press-100-300-500-700');
+    check('four presses: not a start word', four.error === 'ERROR: unknown word' && !g.rec('c'), J(four));
+    const n = makeGame(src, { noInput: true });
+    check('two presses without the test input: refused at the start', /test input/.test(n.word('start-a-1000-press-100-300').refused || '') && n.timers.size === 0);
+  });
+  guard('presses: a key down at the second press only', () => {
+    const g = makeGame(src);
+    g.word('start-kd-1500-press-300-700-900');
+    g.at(650, () => g.keysDown.add('W'));
+    g.at(720, () => g.keysDown.delete('W'));
+    g.run(1520);
+    const st = g.word('rows-kd-1')['recording-state'];
+    check('a key down at the second press: it refused and said, the first and the third sent', J(st.presses.map(x => x.state)) === J(['up', 'refused', 'up']) && /key is down/.test(st.presses[1].refused) &&
+      st.presses[1]['down-ms'] === null && J(g.inputs.map(x => x.ev)) === J([0, 1, 0, 1]) && st.presses[2]['down-ms'] === 900, J(st.presses));
+  });
+  guard('presses: halt', () => {
+    const g = makeGame(src);
+    g.word('start-hb-2000-press-100-900');
+    g.run(500);
+    const h = g.word('halt');
+    check('halt between two presses: the second not reached, never sent, said in the halt reply', h.halted === true && J(h['recording-state'].presses.map(x => x.state)) === J(['up', 'not-reached']) && g.inputs.length === 2, J(h));
+    const k = makeGame(src);
+    k.word('start-hd-2000-press-100-900');
+    k.run(950);
+    k.word('halt');
+    check('halt with the second press down: released, no timer', k.inputHeld === false && J(k.inputs.map(x => x.ev)) === J([0, 1, 0, 1]) && k.rec('hd').presses[1].state === 'up' && k.timers.size === 0, J(k.inputs));
+    const e = makeGame(src);
+    e.word('start-he-1000-press-100-800');
+    e.run(1020);
+    check('the end with the presses done: nothing held, no timer', e.inputHeld === false && e.inputs.length === 4 && e.timers.size === 0);
+  });
+  guard('presses: a later release that fails', () => {
+    const g = makeGame(src, { releaseThrows: true });
+    g.word('start-rf-1500-press-300-700');
+    g.run(1520);
+    const st = g.word('rows-rf-1')['recording-state'];
+    check('a failed release: the first in release-failed, a later one in last-error, both said up', /release refused/.test(st['release-failed']) && /^press 2 release: ERROR/.test(st['last-error']) && st.presses.every(x => x.state === 'up'), J(st));
+  });
+  guard('presses: one press or none, as version 2', () => {
+    const g = makeGame(src);
+    const r1 = g.word('start-sa-1000-press-300'), raw1 = g.lastRaw;
+    g.run(1020);
+    const p1 = g.word('rows-sa-1'), raw2 = g.lastRaw;
+    const r0 = g.word('start-sb-300'), raw3 = g.lastRaw;
+    g.run(150);
+    const s = g.word('state'), raw4 = g.lastRaw;
+    const h = g.word('halt'), raw5 = g.lastRaw;
+    check('one press: the start reply has version 2\'s keys in order, version 3, no presses', J(Object.keys(r1)) === J(['probe', 'version', 'word'].concat(V2_START)) && r1.version === 3 && !raw1.includes('presses'), raw1);
+    check('one press: the recording state has version 2\'s keys in order, no presses', J(Object.keys(p1['recording-state'])) === J(V2_SUMMARY) && !raw2.includes('presses'), J(Object.keys(p1['recording-state'])));
+    check('no press: the start reply and the halt reply as version 2, no presses', J(Object.keys(r0)) === J(['probe', 'version', 'word'].concat(V2_START)) && r0['press-at'] === null && r0['hold-ms'] === null &&
+      !raw3.includes('presses') && !raw5.includes('presses') && J(Object.keys(h['recording-state'])) === J(V2_SUMMARY) && h['recording-state']['press-state'] === 'none', raw5);
+    check('the state word as version 2 (keys of the list), no presses', s['recording-list'].every(x => J(Object.keys(x)) === J(V2_BRIEF)) && !raw4.includes('presses'), raw4.slice(0, 300));
+  });
   // 12. every label of every reply
   guard('labels', () => {
-    const ALLOWED = ['word', 'probe', 'version', 'error', 'refused', 'started', 'rows', 'page', 'pages', 'columns', 'names', 'running', 'why', 'halted'];
+    // 'presses', 'at' and 'state': the keys the lead's D2 (stage 12) names for the presses array
+    const ALLOWED = ['word', 'probe', 'version', 'error', 'refused', 'started', 'rows', 'page', 'pages', 'columns', 'names', 'running', 'why', 'halted', 'presses', 'at', 'state'];
     const g = makeGame(src);
     g.setKey({ report: () => ({ choices: 1, pullout: { replays: 1, done: 1 } }) });
-    g.word('start-l-300-press-100'); g.run(150); g.word('state'); g.word('rows-l-1'); g.word('halt'); g.word('halt'); g.word('start-l-100'); g.word('rows-q-1'); g.word('nonsense');
+    g.word('start-l-300-press-100'); g.run(150); g.word('state'); g.word('rows-l-1'); g.word('halt'); g.word('halt'); g.word('start-l-100'); g.word('rows-q-1');
+    g.word('start-lm-900-press-100-300'); g.run(200); g.word('rows-lm-1'); g.word('halt'); g.word('nonsense');
     const labels = new Set();
     const walk = o => { if (Array.isArray(o)) { o.forEach(walk); return; } if (o && typeof o === 'object') for (const k of Object.keys(o)) { labels.add(k); walk(o[k]); } };
     for (const r of g.replies.concat(allReplies)) walk(r);
     const badLabels = Array.from(labels).filter(k => !/^[a-z0-9]+(-[a-z0-9]+)+$/.test(k) && ALLOWED.indexOf(k) < 0);
     check('labels: every reply label hyphenated or a word earlier replies used in the game', badLabels.length === 0 && labels.size > 30, J(badLabels));
     check('labels: an unknown word is an error', g.replies[g.replies.length - 1].error === 'ERROR: unknown word');
+  });
+
+  // 14. (stage 12, F1) paint-pic and paint-want
+  const rowsAll = (g, lab) => [].concat.apply([], g.allPages(lab).map(x => x.rows));
+  const PIC = 26, WANT = 27;
+  guard('paint: the columns', () => {
+    const g = makeGame(src);
+    const r = g.word('start-pc-100');
+    check('paint: two columns at the end, the 26 before in their order', J(r.columns.slice(0, 26)) === J(['ms', 'frame', 'body-index', 'next-index', 'hand-item', 'hand-slot', 'pending-item', 'pending-primary',
+      'puck-state', 'equip-prog', 'been-equipped', 'ability-active', 'throw-active', 'throw-state', 'redeploy-state', 'arms-montage', 'arms-at', 'arms-section',
+      'body-montage', 'item-montage', 'arcs-active', 'puck-held', 'key-choices', 'key-replays', 'key-done', 'test-press']) && J(r.columns.slice(26)) === J(['paint-pic', 'paint-want']), J(r.columns));
+  });
+  // Each letter case: the paint step present, the puck in hand, the next body beta (1), what the slot carries set.
+  const letterCases = [
+    ['alpha painted', { slot: 'dyn', tex: 0, light: 0 }, 'aa'],
+    ['beta painted', { slot: 'dyn', tex: 1, light: 1 }, 'bb'],
+    ['omega painted', { slot: 'dyn', tex: 2, light: 2 }, 'oo'],
+    ['the picture beta, the light alpha (the order: picture, then light)', { slot: 'dyn', tex: 1, light: 0 }, 'ba'],
+    ['the game\'s constant instance', { slot: 'const', tex: 'g', light: 'none' }, 'gg'],
+    ['the game\'s texture in an instance, the light the parents\' value', { slot: 'dyn', tex: 'g', light: 'parent' }, 'gg'],
+    ['a transient texture nobody named, a light of no body', { slot: 'dyn', tex: 'x', light: 'odd' }, '??'],
+    ['the other half\'s game texture in the first slot: no top half found, ??', { slot: 'dyn', tex: 'o2', light: 'none' }, '??'],
+    ['no colour entry anywhere on the slot\'s instance: up the chain the game\'s', { slot: 'dyn', tex: 'none', light: 'none' }, 'gg']
+  ];
+  for (const [name, paint, want] of letterCases) guard('paint letters ' + name, () => {
+    const g = makeGame(src);
+    g.setPaint(true);
+    g.v.hand = 'puck'; g.v.paint = paint; g.v.next = 1;
+    if (paint.tex === 'x') g.v.reportShows = 'game';
+    g.word('start-lc-200'); g.run(210);
+    const rows = rowsAll(g, 'lc');
+    check('paint letters: ' + name + ': ' + want, rows.every(x => x[PIC] === want), J(rows.map(x => x[PIC])));
+    check('paint letters: ' + name + ': want bb (the next body beta)', rows.every(x => x[WANT] === 'bb'), J(rows.map(x => x[WANT])));
+  });
+  guard('paint: a texture learned from the paint step\'s report once, at most every 50 ms', () => {
+    const g = makeGame(src);
+    g.setPaint(true);
+    g.v.hand = 'puck'; g.v.paint = { slot: 'dyn', tex: 1, light: 1 };
+    g.word('start-ln-1000'); g.run(1010);
+    const st = g.word('rows-ln-1')['recording-state'];
+    check('paint: learned with one report call in 1,000 ms (the texture and want\'s facts from the same call), said in pic-reads', g.paintReports === 1 && st['pic-reads'] && st['pic-reads']['report-calls'] === 1 &&
+      st['pic-reads']['textures-learned'] === 1 && st['pic-reads']['first-error'] === null, J([g.paintReports, st['pic-reads']]));
+    const h = makeGame(src);
+    h.setPaint(true);
+    h.v.hand = 'puck'; h.v.paint = { slot: 'dyn', tex: 'x', light: 'none' }; h.v.reportShows = 'game';
+    h.word('start-lx-1000'); h.run(1010);
+    const rows = rowsAll(h, 'lx');
+    check('paint: an unknown texture asked at most every 50 ms (and at most 40 a recording), ? meanwhile', h.paintReports >= 15 && h.paintReports <= 22 && rows.every(x => x[PIC] === '?g'), J([h.paintReports, rows.map(x => x[PIC])]));
+    const k = makeGame(src);
+    k.setPaint(true);
+    k.v.hand = 'puck'; k.v.paint = { slot: 'dyn', tex: 2, light: 2 }; k.v.readsBack = false;
+    k.word('start-lr-300'); k.run(310);
+    check('paint: a report row that does not read back teaches nothing (?)', rowsAll(k, 'lr').every(x => x[PIC] === '?o'), J(rowsAll(k, 'lr').map(x => x[PIC])));
+    const m = makeGame(src);
+    m.setPaint(true);
+    m.v.hand = 'puck'; m.v.paint = { slot: 'dyn', tex: 2, light: 2 }; m.v.reportShows = 'alpha';
+    m.v.loaded = [true, true, true];
+    m.word('start-lw-300'); m.run(310);
+    check('paint: the body the report names for the slot is the letter (a texture the step says it wrote for alpha reads a)', rowsAll(m, 'lw').every(x => x[PIC] === 'ao'), J(rowsAll(m, 'lw').map(x => x[PIC])));
+  });
+  guard('paint: want', () => {
+    const g = makeGame(src);
+    g.setPaint(true);
+    g.v.hand = 'puck'; g.v.paint = { slot: 'dyn', tex: 1, light: 1 }; g.v.next = 1;
+    g.word('start-wn-400');
+    let changed = null;
+    g.at(150, () => { g.v.next = 2; changed = g.frame; });
+    g.at(250, () => { g.v.paint = { slot: 'dyn', tex: 2, light: 2 }; });
+    g.run(410);
+    const rows = rowsAll(g, 'wn');
+    const at = rows.findIndex(x => x[3] === 2);
+    check('want: follows the choice at the very look it changes (the row where next-index changes)', at > 0 && rows[at][WANT] === 'oo' && rows[at - 1][WANT] === 'bb' && (rows[at][1] === changed || rows[at][1] === changed + 1), J(rows.map(x => [x[1], x[3], x[PIC], x[WANT]])));
+    check('want and pic: a row while they differ, and a row when the paint follows', J(rows.map(x => x[PIC] + '/' + x[WANT])) === J(['bb/bb', 'bb/oo', 'oo/oo', 'oo/oo']), J(rows.map(x => [x[0], x[PIC], x[WANT]])));
+    const cases = [['the paint step absent', h => { h.setPaint(false); }, '??'], ['the paint step not active', h => { h.v.paintActive = false; }, '??'],
+      ['the next body is the body in control', h => { h.v.next = 0; }, '??'], ['no next body', h => { h.v.next = -1; }, '??'],
+      ['the next body\'s picture not loaded', h => { h.v.loaded = [true, false, true]; }, 'gb'], ['the light mode writes no emissive on the top half', h => { h.v.lightTop = 'point'; }, 'bg'],
+      ['the next body\'s read failing', h => { h.fail.add('next'); }, '??']];
+    for (const [name, prep, w] of cases) {
+      const h = makeGame(src);
+      h.setPaint(true);
+      h.v.hand = 'puck'; h.v.paint = { slot: 'dyn', tex: 1, light: 1 }; h.v.next = 1;
+      prep(h);
+      h.word('start-wc-100'); h.run(110);
+      check('want: ' + name + ': ' + w, rowsAll(h, 'wc').every(x => x[WANT] === w), J(rowsAll(h, 'wc').map(x => x[WANT])));
+    }
+  });
+  guard('paint: nothing read without the puck in hand', () => {
+    for (const hand of ['gun', null]) {
+      const g = makeGame(src);
+      g.setPaint(true);
+      g.v.hand = hand; g.v.paint = { slot: 'dyn', tex: 1, light: 1 };
+      g.word('start-np-500-press-100'); g.run(520);
+      const rows = rowsAll(g, 'np');
+      check('no puck in hand (' + hand + '): - and -, no material or component read, the paint step not asked', rows.every(x => x[PIC] === '-' && x[WANT] === '-') && g.matReads.length === 0 &&
+        g.meshLists === 0 && g.paintReports === 0 && g.paintActiveCalls === 0, J([rows.map(x => x[PIC]), g.matReads.slice(0, 5), g.paintReports, g.paintActiveCalls]));
+    }
+    const g = makeGame(src);
+    g.fail.add('hand');
+    g.setPaint(true);
+    g.word('start-nh-100'); g.run(110);
+    check('the hand not readable: ?? and ??, nothing read', rowsAll(g, 'nh').every(x => x[PIC] === '??' && x[WANT] === '??') && g.matReads.length === 0 && g.paintReports === 0, J(rowsAll(g, 'nh')[0]));
+    const k = makeGame(src);
+    k.fail.add('slot');
+    k.v.hand = 'puck';
+    k.setPaint(true);
+    k.word('start-ns-100'); k.run(110);
+    check('the hand\'s slot not readable: ?? and ??, nothing read', rowsAll(k, 'ns').every(x => x[PIC] === '??' && x[WANT] === '??') && k.matReads.length === 0 && k.paintReports === 0, J(rowsAll(k, 'ns')[0]));
+  });
+  guard('paint: reads only over a whole recording with presses', () => {
+    const g = makeGame(src);
+    g.setPaint(true);
+    g.setKey({ report: () => ({ choices: 1, pullout: { replays: 1, done: 1 } }) });
+    g.v.hand = 'puck'; g.v.paint = { slot: 'dyn', tex: 1, light: 1 };
+    g.word('start-ro-2500-press-300-700-1200');
+    g.at(320, () => { g.v.hand = 'gun'; });
+    g.at(400, () => { g.v.next = 2; g.v.hand = 'puck'; g.v.equipProg = 0.02; g.v.paint = { slot: 'dyn', tex: 2, light: 2 }; });
+    g.at(800, () => { g.v.paint = { slot: 'const', tex: 'g', light: 'none' }; });
+    g.at(900, () => { g.v.paint = { slot: 'dyn', tex: 'x', light: 'odd' }; });
+    g.run(2520);
+    const ins = g.inputs.length;
+    check('reads only: no setter, no creating call, no property set, the paint step never changed (presses made)', g.mutations.length === 0 && g.matSets.length === 0 && ins === 6 && g.matReads.length > 100,
+      J([g.mutations.slice(0, 5), g.matSets.slice(0, 5), ins, g.matReads.length]));
+    check('reads only: the paint step\'s report at most every 50 ms', g.paintReports <= Math.ceil(2500 / 50) + 2, g.paintReports);
+    check('reads only: the mesh components listed once per item in hand', g.meshLists === 1, g.meshLists);
+    const st = g.word('rows-ro-1')['recording-state'];
+    check('reads only: no read error, no loop error', st['loop-errors'] === 0 && st['errors-by-column'].every(x => x === 0), J(st));
+  });
+  guard('paint: a read that throws', () => {
+    for (const [what, fail, pic] of [['the texture entries', 'texParams', '!b'], ['the light entries', 'vecParams', 'b!'], ['the slot\'s material', 'getMaterial', '!!'], ['the slot count', 'numMats', '!!']]) {
+      const g = makeGame(src);
+      g.setPaint(true);
+      g.v.hand = 'puck'; g.v.paint = { slot: 'dyn', tex: 1, light: 1 };
+      g.word('start-th-500');
+      g.at(100, () => { g.fail.add(fail); });
+      g.at(300, () => { g.fail.delete(fail); });
+      g.run(520);
+      const rows = rowsAll(g, 'th'), st = g.word('rows-th-1')['recording-state'];
+      const during = rows.filter(x => x[0] >= 101 && x[0] < 300), after = rows[rows.length - 1];
+      check('a throwing read of ' + what + ': ' + pic + ' while it throws, the recording goes on, bb again after', during.length > 0 && during.every(x => x[PIC] === pic) && after[PIC] === 'bb' && st.why === 'finished' && st['loop-errors'] === 0,
+        J([rows.map(x => [x[0], x[PIC]]), st.why, st['loop-errors']]));
+      const E = st['errors-by-column'][PIC];
+      check('a throwing read of ' + what + ': counted once per look while it throws, the first error kept', E > 20 && E < 35 && st['pic-reads'] && /^ERROR: .*refused/.test(st['pic-reads']['first-error'] || '') &&
+        st['errors-by-column'].every((x, i) => i === PIC || x === 0), J([E, st['pic-reads']]));
+    }
+    const g = makeGame(src);
+    g.setPaint(true);
+    g.v.hand = 'puck'; g.v.paint = { slot: 'dyn', tex: 'x', light: 1 }; g.v.next = 1;
+    g.fail.add('paintReport');
+    g.word('start-tr-300'); g.run(310);
+    const rows = rowsAll(g, 'tr'), st = g.word('rows-tr-1')['recording-state'];
+    check('the paint step\'s report throwing: ! for the picture while learning, ?? for want, the recording goes on', rows.some(x => x[PIC] === '!b') && rows.every(x => x[WANT] === '??') && st.why === 'finished' && st['loop-errors'] === 0,
+      J([rows.map(x => [x[0], x[PIC], x[WANT]]), st.why]));
+  });
+  guard('paint: the mesh components failing from the first look', () => {
+    const g = makeGame(src);
+    g.setPaint(true);
+    g.v.hand = 'puck'; g.v.paint = { slot: 'dyn', tex: 1, light: 1 };
+    g.fail.add('meshComps');
+    g.word('start-mc-300');
+    g.at(150, () => { g.fail.delete('meshComps'); });
+    g.run(310);
+    const rows = rowsAll(g, 'mc'), st = g.word('rows-mc-1')['recording-state'];
+    check('the mesh components failing: !! until they read, then bb; listed again only until they read', rows[0][PIC] === '!!' && rows[rows.length - 1][PIC] === 'bb' && st['loop-errors'] === 0 && g.meshLists === 1, J([rows.map(x => [x[0], x[PIC]]), g.meshLists]));
+  });
+  // (checker g) four cases the first planted faults did not reach.
+  guard('paint: checker cases', () => {
+    const g = makeGame(src);
+    g.setPaint(true);
+    g.v.hand = 'puck'; g.v.paint = { slot: 'dyn', tex: 1, light: 'odd' };
+    g.undef.add('parentLight');
+    g.word('start-cg-300'); g.run(310);
+    check('checker: a light of no body with no value from the parents reads ? and nothing is set or made', rowsAll(g, 'cg').every(x => x[PIC] === 'b?') && g.mutations.length === 0 && g.matSets.length === 0,
+      J([rowsAll(g, 'cg').map(x => x[PIC]), g.mutations.slice(0, 3), g.matSets.slice(0, 3)]));
+    const h = makeGame(src);
+    h.setPaint(true);
+    h.v.hand = 'puck'; h.v.paint = { slot: 'dyn', tex: 'x', light: 1 }; h.v.reportShows = 'game';
+    h.v.extraSlots = [{ part: 'hand', slot: 1, component: '[ItemMesh - <<USkeletalMeshComponent>>]', texture: 'T_DualityPuck_BCL', shows: 'alpha', paint: true, 'reads-back': true, 'in-slot': true, 'not-taken': false }];
+    h.word('start-ch-300'); h.run(310);
+    check('checker: a report row of another slot teaches nothing (?)', rowsAll(h, 'ch').every(x => x[PIC] === '?b'), J(rowsAll(h, 'ch').map(x => x[PIC])));
+    const k = makeGame(src);
+    k.setPaint(true);
+    k.v.hand = 'puck'; k.v.paint = { slot: 'dyn', tex: 'x', light: 1 }; k.v.reportShows = 'game'; k.v.loaded = [true, false, true];
+    k.at(200, () => { k.v.loaded = [true, true, true]; });
+    k.word('start-ck-500'); k.run(510);
+    const kr = rowsAll(k, 'ck');
+    check('checker: want follows the paint step\'s pictures as its report says them at each learning call (gb, then bb)', kr[0][WANT] === 'gb' && kr[kr.length - 1][WANT] === 'bb', J(kr.map(x => [x[0], x[WANT]])));
+    const m = makeGame(src);
+    m.setPaint(true);
+    m.v.hand = 'puck'; m.v.paint = { slot: 'dyn', tex: 1, light: 1 }; m.v.threeSlots = true;
+    m.word('start-cm-300'); m.run(310);
+    check('checker: two top-half slots that disagree read ?? (beta painted in one, the game\'s in the other)', rowsAll(m, 'cm').every(x => x[PIC] === '??'), J(rowsAll(m, 'cm').map(x => x[PIC])));
+  });
+  guard('paint: nothing kept after the end', () => {
+    const g = makeGame(src);
+    g.setPaint(true);
+    g.v.hand = 'puck'; g.v.paint = { slot: 'dyn', tex: 1, light: 1 };
+    g.word('start-ke-200'); g.run(210);
+    const P = g.rec('ke').pic;
+    check('paint: no engine object kept once ended (item, components, materials, textures)', P.item === null && P.comps.length === 0 && Array.from(P.halves.keys()).length === 0 && Array.from(P.tex.keys()).length === 0, J(Object.keys(P)));
+  });
+  // The 26 columns of before, and version 3's replies: the same stand-in run hashed against what version 3 of the watcher
+  // (sha256 53472aefe567, before stage 12's F1) gave on it; replies with the two columns, their two errors-by-column
+  // entries and 'pic-reads' taken out, rows of all pages joined (pages differ in length), and rows kept only because the
+  // paint columns changed taken out (section 14's goldens; regenerate with PULLOUT_GOLDEN_SRC=<file> node <this test>).
+  guard('paint: version 3 of before, byte for byte', () => {
+    const got = goldenRuns(src);
+    check('one press and none, no paint step: the replies are version 3\'s but for the two columns (hash)', got.plain === GOLDEN.plain, got.plain);
+    check('the 26 columns with the paint step and the paint changing: version 3\'s rows (hash)', got.painted === GOLDEN.painted, got.painted);
+    check('the paint changing alone keeps rows of its own (more rows than version 3 kept)', got.extra > 0, got.extra);
   });
   return { passed, failed };
 }
@@ -609,7 +1073,7 @@ const FAULTS = [
   ['(W1) the steps not said', "'asked-ms':ms,'press-at':at,'hold-ms':at===null?null:HOLD_MS,'change-steps':STEPS_SAID,", "'asked-ms':ms,'press-at':at,'hold-ms':at===null?null:HOLD_MS,"],
   ['(W1) the start wall time not said', "'began-wall-ms':rec.began,", ""],
   ['the press held 40 ms', "HOLD_MS=80", "HOLD_MS=40"],
-  ['the press made at 205 ms instead of at its time', "if(p.state==='waiting'&&t>=p.at){", "if(p.state==='waiting'&&t>=p.at+5){"],
+  ['the press made at 205 ms instead of at its time', "if(t<p.at)return;", "if(t<p.at+5)return;"],
   ['no refusal for a key down at the press', "else if(keyDown())why='a key is down';", ""],
   ['no refusal for a key down at the start', "if(keyDown())return {started:false,refused:'a key is down'};", ""],
   ['no refusal without the test input', "if(typeof input!=='function')return {started:false,refused:'engine test input unavailable'};", ""],
@@ -620,11 +1084,11 @@ const FAULTS = [
   ['more than one look per frame', "if(f!==null&&f===rec.lastFrame)return;", ""],
   ['read errors not counted', "catch(e){rec.colErrors[i]++;row[i]=null;}", "catch(e){row[i]=null;}"],
   ['the key step read at every look', "COUNTER_MS=50", "COUNTER_MS=0"],
-  ['halt leaves the press down', "if(rec.press.state==='down')release(rec,t);", ""],
+  ['halt leaves the press down', "for(const p of rec.presses){if(p.state==='down')release(rec,p,t);", "for(const p of rec.presses){"],
   ['a label recorded twice', "if(self.list.some(r=>r.name===name))return", "if(false)return"],
   ['two recordings at once', "if(self.current&&self.current.running)return", "if(false)return"],
   ['no bound on the length', "MAX_MS=8000", "MAX_MS=80000"],
-  ['the press may outlast the recording', "at+HOLD_MS<ms", "at<ms"],
+  ['the press may outlast the recording', "lastAt+HOLD_MS<ms", "lastAt<ms"],
   ['arcs of any asset counted', "filter(c=>!!c&&assetOf(c)===ARCS_ASSET)", "filter(c=>!!c)"],
   ['the arcs listed at every look', "if(!A||A.item!==item||cameIntoHand||", "if(true||"],
   ['a reply label not hyphenated', "'rows-total':rec.rows.length", "rowsTotal:rec.rows.length"],
@@ -635,7 +1099,48 @@ const FAULTS = [
   ['state not kept under the bound', "STATE_BOUND=6900", "STATE_BOUND=69000"],
   ['a controller change not noticed', "if(read(()=>LibGameplay.GetPlayerController(GWorld,0))!==pc){end(rec,'controller-changed',false);return;}", ""],
   ['a missing key step counted as an error', "if(!step||typeof step.report!=='function'){K.values=[null,null,null];K.present=false;return K.values;}", "if(!step||typeof step.report!=='function'){K.values=[null,null,null];K.present=false;K.failed=true;return K.values;}"],
-  ['a member with no value taken as none', "const v=some(need(pawn).PendingPrimaryItem);", "const v=need(pawn).PendingPrimaryItem||null;"]
+  // (D2) up to three presses
+  ['(D2) a second press never released', "for(const p of rec.presses)if(p.state==='down'&&Date.now()-p.downWall>=HOLD_MS)release(rec,p,t);", "for(const p of rec.presses.slice(0,1))if(p.state==='down'&&Date.now()-p.downWall>=HOLD_MS)release(rec,p,t);"],
+  ['(D2) presses out of order accepted', "for(let k=1;k<ats.length;k++)if(!(ats[k]>ats[k-1]))return {started:false,refused:'the press times must rise'};", ""],
+  ['(D2) a press after the recording\'s end accepted', "const lastAt=ats===null?null:ats[ats.length-1];", "const lastAt=ats===null?null:ats[0];"],
+  ['(D2) the single-press start reply changed (presses with one press)', "if(rec.presses.length>1)reply.presses", "if(rec.presses.length>0)reply.presses"],
+  ['(D2) the single-press recording state changed (presses with one press)', "if(rec.presses.length>1)s.presses", "if(rec.presses.length>0)s.presses"],
+  ['(D2) the presses array in the wrong order', "s.presses=rec.presses.map(pressView)", "s.presses=rec.presses.slice().reverse().map(pressView)"],
+  ['(D2) test-press only for the first press', "row[COL['test-press']]=rec.presses.some(p=>p.state==='down')?1:0;", "row[COL['test-press']]=rec.press.state==='down'?1:0;"],
+  ['(D2) a refused press stops the later ones', "if(why){p.state='refused';p.refused=why;continue;}", "if(why){p.state='refused';p.refused=why;for(const q of rec.presses)if(q.state==='waiting')q.state='not-reached';continue;}"],
+  ['(D2) the hold before the next press not required', "for(let k=1;k<ats.length;k++)if(!(ats[k-1]+HOLD_MS<ats[k]))return {started:false,refused:'each press and its hold must end before the next press'};", ""],
+  ['(D2) a press down in the engine frame of the release before', "if(rec.upFrame!==null&&frameNow()===rec.upFrame)return;", ""],
+  ['(D2) a later press left down at the end', "for(const p of rec.presses){if(p.state==='down')release(rec,p,t);", "for(const p of rec.presses.slice(0,1)){if(p.state==='down')release(rec,p,t);"],
+  ['(D2) the single-press fields describe the last press', "const at=ats===null?null:ats[0];", "const at=ats===null?null:ats[ats.length-1];"],
+  ['(D2) a press key of the array renamed', "'up-frame':p.upFrame,refused:p.refused}", "'up-frame':p.upFrame,'press-refused':p.refused}"],
+  ['a member with no value taken as none', "const v=some(need(pawn).PendingPrimaryItem);", "const v=need(pawn).PendingPrimaryItem||null;"],
+  // (stage 12, F1) paint-pic and paint-want
+  ['(F1) the materials read with the pistol in hand', "else if(!hand||slot!==PUCK_SLOT){row[COL['paint-pic']]='-';row[COL['paint-want']]='-';}", "else if(!hand){row[COL['paint-pic']]='-';row[COL['paint-want']]='-';}"],
+  ['(F1) a throwing read escapes the look', "try{l=f(s);}catch(e){picError(rec,e);l='!';}", "l=f(s);"],
+  ['(F1) a throwing read not counted', "if(row[COL['paint-pic']].indexOf('!')>=0)rec.colErrors[COL['paint-pic']]++;", ""],
+  ['(F1) the first error\'s text not kept', "function picError(rec,e){if(rec.pic.firstError===null)rec.pic.firstError=bad(e);}", "function picError(rec,e){}"],
+  ['(F1) want one look late (the next body of the row kept before)', "const nx=row[COL['next-index']],me=row[COL['body-index']];", "const nx=rec.rows.length?rec.rows[rec.rows.length-1][COL['next-index']]:null,me=row[COL['body-index']];"],
+  ['(F1) a setter called on the slot\'s instance', "   const v=e.ParameterValue;\n   if(!finiteC(v))return '?';", "   const v=e.ParameterValue;\n   if(typeof s.mat.SetVectorParameterValue==='function')s.mat.SetVectorParameterValue(PIC_LIGHT,v);\n   if(!finiteC(v))return '?';"],
+  ['(F1) an instance made in the slot', "for(let i=0;i<n;i++){const m=c.GetMaterial(i);", "for(let i=0;i<n;i++){if(typeof c.CreateDynamicMaterialInstance==='function')c.CreateDynamicMaterialInstance(i,c.GetMaterial(i));const m=c.GetMaterial(i);"],
+  ['(F1) the paint step\'s full report at every look for want', "if(!P.info&&!P.infoAsked&&typeof api.report==='function')", "if(typeof api.report==='function')"],
+  ['(F1) an unknown texture asked at every look', "if(t-P.learnAt<LEARN_MS||P.calls>=LEARN_MAX)return null;", "if(P.calls>=4000)return null;"],
+  ['(F1) a report row that does not read back taught', "q.paint===true&&q['reads-back']===true&&", "q.paint===true&&"],
+  ['(F1) the light compared at strength 30', "PIC_STRENGTH=10,", "PIC_STRENGTH=30,"],
+  ['(F1) the picture and the light in the other order', "return one(s=>texLetter(P,s,t))+one(lightLetter);", "return one(lightLetter)+one(s=>texLetter(P,s,t));"],
+  ['(F1) not the puck in hand written as two dashes', "else if(!hand||slot!==PUCK_SLOT){row[COL['paint-pic']]='-';row[COL['paint-want']]='-';}", "else if(!hand||slot!==PUCK_SLOT){row[COL['paint-pic']]='--';row[COL['paint-want']]='--';}"],
+  ['(F1) want without the paint step active', "   if(!active)return '??';\n", "   if(!api)return '??';\n"],
+  ['(F1) want ignores whether the picture loaded', "return (I.loaded[nx]===true?L:I.loaded[nx]===false?'g':'?')+", "return L+"],
+  ['(F1) the hand\'s slot unreadable taken as not the puck', "if(!handOk||(hand&&typeof slot!=='number'))", "if(!handOk)"],
+  ['(F1) objects kept after the end', "   rec.pic.item=null;rec.pic.comps=[];rec.pic.halves=new Map();rec.pic.tex=new Map();\n", "\n"],
+  ['(F1) pic-reads on every summary', "if(P.calls>0||P.firstError!==null)s['pic-reads']", "if(true)s['pic-reads']"],
+  ['(F1) no row of its own when only the paint columns change', "const key=JSON.stringify(cmp.slice(2));", "const key=JSON.stringify(cmp.slice(2,COL['paint-pic']));"],
+  ['(F1) a light the parents give not told from another', "return finiteC(g)&&nearV(v.R,g.R)&&nearV(v.G,g.G)&&nearV(v.B,g.B)?'g':'?';", "return 'g';"],
+  // (checker g) faults the first set did not reach
+  ['(F1, checker) a setter behind a rare branch (no light from the parents)', "return finiteC(g)&&nearV(v.R,g.R)&&nearV(v.G,g.G)&&nearV(v.B,g.B)?'g':'?';",
+   "if(!finiteC(g)&&typeof s.mat.SetVectorParameterValue==='function')s.mat.SetVectorParameterValue(PIC_LIGHT,v);return finiteC(g)&&nearV(v.R,g.R)&&nearV(v.G,g.G)&&nearV(v.B,g.B)?'g':'?';"],
+  ['(F1, checker) a report row of another slot taught', "q.slot===s.slot&&q.component===label&&", "q.component===label&&"],
+  ['(F1, checker) the paint step\'s pictures taken once a recording, never again at a learning call', "   P.learnAt=t;P.calls++;\n   const r=api.report();\n   takeInfo(P,r);", "   P.learnAt=t;P.calls++;\n   const r=api.report();\n   if(!P.info)takeInfo(P,r);"],
+  ['(F1, checker) several top-half slots: the first letter wins', "return seen.length===1?seen[0]:'?';};", "return seen.length?seen[0]:'?';};"]
 ];
 
 const main = checks(SRC);

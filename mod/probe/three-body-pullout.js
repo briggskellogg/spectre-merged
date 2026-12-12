@@ -26,6 +26,23 @@
 //                                    recorded, a bad number; with a press also: no
 //                                    test input, a key down. At the press itself a
 //                                    key down refuses it (recorded, nothing sent).
+//   start-<label>-<ms>-press-<at>-<at2>[-<at3>]   (version 3, stage 12, D2) up to
+//                                    three presses, each held 80 ms: the times must
+//                                    rise, each press's hold must end before the next
+//                                    press (<at> + 80 < <at2>) and the last one's
+//                                    before the recording's end; else refused, nothing
+//                                    started, the reason said. Each press is refused
+//                                    or sent at its own moment as the single press
+//                                    (a refused press does not stop the later ones).
+//                                    A press goes down only when no press of this
+//                                    probe is down and not in the engine frame of the
+//                                    release before it. With two or three presses the
+//                                    start reply and the recording state also carry
+//                                    'presses' (one object a press, in order: at,
+//                                    state, down-ms, down-frame, up-ms, up-frame,
+//                                    refused); the single-press fields describe the
+//                                    first press. With one press every reply is the
+//                                    one of version 2 but for the version number.
 //   rows-<label>-<page>              page <page> (from 1) of that recording's rows,
 //                                    with its columns, names table and summary;
 //                                    every reply is under 7,000 bytes and the pages
@@ -96,14 +113,57 @@
 //                      (likewise); read at most every 50 ms; null without a count
 //                      error when the step or the field is not there, counted when
 //                      report() throws
-//   test-press         1 while this probe's own press is down, else 0
+//   test-press         1 while a press of this probe is down, else 0
+//   paint-pic, paint-want   (stage 12, F1; columns 27 and 28, 'pic' and 'want' in the terms; hyphenated like every
+//                      label) the paint the puck in the hand carries at this look, read back
+//                      from the game, and the paint it should carry by the choice as it stands at this look. Two letters
+//                      each: first the top half's picture ('Base Color + Linework'), then the light in the middle
+//                      ('Emissive Color' on the top half: the light of the paint step's default mode emissive-top),
+//                      a, b or o for alpha's, beta's or omega's paint, g for the game's own (unpainted), ? when it
+//                      cannot be told, ! when the read threw (pic only; such a look is counted in errors-by-column for
+//                      'paint-pic' and the first error's text is kept in the summary's 'pic-reads'). '-' (one character)
+//                      when the item in hand is not the puck: then no material and no paint step is touched at all;
+//                      '??' when the hand cannot be read.
+//                      pic, read only (no Set*, no Create*, nothing made or changed): the puck item's mesh components
+//                      (K2_GetComponentsByClass(UMeshComponent), the first 4, listed once per item), each slot's
+//                      material (GetMaterial, up to 8 slots); a slot is the top half when its material or a parent of
+//                      it holds the game's texture ending in BCL (not BCL_02) under 'Base Color + Linework', as
+//                      mod/candidate/three-body-puck-paint.js 49-52 and 156 tell the halves (once per material). The
+//                      picture: the first entry of that parameter up the chain (own entry first, as the paint step's
+//                      effective(), its lines 292-302): the game's BCL texture is g; a texture of the paint step's is
+//                      told by its object: the paint step loads its pictures as transient textures whose names say no
+//                      body, so the watcher learns which body a texture object is from the paint step's own report()
+//                      (its slot row of the hand's top half with paint true, reads back true, the same component and
+//                      slot: then the texture in the slot is the one it wrote for the body it 'shows'); report() is
+//                      called only for a texture not yet known, at most every 50 ms and 40 times a recording; until
+//                      known the letter is ?. The light: the instance's OWN entry of 'Emissive Color' (none: g); a value
+//                      equal to a body's hue at strength 10 (mod/candidate/three-body-puck-paint.js 141 and 319) gives
+//                      that body; else g when it equals what the parents give (their entry, else the parent's
+//                      K2_GetVectorParameterValue), else ?.
+//                      want: '??' when global.threeBodyPuckPaint is missing or not active (isActive()), or the next
+//                      body (the next-index of this row: the body the puck would move, the paint step's own
+//                      ps.GetNextUncontrolledAvatar(), its lines 520-522) is not another body; else the next body's
+//                      letter for the picture when the paint step loaded that body's picture of the top half, g when it
+//                      did not, and the next body's letter for the light when the paint step's light mode writes
+//                      'Emissive Color' on the top half, g when not. Which pictures loaded and the light mode are
+//                      read from report() once a recording (at the first look with the puck in hand) and again at each
+//                      learning call; never a full report at every frame.
+//                      What they cannot tell: a parameter read back is not a picture of the screen (what the engine
+//                      draws, and when, is not read); the thrown puck and the landed disc are not read; a light of
+//                      another mode than emissive-top (Point Light Color) is not read: in such a mode the light letter
+//                      reads g and want says g; the bodies are counted in ps.AvatarStates as it is at the look, the
+//                      paint step counts them as they were at its install (the same list unless reordered). The paint
+//                      step and this watcher each run on a 1 ms timer once per engine frame; which runs first within a
+//                      frame is not known (INFERRED: in the order the timers were made, the paint step's first), so a
+//                      stale look of one frame where the choice changes can be the order of the two timers and not
+//                      what the frame shows.
 // Labels are lower-case and hyphenated on purpose: the engine rewrites reflected
 // names in script text, string literals included.
 (function(){
  if(typeof GWorld==='undefined')return 'Aux';
  const word=String(global.scriptStageWord||'state');
  global.scriptStageWord='';
- const PROBE='three-body-pullout',VERSION=2,MAX_REPLY=7000;
+ const PROBE='three-body-pullout',VERSION=3,MAX_REPLY=7000;
  const out={probe:PROBE,version:VERSION,word:word.slice(0,60)};
  const bad=e=>'ERROR: '+String(e).slice(0,120);
  // The bound is in bytes; the bridge sends UTF-8: every character outside ASCII is written as a JSON escape.
@@ -123,7 +183,10 @@
   if(W&&(W.controller!==pc||W.version!==VERSION)){try{W.halt('another range');}catch(e){}W=null;}
   if(!W)W=global.threeBodyPullout=make(pc);
   let m;
-  if((m=/^start-([a-z0-9]{1,24})-(\d{1,6})(?:-press-(\d{1,6}))?$/.exec(word)))Object.assign(out,W.start(m[1],Number(m[2]),m[3]===undefined?null:Number(m[3])));
+  if((m=/^start-([a-z0-9]{1,24})-(\d{1,6})(?:-press-(\d{1,6})(?:-(\d{1,6})(?:-(\d{1,6}))?)?)?$/.exec(word))){
+   const ats=[m[3],m[4],m[5]].filter(x=>x!==undefined).map(Number);
+   Object.assign(out,W.start(m[1],Number(m[2]),ats.length?ats:null));
+  }
   else if((m=/^rows-([a-z0-9]{1,24})-(\d{1,4})$/.exec(word)))Object.assign(out,W.page(m[1],Number(m[2])));
   else if(word==='state')Object.assign(out,W.state());
   else if(word==='halt')Object.assign(out,W.haltWord());
@@ -138,7 +201,7 @@
   const COLUMNS=['ms','frame','body-index','next-index','hand-item','hand-slot','pending-item','pending-primary',
    'puck-state','equip-prog','been-equipped','ability-active','throw-active','throw-state','redeploy-state',
    'arms-montage','arms-at','arms-section','body-montage','item-montage','arcs-active','puck-held',
-   'key-choices','key-replays','key-done','test-press'];
+   'key-choices','key-replays','key-done','test-press','paint-pic','paint-want'];
   const COL={};COLUMNS.forEach((c,i)=>{COL[c]=i;});
   // The change test's steps, in thousandths (the values are kept to 0.001): see the head of this file.
   const STEP_OF={'arms-at':50,'equip-prog':100};
@@ -208,6 +271,111 @@
    K.values=[r?n(r.choices):null,pick('replays'),pick('done')];
    return K.values;
   }
+  // ---- (stage 12, F1) pic and want: see the head of this file. Reads only.
+  const PIC_COLOUR='Base Color + Linework',PIC_LIGHT='Emissive Color',PIC_STRENGTH=10,PIC_COMPS=4,PIC_SLOTS=8,LEARN_MS=50,LEARN_MAX=40;
+  const C=a=>String.fromCharCode.apply(null,a);
+  const BCL=C([66,67,76]),BCL02=C([66,67,76,95,48,50]);
+  const BODY_NAMES=[C([97,108,112,104,97]),C([98,101,116,97]),C([111,109,101,103,97])],LETTERS=['a','b','o'];
+  // The hue of each body: mod/candidate/three-body-puck-paint.js 141, number for number.
+  const HUE=[[1,0.9911,0.0018],[0,0.557,1],[1,0.0018,0]];
+  const halfOf=n=>{const s=String(n||'');if(!/^[A-Za-z0-9_]+$/.test(s))return null;if(s.endsWith(BCL02))return 'other';if(s.endsWith(BCL))return 'top';return null;};
+  const texName=x=>String(LibSystem.GetPathName(x)||'').split('.').pop().split(':').pop();
+  const ownEntry=(list,name)=>{if(!list)return null;for(const e of Array.from(list))if(e&&String(e.ParameterInfo.Name)===name)return e;return null;};
+  const finiteC=c=>!!c&&[c.R,c.G,c.B].every(v=>typeof v==='number'&&Number.isFinite(v));
+  const nearV=(x,y)=>Math.abs(x-y)<=1e-3+1e-4*Math.abs(y);
+  const picNew=()=>({item:null,comps:[],halves:new Map(),tex:new Map(),learnAt:-1e9,calls:0,learned:0,info:null,infoAsked:false,firstError:null});
+  function picError(rec,e){if(rec.pic.firstError===null)rec.pic.firstError=bad(e);}
+  // Which half a material is: the first entry of the colour parameter up the chain that names a texture of the game's.
+  function halfOfMat(P,mat){
+   if(P.halves.has(mat))return P.halves.get(mat);
+   let x=mat,h=null;
+   for(let d=0;x&&d<10;d++){
+    const e=ownEntry(x.TextureParameterValues,PIC_COLOUR);
+    if(e&&e.ParameterValue){h=halfOf(texName(e.ParameterValue));if(h!==null)break;}
+    const parent=x.Parent;
+    if(!parent||parent===x)break;
+    x=parent;
+   }
+   P.halves.set(mat,h);
+   return h;
+  }
+  function topSlots(P,item){
+   if(P.item!==item){const cs=Array.from(item.K2_GetComponentsByClass(UMeshComponent)).filter(c=>!!c).slice(0,PIC_COMPS);P.comps=cs;P.item=item;}
+   const out=[];
+   for(const c of P.comps){
+    const n=Math.min(Number(c.GetNumMaterials())||0,PIC_SLOTS);
+    for(let i=0;i<n;i++){const m=c.GetMaterial(i);if(m&&halfOfMat(P,m)==='top')out.push({comp:c,slot:i,mat:m});}
+   }
+   return out;
+  }
+  // What the paint step decides with (which pictures loaded, whether its light mode writes the top half's light), from its report.
+  function takeInfo(P,r){
+   if(!r||typeof r!=='object'||!r.bodies||typeof r.bodies!=='object'||!r.light||typeof r.light!=='object')return;
+   const loaded=BODY_NAMES.map(n=>{const b=r.bodies[n];const ps=b&&Array.isArray(b.pictures)?b.pictures:null;if(!ps)return null;
+    const m=ps.find(x=>!!x&&halfOf(x.texture)==='top');return !!m&&m.loaded===true&&m.held!==false;});
+   P.info={loaded:loaded,light:String(r.light.top||'').split('+').indexOf('emissive')>=0};
+  }
+  // A texture object of the paint step's: which body, from its report (see the head of this file).
+  function learn(P,s,x,t){
+   if(t-P.learnAt<LEARN_MS||P.calls>=LEARN_MAX)return null;
+   const api=global.threeBodyPuckPaint;
+   if(!api||typeof api.report!=='function')return null;
+   P.learnAt=t;P.calls++;
+   const r=api.report();
+   takeInfo(P,r);
+   const label=String(s.comp).slice(0,50);
+   const rows=(r&&Array.isArray(r.slots)?r.slots:[]).filter(q=>!!q&&q.part==='hand'&&q.paint===true&&q['reads-back']===true&&q['in-slot']!==false&&
+    q.slot===s.slot&&q.component===label&&halfOf(q.texture)==='top');
+   if(rows.length!==1)return null;
+   const b=BODY_NAMES.indexOf(rows[0].shows);
+   if(b<0)return null;
+   P.tex.set(x,LETTERS[b]);P.learned++;
+   return LETTERS[b];
+  }
+  function texLetter(P,s,t){
+   let x=s.mat,tex=null;
+   for(let d=0;x&&d<10;d++){const e=ownEntry(x.TextureParameterValues,PIC_COLOUR);if(e){tex=e.ParameterValue;break;}const p=x.Parent;if(!p||p===x)break;x=p;}
+   if(!tex)return '?';
+   if(P.tex.has(tex))return P.tex.get(tex);
+   const h=halfOf(texName(tex));
+   if(h!==null){const l=h==='top'?'g':'?';P.tex.set(tex,l);return l;}
+   return learn(P,s,tex,t)||'?';
+  }
+  function lightLetter(s){
+   const e=ownEntry(s.mat.VectorParameterValues,PIC_LIGHT);
+   if(!e)return 'g';
+   const v=e.ParameterValue;
+   if(!finiteC(v))return '?';
+   for(let b=0;b<3;b++)if(nearV(v.R,HUE[b][0]*PIC_STRENGTH)&&nearV(v.G,HUE[b][1]*PIC_STRENGTH)&&nearV(v.B,HUE[b][2]*PIC_STRENGTH))return LETTERS[b];
+   let x=s.mat.Parent,g=null;
+   for(let d=0;x&&d<10;d++){const pe=ownEntry(x.VectorParameterValues,PIC_LIGHT);if(pe){g=pe.ParameterValue;break;}const p=x.Parent;if(!p||p===x)break;x=p;}
+   const parent=s.mat.Parent;
+   if(!g&&parent&&typeof parent.K2_GetVectorParameterValue==='function')g=parent.K2_GetVectorParameterValue(PIC_LIGHT);
+   return finiteC(g)&&nearV(v.R,g.R)&&nearV(v.G,g.G)&&nearV(v.B,g.B)?'g':'?';
+  }
+  function picOf(rec,t,hand){
+   const P=rec.pic;
+   let tops;
+   try{tops=topSlots(P,hand);}catch(e){picError(rec,e);return '!!';}
+   // One letter over every top-half slot: the same letter in each, else ? (! when one read threw; ? when none was found).
+   const one=f=>{const seen=[];for(const s of tops){let l;try{l=f(s);}catch(e){picError(rec,e);l='!';}if(seen.indexOf(l)<0)seen.push(l);}
+    if(seen.indexOf('!')>=0)return '!';return seen.length===1?seen[0]:'?';};
+   return one(s=>texLetter(P,s,t))+one(lightLetter);
+  }
+  function wantOf(rec,row){
+   const api=global.threeBodyPuckPaint;
+   let active=false;
+   try{active=!!api&&typeof api.isActive==='function'&&api.isActive()===true;}catch(e){active=false;}
+   if(!active)return '??';
+   const nx=row[COL['next-index']],me=row[COL['body-index']];
+   if(typeof nx!=='number'||nx<0||nx>2||nx===me)return '??';
+   const P=rec.pic;
+   if(!P.info&&!P.infoAsked&&typeof api.report==='function'){P.infoAsked=true;P.calls++;try{takeInfo(P,api.report());}catch(e){}}
+   const I=P.info;
+   if(!I)return '??';
+   const L=LETTERS[nx];
+   return (I.loaded[nx]===true?L:I.loaded[nx]===false?'g':'?')+(I.light===true?L:'g');
+  }
   function readRow(rec,t,f){
    const row=new Array(COLUMNS.length).fill(null);
    const cell=(name,fn)=>{const i=COL[name];try{const v=fn();if(v===undefined||v===null)throw Error('no value');row[i]=v;}catch(e){rec.colErrors[i]++;row[i]=null;}};
@@ -251,7 +419,16 @@
    const kv=counters(rec,t);
    for(let j=0;j<3;j++){const i=COL['key-choices']+j;if(rec.keys.failed)rec.colErrors[i]++;row[i]=kv[j];}
    rec.keys.failed=false;
-   row[COL['test-press']]=rec.press.state==='down'?1:0;
+   row[COL['test-press']]=rec.presses.some(p=>p.state==='down')?1:0;
+   // (F1) pic and want: no material and no paint step is touched unless the puck is the item in hand.
+   const slot=handOk&&hand?read(()=>hand.GetSlot()):null;
+   if(!handOk||(hand&&typeof slot!=='number')){row[COL['paint-pic']]='??';row[COL['paint-want']]='??';}
+   else if(!hand||slot!==PUCK_SLOT){row[COL['paint-pic']]='-';row[COL['paint-want']]='-';}
+   else{
+    row[COL['paint-pic']]=picOf(rec,t,hand);
+    if(row[COL['paint-pic']].indexOf('!')>=0)rec.colErrors[COL['paint-pic']]++;
+    row[COL['paint-want']]=wantOf(rec,row);
+   }
    return row;
   }
   function keep(rec,row,kind){
@@ -273,34 +450,41 @@
    if(kind==='first'||kind==='last'||key!==rec.lastKey)keep(rec,row,kind);
    rec.lastKey=key;
   }
-  function release(rec,t){
-   const p=rec.press;
-   try{input(pc,PUCK,1);}catch(e){p['release-failed']=bad(e);}
-   p.state='up';p.upMs=t;p.upFrame=frameNow();p.upWall=Date.now();
+  function release(rec,p,t){
+   try{input(pc,PUCK,1);}catch(e){
+    p['release-failed']=bad(e);
+    // a later press's failed release: said in the recording's last error (the summary's release-failed is the first press's)
+    if(p!==rec.press)rec.lastError='press '+(rec.presses.indexOf(p)+1)+' release: '+bad(e);
+   }
+   p.state='up';p.upMs=t;p.upFrame=frameNow();p.upWall=Date.now();rec.upFrame=p.upFrame;
   }
+  // The presses in order: a release when its hold is over; then at most one press goes down, when its time has come,
+  // no press is down and the engine frame is not the one of the release before it (so a release is always seen).
   function pressStep(rec,t){
-   const p=rec.press;
-   if(p.state==='waiting'&&t>=p.at){
+   for(const p of rec.presses)if(p.state==='down'&&Date.now()-p.downWall>=HOLD_MS)release(rec,p,t);
+   if(rec.presses.some(p=>p.state==='down'))return;
+   for(const p of rec.presses){
+    if(p.state!=='waiting')continue;
+    if(t<p.at)return;
+    if(rec.upFrame!==null&&frameNow()===rec.upFrame)return;
     let why=null;
     if(typeof input!=='function')why='engine test input unavailable';
     else if(keyDown())why='a key is down';
-    if(why){p.state='refused';p.refused=why;}
-    else{
-     try{input(pc,PUCK,0);p.state='down';p.downWall=Date.now();p.downMs=t;p.downFrame=frameNow();}
-     catch(e){p.state='refused';p.refused=bad(e);}
-    }
+    if(why){p.state='refused';p.refused=why;continue;}
+    try{input(pc,PUCK,0);p.state='down';p.downWall=Date.now();p.downMs=t;p.downFrame=frameNow();}
+    catch(e){p.state='refused';p.refused=bad(e);continue;}
+    return;
    }
-   if(p.state==='down'&&Date.now()-p.downWall>=HOLD_MS)release(rec,t);
   }
   function end(rec,why,lastLook){
    if(!rec.running)return;
    const t=Date.now()-rec.began;
-   if(rec.press.state==='down')release(rec,t);
-   if(rec.press.state==='waiting')rec.press.state='not-reached';
+   for(const p of rec.presses){if(p.state==='down')release(rec,p,t);if(p.state==='waiting')p.state='not-reached';}
    if(lastLook){try{look(rec,'last',t,frameNow());}catch(e){rec.loopErrors++;rec.lastError=bad(e);}}
    rec.running=false;rec.why=why;rec.ended=t;
    // No engine object is kept once a recording has ended.
    rec.puck=null;rec.arcs=null;rec.lastHand=null;
+   rec.pic.item=null;rec.pic.comps=[];rec.pic.halves=new Map();rec.pic.tex=new Map();
    if(self.current===rec)self.current=null;
    if(self.timer!==null){try{clearInterval(self.timer);}catch(e){}self.timer=null;}
   }
@@ -323,10 +507,18 @@
     self.list.splice(i,1);self.dropped++;
    }
   }
-  self.start=function(name,ms,at){
+  const pressView=p=>({at:p.at,state:p.state,'down-ms':p.downMs,'down-frame':p.downFrame,'up-ms':p.upMs,'up-frame':p.upFrame,refused:p.refused});
+  // ats: null (no press) or the press times in the order of the word (one to three).
+  self.start=function(name,ms,ats){
+   const at=ats===null?null:ats[0];
    if(self.current&&self.current.running)return {started:false,refused:'a recording is running ('+self.current.name+')'};
    if(!(ms>=1&&ms<=MAX_MS))return {started:false,refused:'the length must be 1 to '+MAX_MS+' ms'};
-   if(at!==null&&!(at>=0&&at+HOLD_MS<ms))return {started:false,refused:'the press and its hold must end before the recording'};
+   if(ats!==null&&ats.length>1){
+    for(let k=1;k<ats.length;k++)if(!(ats[k]>ats[k-1]))return {started:false,refused:'the press times must rise'};
+    for(let k=1;k<ats.length;k++)if(!(ats[k-1]+HOLD_MS<ats[k]))return {started:false,refused:'each press and its hold must end before the next press'};
+   }
+   const lastAt=ats===null?null:ats[ats.length-1];
+   if(at!==null&&!(at>=0&&lastAt+HOLD_MS<ms))return {started:false,refused:'the press and its hold must end before the recording'};
    if(self.list.some(r=>r.name===name))return {started:false,refused:'that label is already recorded'};
    if(at!==null){
     if(typeof input!=='function')return {started:false,refused:'engine test input unavailable'};
@@ -336,15 +528,18 @@
    const rec={name:name,asked:ms,began:Date.now(),running:true,why:null,ended:null,rows:[],names:[],fullNames:[],namesOverflow:0,
     colErrors:COLUMNS.map(()=>0),looks:0,noFrame:0,firstFrame:null,lastFrame:null,lastKey:null,rowsDropped:0,
     loopErrors:0,lastError:null,puck:null,arcs:null,lastHand:null,keys:{at:-1,values:[null,null,null],reads:0,present:null,failed:false},
-    press:{at:at,state:at===null?'none':'waiting',downMs:null,downFrame:null,upMs:null,upFrame:null,refused:null}};
+    presses:(ats||[]).map(a=>({at:a,state:'waiting',downMs:null,downFrame:null,upMs:null,upFrame:null,refused:null})),upFrame:null,pic:picNew()};
+   rec.press=rec.presses.length?rec.presses[0]:{at:null,state:'none',downMs:null,downFrame:null,upMs:null,upFrame:null,refused:null};
    self.list.push(rec);self.current=rec;
    look(rec,'first',0,frameNow());
    self.timer=setInterval(()=>{try{pulse();}catch(e){const r=self.current;if(r){r.loopErrors++;r.lastError=bad(e);if(r.loopErrors>=50)end(r,'too-many-errors',false);}}},1);
-   return {started:true,'recording-label':name,'asked-ms':ms,'press-at':at,'hold-ms':at===null?null:HOLD_MS,'change-steps':STEPS_SAID,columns:COLUMNS};
+   const reply={started:true,'recording-label':name,'asked-ms':ms,'press-at':at,'hold-ms':at===null?null:HOLD_MS,'change-steps':STEPS_SAID,columns:COLUMNS};
+   if(rec.presses.length>1)reply.presses=rec.presses.map(pressView);
+   return reply;
   };
   function summary(rec){
    const p=rec.press;
-   return {'recording-label':rec.name,running:rec.running,why:rec.why,'asked-ms':rec.asked,'began-wall-ms':rec.began,'change-steps':STEPS_SAID,
+   const s={'recording-label':rec.name,running:rec.running,why:rec.why,'asked-ms':rec.asked,'began-wall-ms':rec.began,'change-steps':STEPS_SAID,
     'ms-run':rec.running?Date.now()-rec.began:rec.ended,'look-count':rec.looks,'no-frame':rec.noFrame,
     'first-frame':rec.firstFrame,'last-frame':rec.lastFrame,'rows-kept':rec.rows.length,'rows-dropped':rec.rowsDropped,
     'press-at':p.at,'press-state':p.state,'press-down-ms':p.downMs,'press-down-frame':p.downFrame,
@@ -353,6 +548,11 @@
     'errors-by-column':rec.colErrors.slice(),'names-overflow':rec.namesOverflow,
     'key-step-present':rec.keys.present,'key-step-reads':rec.keys.reads,
     'loop-errors':rec.loopErrors,'last-error':rec.lastError};
+   if(rec.presses.length>1)s.presses=rec.presses.map(pressView);
+   // (F1) only when the paint step's report was read or a read of pic threw: otherwise the summary is version 3's as it was
+   const P=rec.pic;
+   if(P.calls>0||P.firstError!==null)s['pic-reads']={'report-calls':P.calls,'textures-learned':P.learned,'first-error':P.firstError};
+   return s;
   }
   // Pages: rows packed in order against a fixed budget, so the boundaries of the pages already full never move.
   function pages(rec){

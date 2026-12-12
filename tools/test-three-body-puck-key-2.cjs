@@ -1,12 +1,15 @@
-// Offline test of mod/candidate/three-body-puck-key-2.js (the puck key, version 2: the key step plus a replay of the
+// Offline test of mod/candidate/three-body-puck-key-2.js (the puck key, version 3: the key step plus a replay of the
 // game's own pull-out at a counted choice). Run: node tools/test-three-body-puck-key-2.cjs
+// Version 3 (stage 12): the default mode cancel; the install reply's check text (section (e)); the eighth mode
+// cancel-early against a stand-in whose cancel ends the throw before the put-away ends and whose answer to the early
+// ask can be set: queue the puck behind the put-away, ignore the ask, bring the puck back at once (section (f)).
 //
 // (a) The whole of tools/test-three-body-puck-key.cjs (its stand-in engine and its checks, sections 1-16b, read from
 //     that file at run time; that file is not changed) run over the candidate three times: with the word
-//     'pullout-none'; with no word (the default mode) and the stand-in as it is (it has no holster or equip routine, so
-//     every replay ends at its first call, as an error, and the choice is made then), the candidate's timer run after
-//     each fixed tick; with no word and the stand-in given a holster and an equip that the game honours at once, the
-//     timer run likewise. Its section 17 (texts) is replaced by the text checks of (c). (Since W4 the first game call
+//     'pullout-none'; with no word (the default mode) and the stand-in as it is (it has no cancel, holster or equip
+//     routine, so every replay ends at its first call, as an error, and the choice is made then), the candidate's timer
+//     run after each fixed tick; with no word and the stand-in given a cancel, a holster and an equip that the game
+//     honours at once, the timer run likewise. Its section 17 (texts) is replaced by the text checks of (c). (Since W4 the first game call
 //     of a replay is made at the timer's first look, never in the tick: the version 1 stand-in's presses need the
 //     timer run after the tick, which that file's own clock does only in its section 16.)
 // (b) The replay in every mode against a stand-in of ours whose native answers can be set: the put-away honoured
@@ -23,8 +26,11 @@ const SRC = fs.readFileSync(path.join(ROOT, 'mod/candidate/three-body-puck-key-2
 const V1 = fs.readFileSync(path.join(ROOT, 'mod/three-body-puck-key.js'), 'utf8');
 const OLD_TEST = fs.readFileSync(path.join(__dirname, 'test-three-body-puck-key.cjs'), 'utf8');
 const SELF = fs.readFileSync(__filename, 'utf8');
-const MODES = ['none', 'montage', 'equip', 'holster', 'cancel', 'holster-first', 'cancel-first'];
+const MODES = ['none', 'montage', 'equip', 'holster', 'cancel', 'holster-first', 'cancel-first', 'cancel-early'];
 const REPLAYING = MODES.filter(m => m !== 'none');
+// The text the start's setup looks for in the key step's reply (D1, D3); quotes included, no spaces.
+const CHECK = m => '"check":"three-body-puck-key:3:' + m + ':installed"';
+const CANCEL_CHECK = CHECK('cancel');
 
 function checker() {
   const r = { passed: 0, failed: 0, fails: [] };
@@ -47,6 +53,8 @@ function derived(src, word, natives) {
     if (word === 'pullout-none' || g.aug) return;
     g.aug = true; g.mine = new Set();
     if (natives) for (const p of g.pawns) {
+      const ability = p.puck.GetPrimaryAbilityInstance;
+      p.puck.GetPrimaryAbilityInstance = () => Object.assign(ability(), { K2_CancelAbility() { out.natives.push('cancel'); if (p.hand === p.puck) { p.hand = p.gun; p.thr.active = false; p.thr.state = 'None'; } } });
       p.HolsterItem = item => { out.natives.push('holster'); if (item === p.puck && p.hand === p.puck) { p.hand = p.gun; p.thr.active = false; p.thr.state = 'None'; } };
       p.EquipItemBySlot = s => { out.natives.push('equip'); if (s === 32) { p.hand = p.puck; p.thr.active = true; p.thr.state = 'Targeting'; } };
     }
@@ -76,9 +84,14 @@ function machine(name) {
 // aimAfter (frames from the puck in hand to Targeting), equipInHand ('nothing' | 'replay'), throwOn {name: true},
 // replace ('machine' | 'item' at the draw), allTick (every machine's delegate fires, not only running ones),
 // noFrame (no engine frame number), bodies, missing (a montage that cannot be read), noRestore.
+// Version 3 (cancel-early): cancelTakes (frames from the cancel until the throw machine and the ability are inactive
+// while the puck stays in hand and is put away; the put-away then ends after 'away' frames, never when null);
+// earlyAsk ('queue' | 'ignore' | 'back': the stand-in's answer to EquipItemBySlot(32) while the puck is put away);
+// noState (the puck's GetCurrentState throws: only its progress tells the draw).
 function world(src, opt = {}) {
   opt = Object.assign({ away: 3, draw: 4, aimAfter: 3, equipInHand: 'nothing', throwOn: {} }, opt);
-  const g = { frame: 100, eframe: 5000, wall: 1000000, held: false, writes: 0, calls: 0, log: [], timers: new Map(), due: [], opt, inTick: false, inTickCalls: [], timerRun: 0 };
+  const g = { frame: 100, eframe: 5000, wall: 1000000, held: false, writes: 0, calls: 0, log: [], timers: new Map(), due: [], opt, inTick: false, inTickCalls: [], timerRun: 0,
+    earlyAsks: [], deactivatedAt: null, awayDoneAt: null, handLog: [], track: false };
   const n = opt.bodies || 3;
   const nat = (name, ...a) => { g.log.push({ name, frame: g.eframe, args: a, wall: g.wall, inTick: g.inTick, run: g.timerRun }); if (g.inTick) g.inTickCalls.push(name); if (opt.throwOn[name]) throw Error(name + ' refused'); };
   let mid = 0;
@@ -92,7 +105,8 @@ function world(src, opt = {}) {
     return ab;
   };
   const mkPuck = (i, thr) => {
-    const puck = { GetSlot: () => 32, toString: () => '[Puck_' + i + '_' + (mid++) + ' ]', beenEquipped: true,
+    const puck = { GetSlot: () => 32, toString: () => '[Puck_' + i + '_' + (mid++) + ' ]', beenEquipped: true, st: 1, prog: 0,
+      GetCurrentState() { if (opt.noState) throw Error('no state'); return puck.st; }, GetItemEquipProgress: () => puck.prog,
       SetHasBeenEquipped(v) { nat('first', v); puck.beenEquipped = v; },
       PlayEquippableMontage(m, len, a, b, c) { nat('montage-item', m && m.name, len, a, b, c); return len; } };
     puck.ability = mkAbility(i, thr);
@@ -147,10 +161,34 @@ function world(src, opt = {}) {
   g.pawnOfAbility = ab => g.pawns.find(p => p.puck.ability === ab);
   const at = (k, fn) => g.due.push([g.eframe + k, fn]);
   g.putAway = pawn => {
+    if (opt.cancelTakes !== undefined) {
+      // (version 3) the throw ends first, the puck is put away in hand, then leaves it (or is drawn again if queued)
+      pawn.away = true; pawn.queued = false;
+      // cancelHidden (checker): the cancel takes effect but neither getter shows it (machine and ability read active)
+      at(opt.cancelTakes, () => { if (pawn.away && pawn.hand === pawn.puck) { if (!opt.cancelHidden) { pawn.thr.active = false; pawn.puck.ability.bIsActive = false; } pawn.thr.state = 'None'; pawn.puck.st = 2; pawn.puck.prog = 0.05; g.deactivatedAt = g.eframe; } });
+      if (opt.away === null) return;
+      for (let k = opt.cancelTakes + 1; k < opt.away; k++) at(k, () => { if (pawn.away && pawn.puck.st === 2) pawn.puck.prog = Math.round((pawn.puck.prog + 0.05) * 1000) / 1000; });
+      at(opt.away, () => {
+        if (!pawn.away) return;
+        pawn.away = false; g.awayDoneAt = g.eframe;
+        if (pawn.hand !== pawn.puck) return;
+        if (pawn.queued) {
+          pawn.puck.st = 3; pawn.puck.prog = 0.02; pawn.thr.active = true; pawn.thr.state = 'Equipping'; pawn.puck.ability.bIsActive = true;
+          at(opt.aimAfter, () => { if (pawn.hand === pawn.puck) { pawn.thr.state = 'Targeting'; pawn.puck.st = 4; pawn.puck.prog = 1; } });
+        } else { pawn.hand = pawn.gun; pawn.puck.st = 1; pawn.puck.prog = 0; }
+      });
+      return;
+    }
     if (opt.away === null) return;
     at(opt.away, () => { if (pawn.hand === pawn.puck) { pawn.hand = pawn.gun; pawn.thr.active = false; pawn.thr.state = 'None'; } });
   };
   g.takeOutAsked = pawn => {
+    if (pawn.hand === pawn.puck && opt.cancelTakes !== undefined && pawn.away) {
+      g.earlyAsks.push({ frame: g.eframe, machineActive: pawn.thr.active, st: pawn.puck.st });
+      if (opt.earlyAsk === 'queue') pawn.queued = true;
+      else if (opt.earlyAsk === 'back') at(1, () => { if (!pawn.away) return; pawn.away = false; pawn.thr.active = true; pawn.thr.state = 'Targeting'; pawn.puck.ability.bIsActive = true; pawn.puck.st = 4; pawn.puck.prog = 1; });
+      return;
+    }
     if (pawn.hand === pawn.puck) {
       if (opt.equipInHand === 'replay') { at(1, () => { pawn.thr.state = 'Equipping'; }); at(1 + opt.aimAfter, () => { pawn.thr.state = 'Targeting'; }); }
       return;
@@ -159,9 +197,10 @@ function world(src, opt = {}) {
     at(opt.draw, () => {
       if (opt.replace === 'machine') { const t2 = machine('ThrowSM_new_' + pawn.i); pawn.puck.ability = mkAbility(pawn.i, t2); pawn.thr = t2; }
       if (opt.replace === 'item') { const t2 = machine('ThrowSM_item_' + pawn.i); pawn.puck = mkPuck(pawn.i, t2); pawn.thr = t2; }
-      pawn.hand = pawn.puck; pawn.thr.active = true; pawn.thr.state = 'Equipping';
+      pawn.hand = pawn.puck; pawn.thr.active = true; pawn.thr.state = 'Equipping'; pawn.puck.st = 3; pawn.puck.prog = 0.02;
+      if (pawn.puck.ability.bIsActive === false) pawn.puck.ability.bIsActive = true;
     });
-    at(opt.draw + opt.aimAfter, () => { if (pawn.hand === pawn.puck) pawn.thr.state = 'Targeting'; });
+    at(opt.draw + opt.aimAfter, () => { if (pawn.hand === pawn.puck) { pawn.thr.state = 'Targeting'; pawn.puck.st = 4; pawn.puck.prog = 1; } });
   };
   g.startSwap = (frames = 20) => {
     const p = control; p.swap.active = true; p.swap.state = 'StartTransfer'; row.isSwapInProgress = true;
@@ -182,7 +221,8 @@ function world(src, opt = {}) {
   ctx.Date = { now: () => g.wall };
   vm.createContext(ctx);
   g.ctx = ctx;
-  g.install = word => { if (word !== undefined) ctx.scriptStageWord = word; const r = JSON.parse(vm.runInContext(src, ctx)); g.installed = true; return r; };
+  g.install = word => { if (word !== undefined) ctx.scriptStageWord = word; const raw = vm.runInContext(src, ctx); g.lastRaw = raw; g.raws.push(raw); const r = JSON.parse(raw); g.installed = true; return r; };
+  g.raws = [];
   g.key = () => ctx.threeBodyPuckKey;
   g.machines = () => g.pawns.flatMap(p => [p.swap, p.thr]);
   // One engine frame: 7 ms; what the stand-in game has scheduled; the timers run twice; every second frame a fixed tick.
@@ -197,10 +237,11 @@ function world(src, opt = {}) {
       try { for (const m of g.machines()) if (opt.allTick || m.active) m.OnFixedTickBP.fire(); } finally { g.inTick = false; }
     }
     if (opt.ticksFirst) timersRun();
+    if (g.track) g.handLog.push(control.hand === control.puck ? 'puck' : (control.hand ? 'other' : 'none'));
   };
   g.run = k => { for (let i = 0; i < k; i++) g.step(); };
   g.press = (hold = 6) => { g.held = true; g.run(hold); g.held = false; g.run(1); };
-  g.takeOut = () => { const p = control; p.hand = p.puck; p.thr.active = true; p.thr.state = 'Targeting'; g.run(8); };
+  g.takeOut = () => { const p = control; p.hand = p.puck; p.thr.active = true; p.thr.state = 'Targeting'; p.puck.st = 4; p.puck.prog = 1; if (p.puck.ability.bIsActive === false) p.puck.ability.bIsActive = true; g.run(8); };
   g.natives = () => g.log.filter(e => !/^timer-/.test(e.name)).map(e => e.name);
   g.nativeCalls = () => g.log.filter(e => !/^timer-|^choose$/.test(e.name));
   g.cb = m => m.OnFixedTickBP.callbacks.size;
@@ -216,9 +257,12 @@ const ORDER = {
   holster: ['holster', 'choose', 'equip'],
   cancel: ['cancel', 'choose', 'equip'],
   'holster-first': ['holster', 'choose', 'first', 'equip'],
-  'cancel-first': ['cancel', 'choose', 'first', 'equip']
+  'cancel-first': ['cancel', 'choose', 'first', 'equip'],
+  // with this stand-in the cancel ends the throw and the put-away at once: the cancel seen with the puck out of the
+  // hand, so no early ask, the ask made as cancel makes it (never worse than cancel)
+  'cancel-early': ['cancel', 'choose', 'equip']
 };
-const WHERE = { montage: 'press', equip: 'press', holster: 'hidden', cancel: 'hidden', 'holster-first': 'hidden', 'cancel-first': 'hidden' };
+const WHERE = { montage: 'press', equip: 'press', holster: 'hidden', cancel: 'hidden', 'holster-first': 'hidden', 'cancel-first': 'hidden', 'cancel-early': 'hidden' };
 
 // Every key in a reply and every label value: lower-case and hyphenated (never spelled like a reflected name).
 function labelsOk(o, bad = []) {
@@ -234,8 +278,10 @@ function suite(src) {
   for (const m of MODES) {
     const g = world(src);
     const r = g.install('pullout-' + m);
-    check('install ' + m + ': installed, version 2, the mode, six machines, no timer', r.installed === true && r.version === 2 && r.mode === m && r.attached.length === 6 && g.timers.size === 0 && g.machines().every(x => g.cb(x) === 1), JSON.stringify(r));
+    check('install ' + m + ': installed, version 3, the mode, six machines, no timer', r.installed === true && r.version === 3 && r.mode === m && r.attached.length === 6 && g.timers.size === 0 && g.machines().every(x => g.cb(x) === 1) && g.key().version === 3 && rep(g).version === 3, JSON.stringify(r));
     check('install ' + m + ': its own word cleared', g.ctx.scriptStageWord === '');
+    const raw = g.lastRaw;
+    check('install ' + m + ': (D1) the check field of its own mode, the cancel text only in mode cancel', r.check === 'three-body-puck-key:3:' + m + ':installed' && raw.includes(CHECK(m)) && raw.includes(CANCEL_CHECK) === (m === 'cancel') && raw.split('"check"').length === 2, raw);
   }
   // ---- every replaying mode, the game honouring each call
   for (const m of REPLAYING) {
@@ -258,16 +304,16 @@ function suite(src) {
       check(tag + ': (W4) the timer set in the press tick, the first game call at its first look', g.log.find(e => e.name === 'timer-set').inTick === true && own.length > 0 && own[0].run === 1, JSON.stringify(own.slice(0, 2)));
       const set = g.log.find(e => e.name === 'timer-set'), cleared = g.log.find(e => e.name === 'timer-cleared');
       check(tag + ': (W4) the milliseconds counted from the press tick (total = the timer\'s set to its clearing)', L && set && cleared && L.ms.total === cleared.wall - set.wall, JSON.stringify([L && L.ms, set && set.wall, cleared && cleared.wall]));
-      check(tag + ': (W2) the end placed on the engine frame count and the wall clock', L && L['end-frame'] === cleared.frame && L['press-wall-ms'] === set.wall, JSON.stringify([L && L['end-frame'], L && L['press-wall-ms'], cleared.frame, set.wall]));
+      check(tag + ': (W2) the end placed on the engine frame count and the wall clock', L && !!cleared && !!set && L['end-frame'] === cleared.frame && L['press-wall-ms'] === set.wall, JSON.stringify([L && L['end-frame'], L && L['press-wall-ms'], cleared && cleared.frame, set && set.wall]));
       check(tag + ': counts', r.pullout.replays === 1 && r.pullout.done === 1 && r.pullout.errors === 0 && r.pullout.stalled.away === 0 && r.pullout.stalled.draw === 0 && r.pullout.running === false, JSON.stringify(r.pullout));
       check(tag + ': the timer set once at the press and cleared at the end', g.log.filter(e => e.name === 'timer-set').length === 1 && g.log.filter(e => e.name === 'timer-cleared').length === 1 && g.timers.size === 0);
-      const hidden = ['holster', 'cancel', 'holster-first', 'cancel-first'].includes(m);
+      const hidden = ['holster', 'cancel', 'holster-first', 'cancel-first', 'cancel-early'].includes(m);
       check(tag + ': (checker) the phases add up to the total exactly, the timer asked at 1 ms', L && (!hidden || L.ms.away + L.ms.hidden + L.ms.draw === L.ms.total) && g.log.filter(e => e.name === 'timer-set').every(e => e.ms === 1), JSON.stringify(L && L.ms));
       check(tag + ': phase times', L && (hidden ? L.ms.away > 0 && L.ms.hidden > 0 && L.ms.draw > 0 && L.ms.total >= L.ms.away + L.ms.hidden : L.ms.away === null && L.ms.hidden === null) && L.ms.total < 1000, JSON.stringify(L && L.ms));
       if (hidden) {
         const ch = g.log.find(e => e.name === 'choose'), eq = g.log.find(e => e.name === 'equip');
         const awayAt = g.log.find(e => e.name === 'holster' || e.name === 'cancel').frame + 3;
-        check(tag + ': the choice made when the puck is out of the hand, not before', ch.frame >= awayAt && eq.frame === ch.frame, JSON.stringify([ch.frame, awayAt, eq.frame]));
+        check(tag + ': the choice made when the puck is out of the hand, not before', !!ch && !!eq && ch.frame >= awayAt && eq.frame === ch.frame, JSON.stringify([ch && ch.frame, awayAt, eq && eq.frame]));
         check(tag + ': the put-away asked with the item in hand and no skipping', m.indexOf('holster') !== 0 || JSON.stringify(g.log.find(e => e.name === 'holster').args) === '["hand",false,false]', JSON.stringify(g.log.find(e => e.name === 'holster')));
       }
       if (m.endsWith('-first')) check(tag + ': first raise asked false', JSON.stringify(g.log.find(e => e.name === 'first').args) === '[false]' && L['first-raise-asked'] === true);
@@ -532,24 +578,24 @@ function suite(src) {
   {
     const g = world(src);
     const r = g.install();
-    check('no word: installed with the default mode holster', r.installed === true && r.mode === 'holster' && r.word === null, JSON.stringify(r));
+    check('no word: installed with the default mode cancel, the cancel check text in the reply', r.installed === true && r.mode === 'cancel' && r.word === null && g.lastRaw.includes(CANCEL_CHECK), JSON.stringify(r));
     g.ctx.scriptStageWord = 'state';
     const r2 = g.install();
-    check('a stale foreign word (state): the default install, the word left as it was', r2.installed === true && r2.mode === 'holster' && g.ctx.scriptStageWord === 'state', JSON.stringify(r2));
+    check('a stale foreign word (state): the default install, the word left as it was', r2.installed === true && r2.mode === 'cancel' && g.ctx.scriptStageWord === 'state', JSON.stringify(r2));
     const r3 = g.install('start-base-2000');
-    check('a foreign word of the watcher: the default install, the word left', r3.installed === true && r3.mode === 'holster' && g.ctx.scriptStageWord === 'start-base-2000');
+    check('a foreign word of the watcher: the default install, the word left', r3.installed === true && r3.mode === 'cancel' && g.ctx.scriptStageWord === 'start-base-2000');
     const r4 = g.install('light-emissive-top');
-    check('a foreign word of the paint step: the default install, the word left', r4.mode === 'holster' && g.ctx.scriptStageWord === 'light-emissive-top');
+    check('a foreign word of the paint step: the default install, the word left', r4.mode === 'cancel' && g.ctx.scriptStageWord === 'light-emissive-top');
     const r5 = g.install('none');
-    check('the bare word none is not its own: the default mode', r5.mode === 'holster' && g.ctx.scriptStageWord === 'none');
+    check('the bare word none is not its own: the default mode', r5.mode === 'cancel' && g.ctx.scriptStageWord === 'none');
     const api = g.key();
     const k = g.install('key-state');
-    check('key-state with one installed: its report, nothing installed, the word cleared', k.word === 'key-state' && k['installed-version'] === 2 && k.report && k.report.pullout && k.installed === undefined && g.key() === api && g.machines().every(m => g.cb(m) === 1) && g.ctx.scriptStageWord === '', JSON.stringify(k));
+    check('key-state with one installed: its report, nothing installed, the word cleared', k.word === 'key-state' && k['installed-version'] === 3 && k.version === 3 && !g.lastRaw.includes('"check"') && k.report && k.report.pullout && k.installed === undefined && g.key() === api && g.machines().every(m => g.cb(m) === 1) && g.ctx.scriptStageWord === '', JSON.stringify(k));
     const b = g.install('pullout-sideways');
     check('pullout-<unknown>: an error, nothing installed, the one installed kept, the word cleared', /unknown mode/.test(b.error) && g.key() === api && g.ctx.scriptStageWord === '', JSON.stringify(b));
     api.dispose('test');
     const k2 = g.install('key-state');
-    check('key-state with none installed: installs with the default', k2.installed === true && k2.mode === 'holster' && k2.word === 'key-state', JSON.stringify(k2));
+    check('key-state with none installed: installs with the default', k2.installed === true && k2.mode === 'cancel' && k2.word === 'key-state' && g.lastRaw.includes(CANCEL_CHECK), JSON.stringify(k2));
     g.currentPc = { toString: () => '[Another]' };
     const k3 = g.install('key-state');
     check('key-state after the world changed: not replied from the old one (installs afresh)', k3.report === undefined, JSON.stringify(k3));
@@ -563,7 +609,7 @@ function suite(src) {
   }
   {
     // the reply's size with the longest fields this step writes: an error text, a refusal, a montage replay's record
-    const g = world(src, { throwOn: { holster: true } }); g.install(); g.takeOut(); g.press(6); g.run(20);
+    const g = world(src, { throwOn: { holster: true, cancel: true } }); g.install(); g.takeOut(); g.press(6); g.run(20);
     g.row.isSwapPending = undefined; g.run(4); g.press(6); g.run(10);
     g.row.isSwapPending = false; g.run(4);
     g.install('pullout-montage'); g.takeOut(); g.press(6); g.run(40);
@@ -580,7 +626,127 @@ function suite(src) {
     const real = api.report;
     api.report = () => Object.assign(real(), { 'long-field': 'x'.repeat(8000) });
     const s = vm.runInContext("global.scriptStageWord='key-state';" + src, g.ctx);
-    check('an over-long reply is replaced by a short error', Buffer.byteLength(s) < 6900 && /exceeded bound/.test(s), Buffer.byteLength(s));
+    check('an over-long reply is replaced by a short error', Buffer.byteLength(s) < 6900 && /exceeded bound/.test(s) && !s.includes('"check"'), Buffer.byteLength(s));
+  }
+  // ---------------------------------------------------------------- (e) (D1) the check text: exactly when installed
+  {
+    const none = [];
+    { const g = world(src, { bodies: 2 }); const r = g.install(); none.push(['two bodies (inert)', g.lastRaw, r.installed === false]); }
+    { const g = world(src); g.ctx.LibJavascript = { GetNetMode: () => 1 }; const r = g.install(); none.push(['not the standalone range (inert)', g.lastRaw, r.installed === false]); }
+    {
+      // an install that fails with an error text holding the very words of the check: the reply's text never holds the
+      // check text (inside a string its quotes are escaped)
+      const g = world(src);
+      Object.defineProperty(g.pc, 'PlayerState', { get() { throw Error(CANCEL_CHECK + ' and three-body-puck-key:3:cancel:installed'); } });
+      const r = g.install();
+      none.push(['an install that throws (an error text with the words)', g.lastRaw, r.installed === false && /install failed/.test(r.why) && r.why.includes(CANCEL_CHECK)]);
+    }
+    { const g = world(src); g.pawns[1].thr.OnFixedTickBP.Add = () => { throw Error('no add'); }; const r = g.install(); none.push(['attach failed', g.lastRaw, r.installed === false && /attach failed/.test(r.why)]); }
+    { const g = world(src); const r = g.install('pullout-sideways'); none.push(['an unknown mode (error)', g.lastRaw, /unknown mode/.test(r.error)]); }
+    { const g = world(src); g.install(); const r = g.install('key-state'); none.push(['key-state over version 3 (a report, not an install)', g.lastRaw, r['installed-version'] === 3]); }
+    {
+      const g = world(src);
+      const raw1 = vm.runInContext(V1, g.ctx);
+      none.push(['version 1 installed (its own reply)', String(raw1), JSON.parse(raw1).installed === true]);
+      const r = g.install('key-state');
+      none.push(['key-state over version 1', g.lastRaw, r['installed-version'] === 1]);
+    }
+    for (const [name, raw, ok] of none) check('(D1) no check text: ' + name, ok && !raw.includes(CANCEL_CHECK) && !raw.includes('"check"'), raw.slice(0, 300));
+    // only in the install reply: an install after a failed one, and an install that disposes an earlier one
+    const g = world(src); g.ctx.LibJavascript = { GetNetMode: () => 1 }; g.install();
+    g.ctx.LibJavascript = { GetNetMode: () => 0 }; const r = g.install();
+    check('(D1) the check text in the install that succeeds after a failed one, once', r.installed === true && g.lastRaw.split(CANCEL_CHECK).length === 2, g.lastRaw);
+    const r2 = g.install();
+    check('(D1) the check text in an install that disposes an earlier one', r2.installed === true && r2['disposed-earlier'] === true && g.lastRaw.includes(CANCEL_CHECK), g.lastRaw);
+  }
+  // ---------------------------------------------------------------- (f) (D1b) cancel-early
+  const NOL = { ms: {}, asks: null }, NOA = { early: [], again: [] };
+  const EARLY = { cancelTakes: 2, away: 12, draw: 4, aimAfter: 4 };
+  const runEarly = (o, m = 'cancel-early') => {
+    const g = world(src, Object.assign({}, EARLY, o)); g.install('pullout-' + m); g.takeOut();
+    g.before = g.nextIndex(); g.track = true; g.press(6); g.run(400); g.track = false;
+    return g;
+  };
+  const after = (g, k) => { const n = g.natives().length, c = rep(g).choices; g.run(k); return g.natives().length === n && rep(g).choices === c && g.timers.size === 0; };
+  for (const [tag, o] of [['queue', { earlyAsk: 'queue' }], ['queue, the state not readable (the progress tells the draw)', { earlyAsk: 'queue', noState: true }]]) {
+    const g = runEarly(o), r = rep(g), L = r.pullout.last || NOL;
+    const ask = g.earlyAsks[0] || {}, ch = g.log.find(e => e.name === 'choose');
+    check('early, ' + tag + ': done, chosen once when the draw began, the other teammate', L && L.ended === 'done' && L.choice === 'drawn' && L.chosen === true && r.choices === 1 && g.before === 1 && g.nextIndex() === 2 && r.pullout.done === 1, JSON.stringify(L));
+    check('early, ' + tag + ': the calls: the cancel, the early ask, the choice', JSON.stringify(g.natives()) === '["cancel","equip","choose"]', JSON.stringify(g.natives()));
+    check('early, ' + tag + ': the early ask once, after the cancel took effect, the puck in hand', g.earlyAsks.length === 1 && ask.machineActive === false && ask.frame >= g.deactivatedAt && ask.st === 2, JSON.stringify([g.earlyAsks, g.deactivatedAt]));
+    check('early, ' + tag + ': the choice not before the put-away is over', ch && g.awayDoneAt !== null && ch.frame >= g.awayDoneAt && ch.inTick === false, JSON.stringify([ch, g.awayDoneAt]));
+    check('early, ' + tag + ': the report: asks early once at the cancel seen, none again', !!L.asks && (L.asks || NOA).early.length === 1 && (L.asks || NOA).again.length === 0 && (L.asks || NOA)['cancel-seen-ms'] !== null && (L.asks || NOA).early[0] === (L.asks || NOA)['cancel-seen-ms'] && L['equip-asked-ms'] === (L.asks || NOA).early[0], JSON.stringify(L.asks));
+    check('early, ' + tag + ': no other item in hand from the press to the end', g.handLog.length > 50 && g.handLog.every(x => x === 'puck'), JSON.stringify(g.handLog.filter(x => x !== 'puck').length));
+    check('early, ' + tag + ': within the limits, the timer cleared, nothing called after the end', L.ms.total < 1000 && after(g, 300), JSON.stringify(L.ms));
+    check('early, ' + tag + ': every label lower-case and hyphenated', labelsOk(r).length === 0 && LABEL_FIELDS.map(k => L[k]).every(v => typeof v !== 'string' || /^[a-z0-9-]+$/.test(v)), JSON.stringify(L));
+    g.run(6); g.takeOut(); g.press(6); g.run(400);
+    check('early, ' + tag + ': a later press replays and chooses again (next back to 1)', rep(g).choices === 2 && rep(g).pullout.done === 2 && g.nextIndex() === 1, JSON.stringify(rep(g).pullout));
+  }
+  {
+    const g = runEarly({ earlyAsk: 'ignore' }), r = rep(g), L = r.pullout.last || NOL;
+    const ch = g.log.find(e => e.name === 'choose') || {}, eqs = g.log.filter(e => e.name === 'equip');
+    check('early, the ask ignored: done, chosen once when the hand left the puck, asked again at once', L.ended === 'done' && L.choice === 'hidden' && r.choices === 1 && g.nextIndex() === 2 && eqs.length === 2 && eqs[1].frame === ch.frame && ch.frame >= g.awayDoneAt, JSON.stringify([L, g.natives()]));
+    check('early, the ask ignored: the calls: cancel, early ask, choice, the ask again', JSON.stringify(g.natives()) === '["cancel","equip","choose","equip"]', JSON.stringify(g.natives()));
+    check('early, the ask ignored: the report: one early, one again, the draw limit from the again ask', (L.asks || NOA).early.length === 1 && (L.asks || NOA).again.length === 1 && L['equip-asked-ms'] === (L.asks || NOA).again[0] && (L.asks || NOA).again[0] > (L.asks || NOA).early[0], JSON.stringify(L.asks));
+    check('early, the ask ignored: nothing after the end', after(g, 300));
+    // never worse than cancel: the same stand-in in mode cancel
+    const c = runEarly({ earlyAsk: 'ignore' }, 'cancel'), Lc = last(c) || NOL;
+    check('early, the ask ignored: no later than cancel on the same stand-in (done, total, the other item in hand as long)', Lc.ended === 'done' && L.ms.total <= Lc.ms.total && g.handLog.filter(x => x !== 'puck').length <= c.handLog.filter(x => x !== 'puck').length, JSON.stringify([L.ms, Lc.ms]));
+  }
+  {
+    const g = runEarly({ earlyAsk: 'back' }), r = rep(g), L = r.pullout.last || NOL;
+    check('early, the puck brought back at once: done, chosen once at the end, nothing but the puck in hand', L.ended === 'done' && L.choice === 'back' && r.choices === 1 && g.nextIndex() === 2 && JSON.stringify(g.natives()) === '["cancel","equip","choose"]' && g.handLog.every(x => x === 'puck') && g.earlyAsks.length === 1 && g.earlyAsks[0].machineActive === false, JSON.stringify([L, g.natives()]));
+    check('early, the puck brought back at once: the report, nothing after', (L.asks || NOA).early.length === 1 && (L.asks || NOA).again.length === 0 && after(g, 300), JSON.stringify(L.asks));
+  }
+  {
+    // (checker) the cancel takes effect unseen by the getters, the hand leaves the puck and the puck comes back: done
+    // as cancel ends on the same stand-in (never worse than cancel), one choice, the ask again only
+    const g = runEarly({ earlyAsk: 'ignore', cancelHidden: true }), r = rep(g), L = r.pullout.last || NOL;
+    const c = runEarly({ earlyAsk: 'ignore', cancelHidden: true }, 'cancel'), Lc = last(c) || NOL;
+    check('early, the cancel unseen by the getters but the hand left the puck: done as cancel, chosen hidden once, no early ask', L.ended === 'done' && L.choice === 'hidden' && r.choices === 1 && g.nextIndex() === 2 && JSON.stringify(g.natives()) === '["cancel","choose","equip"]' && (L.asks || NOA).early.length === 0 && (L.asks || NOA).again.length === 1 && Lc.ended === 'done' && L.ms.total <= Lc.ms.total && after(g, 300), JSON.stringify([L, Lc.ms, g.natives()]));
+  }
+  {
+    // the cancel never takes effect: the away limit, the choice at the stall, nothing more
+    const g = runEarly({ cancelTakes: undefined, away: null }), r = rep(g), L = r.pullout.last || NOL;
+    check('early, the cancel never takes effect: stalled away at 1000 ms, chosen at the stall, no ask', L.ended === 'stalled-away' && L.choice === 'stall' && L.chosen === true && r.choices === 1 && r.pullout.stalled.away === 1 && JSON.stringify(g.natives()) === '["cancel","choose"]' && L.ms.total >= 1000 && L.ms.total < 1100 && after(g, 300), JSON.stringify([L, g.natives()]));
+  }
+  {
+    // the cancel takes effect, the early ask ignored and the put-away never ends: the draw limit from the early ask
+    const g = runEarly({ earlyAsk: 'ignore', away: null }), r = rep(g), L = r.pullout.last || NOL;
+    check('early, the put-away never ends: stalled draw 2000 ms after the early ask, chosen at the stall, one ask, nothing after', L.ended === 'stalled-draw' && L.choice === 'stall' && L.chosen === true && r.choices === 1 && r.pullout.stalled.draw === 1 && JSON.stringify(g.natives()) === '["cancel","equip","choose"]' && L.ms.total - (L.asks || NOA).early[0] >= 2000 && L.ms.total - (L.asks || NOA).early[0] < 2100 && after(g, 300), JSON.stringify([L, g.natives()]));
+  }
+  {
+    const g = runEarly({ earlyAsk: 'queue', aimAfter: 100000 }), r = rep(g), L = r.pullout.last || NOL;
+    check('early, queued but never aiming: chosen at the draw, stalled draw, one choice, nothing after', L.ended === 'stalled-draw' && L.choice === 'drawn' && r.choices === 1 && JSON.stringify(g.natives()) === '["cancel","equip","choose"]' && after(g, 300), JSON.stringify([L, g.natives()]));
+  }
+  {
+    const g = runEarly({ earlyAsk: 'ignore', draw: null }), r = rep(g), L = r.pullout.last || NOL;
+    check('early, the again ask never honoured: stalled draw 2000 ms after the again ask, one choice, two asks, nothing after', L.ended === 'stalled-draw' && L.choice === 'hidden' && r.choices === 1 && g.natives().filter(x => x === 'equip').length === 2 && L.ms.total - (L.asks || NOA).again[0] >= 2000 && L.ms.total - (L.asks || NOA).again[0] < 2100 && after(g, 300), JSON.stringify([L, g.natives()]));
+  }
+  {
+    // the early ask throws: the replay ends as an error, the choice made, nothing more
+    const g = runEarly({ earlyAsk: 'queue', throwOn: { equip: true } }), r = rep(g), L = r.pullout.last || NOL;
+    check('early, the early ask throws: ended error, chosen at the stall, nothing more called', L.ended === 'error' && L.choice === 'stall' && r.choices === 1 && r.pullout.errors === 1 && JSON.stringify(g.natives()) === '["cancel","equip","choose"]' && after(g, 300), JSON.stringify([L, g.natives()]));
+  }
+  {
+    // a swap begins after the early ask: interrupted, the choice refused as a swap, nothing more
+    const g = world(src, Object.assign({}, EARLY, { earlyAsk: 'queue' })); g.install('pullout-cancel-early'); g.takeOut();
+    g.press(4); g.run(4);
+    const asked = g.earlyAsks.length === 1;
+    g.startSwap(30); g.run(60);
+    const r = rep(g), L = r.pullout.last || NOL;
+    check('early, a swap after the early ask: interrupted, refused under swap, nothing more called', asked && L.ended === 'interrupted' && L.interruption === 'swap' && r.choices === 0 && r.ignored.swap === 1 && JSON.stringify(g.natives()) === '["cancel","equip"]' && g.timers.size === 0, JSON.stringify([asked, L, g.natives()]));
+  }
+  {
+    // a second press during the early replay: counted under replay, one choice, one replay
+    const g = world(src, Object.assign({}, EARLY, { earlyAsk: 'queue' })); g.install('pullout-cancel-early'); g.takeOut();
+    g.press(4); g.run(4); g.press(4); g.run(200);
+    const r = rep(g);
+    check('early, a second press during the replay: under replay, one choice, one replay, done', r.presses === 2 && r.ignored.replay === 1 && r.choices === 1 && r.pullout.replays === 1 && r.pullout.done === 1 && g.earlyAsks.length === 1, JSON.stringify([r.presses, r.ignored, r.pullout]));
+  }
+  {
+    const g = world(src); g.install();
+    check('early: never the default (the report says the default cancel)', rep(g).pullout.default === 'cancel' && rep(g).pullout.mode === 'cancel', JSON.stringify(rep(g).pullout));
   }
   check('the file is under 65,535 bytes', Buffer.byteLength(src) < 65535, Buffer.byteLength(src));
   check('the file is ASCII with LF line ends', /^[\x0a\x20-\x7e]*$/.test(src));
@@ -602,7 +768,7 @@ function runAll(src) {
   const add = (name, r) => parts.push({ name, passed: r.passed, failed: r.failed, fails: r.fails });
   try { add('version 1 test, word pullout-none', derived(src, 'pullout-none', false)); } catch (e) { parts.push({ name: 'v1 none', passed: 0, failed: 1, fails: ['threw: ' + e] }); }
   try { add('version 1 test, default mode, the stand-in as it is (the timer run after each tick)', derived(src, null, false)); } catch (e) { parts.push({ name: 'v1 default', passed: 0, failed: 1, fails: ['threw: ' + e] }); }
-  try { add('version 1 test, default mode, holster and equip honoured at once', derived(src, null, true)); } catch (e) { parts.push({ name: 'v1 default natives', passed: 0, failed: 1, fails: ['threw: ' + e] }); }
+  try { add('version 1 test, default mode, cancel, holster and equip honoured at once', derived(src, null, true)); } catch (e) { parts.push({ name: 'v1 default natives', passed: 0, failed: 1, fails: ['threw: ' + e] }); }
   try { add('replay, words, texts', suite(src)); } catch (e) { parts.push({ name: 'suite', passed: 0, failed: 1, fails: ['threw: ' + (e && e.stack || e)] }); }
   return parts;
 }
@@ -635,7 +801,7 @@ const FAULTS = [
   ['the first-raise call in plain holster', "if(mode==='holster-first'||mode==='cancel-first')", "if(mode.indexOf('holster')===0||mode==='cancel-first')"],
   ['the put-away skipping its animation', '    pawn.HolsterItem(hand,false,false);', '    pawn.HolsterItem(hand,true,false);'],
   ['cancel mode holstering instead', '    ab.K2_CancelAbility();', '    pawn.HolsterItem(hand,false,false);'],
-  ['the default mode none', "DEFAULT_MODE='holster'", "DEFAULT_MODE='none'"],
+  ['the default mode none', "DEFAULT_MODE='cancel'", "DEFAULT_MODE='none'"],
   ['a foreign word cleared', "const word=String(global.scriptStageWord||'');", "const word=String(global.scriptStageWord||'');global.scriptStageWord='';"],
   ['key-state installing over an installed step', "if(r&&r.installed===true&&r['world-current']===true)", 'if(false)'],
   ['dispose leaving the replay', "try{endReplay('disposed');}catch(e){}", ''],
@@ -648,11 +814,36 @@ const FAULTS = [
   ['no choice when step (1) throws', "   pfail('start-'+mode,e);\n   if(R.where===null){R.where='press';R.chosen=choose(S['last-choice-frame']);}", "   pfail('start-'+mode,e);"],
   ['mode none replaying', "if(mode==='none'){choose(now.frame);return;}", ''],
   ['chooseOther writing the wrong order', 'changed[p1]=S0[o];changed[p2]=S0[n];', 'changed[p1]=S0[n];changed[p2]=S0[o];'],
-  ['a label not hyphenated', "return endReplay('stalled-away');", "return endReplay('stalledAway');"],
+  ['a label not hyphenated', "R.chosen=choose(pressFrame);return endReplay('stalled-away');", "R.chosen=choose(pressFrame);return endReplay('stalledAway');"],
   ['key-state not clearing its word', "  global.scriptStageWord='';\n  const existing", '  const existing'],
   ['the rebind leaving the old callback', 'try{if(!UJavascriptLibrary.IsPendingKill(binding.machine))binding.machine.OnFixedTickBP.Remove(binding.fn);}catch(e){pfail(\'unbind\',e);}', ''],
   ['the equip asked again after the draw starts', "     R['equip-ms']=t;R.phase='draw';\n     return;", "     R['equip-ms']=t;\n     return;"],
-  ['a failed equip retried', "   pfail('replay-'+R.phase,e);", "   pfail('replay-'+R.phase,e);try{R.pawn.EquipItemBySlot(PUCK_SLOT);}catch(x){}"]
+  ['a failed equip retried', "   pfail('replay-'+R.phase,e);", "   pfail('replay-'+R.phase,e);try{R.pawn.EquipItemBySlot(PUCK_SLOT);}catch(x){}"],
+  // (D1) version 3 and the check text
+  ['(D1) the default still holster', "DEFAULT_MODE='cancel'", "DEFAULT_MODE='holster'"],
+  ['(D1) the check text in a failed install (inert)', "return finish(Object.assign(reply,{installed:false,why:why,bodies:S.bodies,attached:[]}));", "return finish(Object.assign(reply,{installed:false,check:checkOf(mode),why:why,bodies:S.bodies,attached:[]}));"],
+  ['(D1) the check text of cancel in another mode', "check:checkOf(mode),bodies:3", "check:checkOf('cancel'),bodies:3"],
+  ['(D1) the check text in the error reply of an unknown mode', "word:word,installed:null,error:'ERROR: unknown mode (", "word:word,installed:null,check:checkOf('cancel'),error:'ERROR: unknown mode ("],
+  ['(D1) the check text in every reply from the start (failed installs and their error texts too)', "const reply={step:'three-body-puck-key',version:VERSION,mode:mode,word:own};", "const reply={step:'three-body-puck-key',version:VERSION,mode:mode,word:own,check:checkOf(mode)};"],
+  ['(D1) the check text in a key-state reply (over version 1 too)', "'installed-version':existing.version||1,report:r}", "'installed-version':existing.version||1,check:checkOf(mode),report:r}"],
+  ['(D1) the check text without its version', "'three-body-puck-key:'+VERSION+':'", "'three-body-puck-key:'+2+':'"],
+  ['(D1) the version still 2', "const VERSION=3,", "const VERSION=2,"],
+  ['(D1) no check text in the install reply', "check:checkOf(mode),bodies:3", "bodies:3"],
+  // (D1b) cancel-early
+  ['(D1b) the early ask made before the cancel took effect', "if(E.seen!==null&&puckIn&&!E.early.length&&!E.again.length){", "if(puckIn&&!E.early.length&&!E.again.length){"],
+  ['(D1b) the early ask made with the puck out of the hand', "if(E.seen!==null&&puckIn&&!E.early.length&&!E.again.length){", "if(E.seen!==null&&!E.early.length&&!E.again.length){"],
+  ['(D1b) two choices in one replay', "if(R.where===null){R.where='back';", "{R.where='back';"],
+  ['(D1b) no second ask when another item comes into the hand', "if(!E.again.length){R.pawn.EquipItemBySlot(PUCK_SLOT);E.again.push(t);R['equip-ms']=t;R.phase='draw';return;}", ""],
+  ['(D1b) the ask again without bound', "if(!E.again.length){R.pawn", "if(true){R.pawn"],
+  ['(D1b) the replay done without the cancel having taken effect', "if((E.seen!==null||R['away-ms']!==null)&&puckIn&&aimingWith(hand)){", "if(puckIn&&aimingWith(hand)){"],
+  ['(D1b, checker) done only when the getters saw the cancel (a puck back after the hand left it never done)', "if((E.seen!==null||R['away-ms']!==null)&&puckIn&&aimingWith(hand)){", "if(E.seen!==null&&puckIn&&aimingWith(hand)){"],
+  ['(D1b) a stall after which the step calls on', "{P.stalled.draw++;if(R.where===null){R.where='stall';R.chosen=choose(pressFrame);}return endReplay('stalled-draw');}", "{P.stalled.draw++;if(R.where===null){R.where='stall';R.chosen=choose(pressFrame);}R.pawn.EquipItemBySlot(PUCK_SLOT);return endReplay('stalled-draw');}"],
+  ['(D1b) the choice missing at a draw stall', "{P.stalled.draw++;if(R.where===null){R.where='stall';R.chosen=choose(pressFrame);}return endReplay('stalled-draw');}", "{P.stalled.draw++;return endReplay('stalled-draw');}"],
+  ['(D1b) the choice missing at an away stall', "if(t>=AWAY_MS){P.stalled.away++;if(R.where===null){R.where='stall';R.chosen=choose(pressFrame);}return endReplay('stalled-away');}", "if(t>=AWAY_MS){P.stalled.away++;return endReplay('stalled-away');}"],
+  ['(D1b) the early mode as the default', "DEFAULT_MODE='cancel'", "DEFAULT_MODE='cancel-early'"],
+  ['(D1b) the choice made at the early ask', "E.early.push(t);R['equip-ms']=t;R.phase='draw';", "E.early.push(t);R['equip-ms']=t;R.phase='draw';R.where='press';R.chosen=choose(pressFrame);"],
+  ['(D1b) the draw told by the state only', "||(typeof prog==='number'&&typeof E.prog==='number'&&prog<E.prog)", ""],
+  ['(D1b) the asks not reported', "if(r.early)P.last.asks=", "if(false)P.last.asks="]
 ];
 
 const parts = runAll(SRC);
