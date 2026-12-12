@@ -1,0 +1,33 @@
+diff --git a/tools/start-merged.ps1 b/tools/start-merged.ps1
+index e3e344d..dffd130 100644
+--- a/tools/start-merged.ps1
++++ b/tools/start-merged.ps1
+@@ -52,6 +52,13 @@ if ($threeBodyBatch) { Write-Output "Three bodies through the in-game setup (bui
+ # item in hand before the puck (the pistol) was in hand again for a moment (48 ms in the first trial). Its check
+ # text holds the version and the mode, so that a reply of another version or mode, or of an install that failed,
+ # never satisfies the setup.
++# From session twopucks1 (stage 15) the list is: the key step version 5 (mod/candidate/three-body-puck-key-5.js,
++# mode cancel: version 3 with the travel rules), the two-pucks step (mod/candidate/three-body-two-pucks.js: the
++# running discs listed and the redeploy slot kept on the selected body's disc or empty, so that the other puck can
++# be taken out while one body travels), the colours step version 3 (mod/candidate/three-body-colours-2.js) and the
++# paint step version 5 (mod/candidate/three-body-puck-paint-2.js), which keep every listed disc and flying puck in
++# its body's colour; in the place of version 3 of the key step, mod/three-body-colours.js and the paint step version
++# 4 (all three unchanged on disk). 45 setup steps.
+ function Add-ThreeBodySetupSteps([string]$Path, [string]$Root) {
+     $q = [char]34
+     # The step that hands the paint step its folder and its light mode (see above).
+@@ -67,10 +74,11 @@ function Add-ThreeBodySetupSteps([string]$Path, [string]$Root) {
+     # The colour step's check holds the step's name: a reply of that step that did not install can carry
+     # "installed":true inside its report, and the bridge looks for the check text anywhere in the reply.
+     $steps = @(
+-        @('mod/candidate/three-body-puck-key-2.js', "${q}check${q}:${q}three-body-puck-key:3:cancel:installed${q}"),
+-        @('mod/three-body-colours.js', "${q}step${q}:${q}three-body-colours${q},${q}installed${q}:true"),
++        @('mod/candidate/three-body-puck-key-5.js', "${q}check${q}:${q}three-body-puck-key:5:cancel:installed${q}"),
++        @('mod/candidate/three-body-two-pucks.js', "${q}check${q}:${q}three-body-two-pucks:1:installed${q}"),
++        @('mod/candidate/three-body-colours-2.js', "${q}step${q}:${q}three-body-colours${q},${q}installed${q}:true"),
+         @($rootStep, "${q}step${q}:${q}three-body-paint-root${q},${q}installed${q}:true"),
+-        @('mod/candidate/three-body-puck-paint.js', "${q}step${q}:${q}three-body-puck-paint${q},${q}installed${q}:true")
++        @('mod/candidate/three-body-puck-paint-2.js', "${q}step${q}:${q}three-body-puck-paint${q},${q}installed${q}:true")
+     )
+     foreach ($step in $steps) { if (!(Test-Path -LiteralPath (Join-Path $Root $step[0]) -PathType Leaf)) { throw "Three bodies: the setup step $($step[0]) is missing." } }
+     $lines = [Collections.Generic.List[string]]::new()
