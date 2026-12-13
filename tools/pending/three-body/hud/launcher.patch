@@ -1,0 +1,25 @@
+diff --git a/tools/start-merged.ps1 b/tools/start-merged.ps1
+index e3e344d..9769811 100644
+--- a/tools/start-merged.ps1
++++ b/tools/start-merged.ps1
+@@ -52,6 +52,10 @@ if ($threeBodyBatch) { Write-Output "Three bodies through the in-game setup (bui
+ # item in hand before the puck (the pistol) was in hand again for a moment (48 ms in the first trial). Its check
+ # text holds the version and the mode, so that a reply of another version or mode, or of an install that failed,
+ # never satisfies the setup.
++# From session hud1 (stage 16) the list ends with the HUD step mod/candidate/three-body-hud-spectres.js: one more
++# entry of the game's own body widget beside the game's, showing the waiting body the game's two-body display does
++# not show, so that the HUD shows both waiting bodies in the order alpha, beta, omega, the one the swap key goes
++# to marked. Its install answers at once and it attaches when the HUD is there; no colour by default. 45 steps.
+ function Add-ThreeBodySetupSteps([string]$Path, [string]$Root) {
+     $q = [char]34
+     # The step that hands the paint step its folder and its light mode (see above).
+@@ -70,7 +74,8 @@ function Add-ThreeBodySetupSteps([string]$Path, [string]$Root) {
+         @('mod/candidate/three-body-puck-key-2.js', "${q}check${q}:${q}three-body-puck-key:3:cancel:installed${q}"),
+         @('mod/three-body-colours.js', "${q}step${q}:${q}three-body-colours${q},${q}installed${q}:true"),
+         @($rootStep, "${q}step${q}:${q}three-body-paint-root${q},${q}installed${q}:true"),
+-        @('mod/candidate/three-body-puck-paint.js', "${q}step${q}:${q}three-body-puck-paint${q},${q}installed${q}:true")
++        @('mod/candidate/three-body-puck-paint.js', "${q}step${q}:${q}three-body-puck-paint${q},${q}installed${q}:true"),
++        @('mod/candidate/three-body-hud-spectres.js', "${q}check${q}:${q}three-body-hud-spectres:1:installed${q}")
+     )
+     foreach ($step in $steps) { if (!(Test-Path -LiteralPath (Join-Path $Root $step[0]) -PathType Leaf)) { throw "Three bodies: the setup step $($step[0]) is missing." } }
+     $lines = [Collections.Generic.List[string]]::new()
