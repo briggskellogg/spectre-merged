@@ -1,0 +1,55 @@
+diff --git a/tools/start-merged.ps1 b/tools/start-merged.ps1
+index e3e344d..ca8d0a3 100644
+--- a/tools/start-merged.ps1
++++ b/tools/start-merged.ps1
+@@ -1,6 +1,6 @@
+ param([int]$LoginTimeoutSeconds = 600, [int]$BuildVersion = 0, [switch]$OpenRange, [switch]$WindowedTest, [switch]$CandidateReadiness, [switch]$CandidateWeaponEffects, [switch]$CandidateWeaponPresentation,
+       [ValidateSet('Baseline','NativeRecovery','NativeLocal')][string]$RecoveryMode = 'NativeLocal',
+-      [switch]$ThreeBodies)
++      [switch]$ThreeBodies, [switch]$ThreeBodyStore)
+ $ErrorActionPreference = 'Stop'
+ $root = Split-Path $PSScriptRoot -Parent
+ . (Join-Path $PSScriptRoot 'launcher-build.ps1')
+@@ -31,6 +31,11 @@ if ($ThreeBodies) {
+ # the same setup steps as for two run inside the game in one pass. Earlier builds keep the route above.
+ $threeBodyBatch = [bool]($ThreeBodies -and $lifecycle -and $selectedBuild.version -ge 81)
+ if ($threeBodyBatch) { Write-Output "Three bodies through the in-game setup (build v$($selectedBuild.version), travel word threebodies)." }
++# The three-body store (-ThreeBodyStore, off by default; see Add-ThreeBodySetupSteps below): only with three bodies on
++# the in-game setup route.
++if ($ThreeBodyStore -and !$ThreeBodies) { throw 'The three-body store (-ThreeBodyStore) requires -ThreeBodies.' }
++if ($ThreeBodyStore -and !$threeBodyBatch) { throw 'The three-body store (-ThreeBodyStore) requires the in-game setup route (build v81 or newer).' }
++if ($ThreeBodyStore) { Write-Output 'The three-body store is in the setup: in the range open the buy menu, click a body, then choose any gun for it.' }
+ # Three bodies: the two steps of the three-body range (the puck key's choice of the other teammate; the puck's
+ # colours and the bodies' names) go into the in-game setup's step list directly before the readiness step. The
+ # game then installs them on every range entry while the player's input is still held, and the bridge tries each
+@@ -52,7 +57,12 @@ if ($threeBodyBatch) { Write-Output "Three bodies through the in-game setup (bui
+ # item in hand before the puck (the pistol) was in hand again for a moment (48 ms in the first trial). Its check
+ # text holds the version and the mode, so that a reply of another version or mode, or of an install that failed,
+ # never satisfies the setup.
+-function Add-ThreeBodySetupSteps([string]$Path, [string]$Root) {
++# The three-body store (tools/pending/three-body/store, session storestart1): with -ThreeBodyStore the store step
++# mod/candidate/three-body-store-2.js (version 2: "pick a body, then any gun" in the game's own freeform buy menu; it
++# passed session store4 as script stages) goes into the list directly after these steps, before the readiness step,
++# with its check text; 45 setup steps. The list has no field for a word: the step installs when it finds no word of
++# its own. Without -ThreeBodyStore the list is exactly as before.
++function Add-ThreeBodySetupSteps([string]$Path, [string]$Root, [switch]$Store) {
+     $q = [char]34
+     # The step that hands the paint step its folder and its light mode (see above).
+     $rootStep = 'runtime/three-body-paint-root.js'
+@@ -72,6 +82,7 @@ function Add-ThreeBodySetupSteps([string]$Path, [string]$Root) {
+         @($rootStep, "${q}step${q}:${q}three-body-paint-root${q},${q}installed${q}:true"),
+         @('mod/candidate/three-body-puck-paint.js', "${q}step${q}:${q}three-body-puck-paint${q},${q}installed${q}:true")
+     )
++    if ($Store) { $steps += , @('mod/candidate/three-body-store-2.js', "${q}check${q}:${q}three-body-store:2:installed${q}") }
+     foreach ($step in $steps) { if (!(Test-Path -LiteralPath (Join-Path $Root $step[0]) -PathType Leaf)) { throw "Three bodies: the setup step $($step[0]) is missing." } }
+     $lines = [Collections.Generic.List[string]]::new()
+     foreach ($line in [IO.File]::ReadAllLines($Path)) { if ($line) { $lines.Add($line) } }
+@@ -251,7 +262,7 @@ try {
+     if ($lifecycle -and (!$ThreeBodies -or $threeBodyBatch)) {
+         if (!$CandidateReadiness -or !$CandidateWeaponPresentation -or $RecoveryMode -ne 'NativeLocal') { throw 'The in-game range setup requires the complete NativeLocal build.' }
+         Write-RangeSetupManifest (Join-Path $runtime 'range-setup-manifest.txt') ([int]$selectedBuild.version)
+-        if ($threeBodyBatch) { Add-ThreeBodySetupSteps (Join-Path $runtime 'range-setup-manifest.txt') $root }
++        if ($threeBodyBatch) { Add-ThreeBodySetupSteps (Join-Path $runtime 'range-setup-manifest.txt') $root -Store:$ThreeBodyStore }
+         Remove-Item -LiteralPath (Join-Path $runtime 'range-lifecycle.json') -ErrorAction SilentlyContinue
+         # A pending copy left by an earlier replace that failed belongs to an earlier request.
+         Remove-Item -LiteralPath (Join-Path $runtime 'range-lifecycle.json.tmp') -ErrorAction SilentlyContinue
